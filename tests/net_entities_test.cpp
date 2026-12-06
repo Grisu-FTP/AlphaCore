@@ -12,6 +12,7 @@
 #include "core/entity/item_entity.hpp"
 #include "core/entity/minecart.hpp"
 #include "core/entity/mob.hpp"
+#include "core/entity/player_body.hpp"
 #include "core/entity/primed_tnt.hpp"
 #include "core/net/entities.hpp"
 #include "core/net/player_sync.hpp"
@@ -99,20 +100,28 @@ TEST(another_player_follows_the_server_and_stops_where_it_last_said)
     CHECK(entities.apply(namedSpawn(7, "Grisu", 0.0, 64.0, 0.0, 0, 0, 0), nullptr));
 
     // A quarter of a block east a tick -- 8 of the wire's units, a walk.
+    double before = 0.0;
     for (int i = 1; i <= 8; ++i) {
         CHECK(entities.apply(relMove(7, 8, 0, 0), nullptr));
-        CHECK(near(entities.player(0).x, 0.25 * (i - 1)));  // not moved yet: the tick's job
+        CHECK(near(entities.player(0).x, before));  // not moved yet: the tick's job
         entities.tick(nullptr);
-        // **On the newest packet, not trailing it.** a1.1.2's three-tick walk
-        // kept a body two ticks behind the server for as long as it walked.
-        CHECK(near(entities.player(0).x, 0.25 * i));
+        // **Just short of the newest packet, never a tick behind it.** a1.1.2's
+        // three-tick walk kept a body two ticks behind the server for as long
+        // as it walked; this one is under half a step behind.
+        const double x = entities.player(0).x;
+        CHECK(x > before);
+        CHECK(x <= 0.25 * i);
+        CHECK(0.25 * i - x < 0.125);
+        before = x;
     }
 
-    // Nothing more arrives, so the body stops where it was last put -- after
-    // one tick of guessing it walked on, taken back once the silence says not.
+    // Nothing more arrives, so the body stops where it was last put. A stop
+    // this sudden is a wall's, not a1.1.2's coast, so it is guessed past --
+    // but by a coast's worth, not a stride -- and taken back once the silence
+    // says so.
     for (int i = 0; i < 30; ++i) {
         entities.tick(nullptr);
-        CHECK(entities.player(0).x <= 2.25 + 1e-9);
+        CHECK(entities.player(0).x <= 2.0625);
     }
     CHECK(near(entities.player(0).x, 2.0));
 
@@ -143,18 +152,24 @@ TEST(a_late_packet_is_walked_through_and_a_wrong_guess_is_taken_back)
         CHECK(entities.apply(relMove(7, 8, 0, 0), nullptr));
         entities.tick(nullptr);
     }
-    CHECK(near(entities.player(0).x, 2.0));
+    const double walked = entities.player(0).x;
+    CHECK(walked < 2.0 && walked > 1.875);
 
-    // **A packet is late**: the body carries on at the pace it was going, and
-    // is right when the late one arrives with the next.
+    // **A packet is late**: the body carries on the way it was going rather
+    // than stopping dead, and goes on when the late one arrives with the next.
     entities.tick(nullptr);
-    CHECK(near(entities.player(0).x, 2.25));
+    const double bridged = entities.player(0).x;
+    CHECK(bridged > walked);
     CHECK(entities.player(0).track.predicting());
     CHECK(entities.apply(relMove(7, 8, 0, 0), nullptr));
     CHECK(entities.apply(relMove(7, 8, 0, 0), nullptr));
     entities.tick(nullptr);
-    CHECK(near(entities.player(0).x, 2.5));
+    CHECK(entities.player(0).x > bridged);
+    CHECK(entities.player(0).x < 2.5);
     CHECK_EQ(entities.player(0).track.reverts, u16(0));
+    // Two packets in one tick are two ticks of walking, not a stride twice
+    // as long: the pace measured is the one it was going.
+    CHECK(near(entities.player(0).track.vx, 0.25));
 
     // **The player stopped**: the guess runs on for as long as a late packet
     // would, then goes back to the last place confirmed.
@@ -219,6 +234,116 @@ TEST(a_link_that_sends_every_other_tick_is_predicted_across_the_quiet_ones)
         last = x;
     }
     CHECK_EQ(track.reverts, settled);
+}
+
+namespace {
+
+// **A player who lets go of the stick, as the host reports them.** a1.1.2's
+// walk on the ground: the stick adds `kGroundAcceleration` to the motion, the
+// body moves by it, and the ground keeps `kGroundFrictionBase` of it, so a
+// walker who lets go coasts about a quarter of a block to a stop. Like `WorldServer::sendEntities`, a position goes out on every
+// tick that changes it on the wire and not otherwise. Each one arrives
+// `delays[i % count]` ticks late, never ahead of the one before it.
+struct Coast {
+    bool applied = true;
+    double rest = 0.0;        // where the host last put them
+    double end = 0.0;         // where the body is drawn once it is all over
+    double worstStep = 0.0;   // the body's largest step backwards in a tick
+    double past = 0.0;        // how far beyond `rest` it ever got
+    double walkedBack = 0.0;  // every step backwards, added up
+};
+
+Coast letGoOfTheStick(const int* delays, int count)
+{
+    Coast coast;
+    constexpr int kWalk = 20;
+    constexpr int kTicks = 80;
+    int arrival[kTicks] = {};
+    double wire[kTicks] = {};
+    int sent = 0;
+
+    double x = 0.0;
+    double motion = 0.0;
+    i64 last = 0;
+    int previous = 0;
+    for (int t = 0; t < kWalk + 30; ++t) {
+        if (t < kWalk) {
+            motion += double(entity::kGroundAcceleration);
+        }
+        x += motion;
+        motion *= double(entity::kGroundFrictionBase);
+        const i64 units = i64(std::floor(x * 32.0));
+        if (units == last) {
+            continue;
+        }
+        last = units;
+        int at = t + delays[sent % count];
+        at = at < previous ? previous : at;
+        previous = at;
+        arrival[sent] = at;
+        wire[sent] = double(units) / 32.0;
+        ++sent;
+    }
+    coast.rest = wire[sent - 1];
+
+    RemoteEntities entities;
+    coast.applied = entities.apply(namedSpawn(7, "Grisu", 0.0, 64.0, 0.0, 0, 0, 0), nullptr);
+    double before = 0.0;
+    int next = 0;
+    for (int t = 0; t < kTicks; ++t) {
+        while (next < sent && arrival[next] == t) {
+            Packet teleport;
+            teleport.reset(packet::EntityTeleport);
+            teleport.pushInt(7);
+            teleport.pushInt(i64(std::floor(wire[next] * 32.0)));
+            teleport.pushInt(i64(64 * 32));
+            teleport.pushInt(0);
+            teleport.pushInt(0);
+            teleport.pushInt(0);
+            coast.applied = entities.apply(teleport, nullptr) && coast.applied;
+            ++next;
+        }
+        entities.tick(nullptr);
+        const double now = entities.player(0).x;
+        const double back = before - now;
+        coast.worstStep = back > coast.worstStep ? back : coast.worstStep;
+        coast.walkedBack += back > 0.0 ? back : 0.0;
+        coast.past = now - coast.rest > coast.past ? now - coast.rest : coast.past;
+        before = now;
+    }
+    coast.end = before;
+    return coast;
+}
+
+}  // namespace
+
+TEST(a_player_who_stops_walking_comes_to_rest_without_rocking_back_and_forth)
+{
+    // **The guess coasts as a1.1.2 does.** Guessing a walker keeps on at full
+    // pace put the body a stride past every stop and walked it back -- on a
+    // link with any jitter, back and forth once or twice each time somebody
+    // stood still. Coasting at the ground's friction lands where the walker
+    // does, and a burst that a shrinking delay delivers early is not read as
+    // a sprint.
+    // On time, every time.
+    const int onTime[] = {0};
+    const Coast clean = letGoOfTheStick(onTime, 1);
+    CHECK(clean.applied);
+    CHECK(near(clean.end, clean.rest));
+    CHECK(clean.worstStep < 1.0 / 256.0);
+    CHECK(clean.past < 1.0 / 64.0);
+    CHECK(clean.walkedBack < 1.0 / 32.0);
+
+    // A radio's jitter: up to two ticks late, so some ticks bring nothing and
+    // some bring two. The guess used to overshoot by a fifth of a block here
+    // and walk back three quarters of one in all.
+    const int jitter[] = {0, 1, 1, 0, 2, 0, 1, 0, 0, 2, 1, 1, 0, 2};
+    const Coast rough = letGoOfTheStick(jitter, int(sizeof jitter / sizeof jitter[0]));
+    CHECK(rough.applied);
+    CHECK(near(rough.end, rough.rest));
+    CHECK(rough.worstStep < 1.0 / 64.0);
+    CHECK(rough.past < 1.0 / 64.0);
+    CHECK(rough.walkedBack < 1.0 / 32.0);
 }
 
 TEST(a_turn_past_north_goes_the_short_way_round)
@@ -559,27 +684,31 @@ TEST(a_mob_the_server_owns_is_drawn_here_and_decided_there)
     // clock, so one block arrives as a third, then a half of the rest, then
     // the rest. A packet does not teleport an animal; it sets it going.
     // It follows the server as a player does (see core/entity/server_track.hpp):
-    // on the newest packet while they flow, rather than jumping to each one.
+    // just short of the newest packet while they flow, rather than jumping to
+    // each one.
     CHECK(entities.apply(relMove(77, 8, 0, 0), &scene.w()));
     CHECK(near(herd[0].body.x, 4.5));  // nothing until the next tick
     herd.tick(scene.w(), around);
-    CHECK(near(herd[0].body.x, 4.75));
+    const double first = herd[0].body.x;
+    CHECK(first > 4.5 && first <= 4.75);
     // **And the frames between two ticks slide across the step**: the body
     // still remembers where the tick began, so half way to the next tick is
     // drawn half way along. A placement would have snapped that away and the
     // animal would step twenty times a second.
     CHECK(near(herd[0].body.prevX, 4.5));
-    CHECK(near(herd[0].body.renderX(0.5f), 4.625));
+    CHECK(near(herd[0].body.renderX(0.5f), (4.5 + first) / 2.0));
     CHECK(entities.apply(relMove(77, 8, 0, 0), &scene.w()));
     herd.tick(scene.w(), around);
-    CHECK(near(herd[0].body.x, 5.0));
+    const double second = herd[0].body.x;
+    CHECK(second > first && second <= 5.0);
     // A late packet is walked through...
     herd.tick(scene.w(), around);
-    CHECK(near(herd[0].body.x, 5.25));
+    const double bridged = herd[0].body.x;
+    CHECK(bridged > second);
     CHECK(entities.apply(relMove(77, 8, 0, 0), &scene.w()));
     CHECK(entities.apply(relMove(77, 8, 0, 0), &scene.w()));
     herd.tick(scene.w(), around);
-    CHECK(near(herd[0].body.x, 5.5));
+    CHECK(herd[0].body.x > bridged && herd[0].body.x <= 5.5);
 
     // ...and having arrived it stops, however long nothing more is said, the
     // step it guessed past the end taken back.

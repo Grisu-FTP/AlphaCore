@@ -5,6 +5,8 @@
 
 #include <cmath>
 
+#include "core/entity/player_body.hpp"
+
 namespace mc::entity {
 
 namespace {
@@ -18,11 +20,15 @@ double clampSpeed(double v)
 
 double lengthSquared(double dx, double dy, double dz) { return dx * dx + dy * dy + dz * dz; }
 
+// The header spells it out so that it need not include the player's body.
+static_assert(ServerTrack::kOnFoot == double(kGroundFrictionBase), "a1.1.2's ground friction");
+
 }  // namespace
 
-void ServerTrack::place(double px, double py, double pz)
+void ServerTrack::place(double px, double py, double pz, double pcarry)
 {
     *this = ServerTrack{};
+    carry = pcarry;
     x = sampleX = px;
     y = sampleY = py;
     z = sampleZ = pz;
@@ -38,6 +44,9 @@ void ServerTrack::receive(double px, double py, double pz)
     y = py;
     z = pz;
     updated = true;
+    if (packets < 255) {
+        ++packets;
+    }
 }
 
 int ServerTrack::horizon() const
@@ -76,7 +85,16 @@ bool ServerTrack::step(double* bx, double* by, double* bz)
         // -- otherwise the first step after standing still would read as a
         // crawl and the body would trail it.
         const int usual = int(interval + 0.5f) < 1 ? 1 : int(interval + 0.5f);
-        const double ticks = double(sinceSample <= horizon() ? sinceSample : usual);
+        int spanned = sinceSample <= horizon() ? sinceSample : usual;
+        // **Never fewer ticks than packets.** The server sends one a tick at
+        // most, so two that arrive together after a one-tick gap are two
+        // ticks of walking delivered early by a delay that shrank, not a
+        // body that went twice as fast -- which is a guess sent past the
+        // stop and walked back.
+        if (spanned < int(packets)) {
+            spanned = int(packets);
+        }
+        const double ticks = double(spanned);
         vx = clampSpeed((x - sampleX) / ticks);
         vy = clampSpeed((y - sampleY) / ticks);
         vz = clampSpeed((z - sampleZ) / ticks);
@@ -86,6 +104,7 @@ bool ServerTrack::step(double* bx, double* by, double* bz)
         sampleY = y;
         sampleZ = z;
         sinceSample = 0;
+        packets = 0;
         updated = false;
     }
 
@@ -95,7 +114,14 @@ bool ServerTrack::step(double* bx, double* by, double* bz)
     if (sinceSample < horizon()) {
         // One tick of lead as well as the gap, so the half-way body lands on
         // the confirmed position while packets flow rather than a tick behind.
-        const double lead = double(sinceSample + 1);
+        // Each tick keeps `carry` of the last: a vehicle's `sinceSample + 1`
+        // whole steps, a walker's coast to where letting go would stop it.
+        double lead = 0.0;
+        double share = 1.0;
+        for (int tick = 0; tick <= sinceSample; ++tick) {
+            share *= carry;
+            lead += share;
+        }
         aimX += vx * lead;
         aimY += vy * lead;
         aimZ += vz * lead;

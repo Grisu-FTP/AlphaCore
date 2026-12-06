@@ -58,6 +58,18 @@ void setTileItems(world::TileEntity& tile, const item::ItemStack* in, int slots)
 bool furnaceCanSmelt(const item::ItemStack slots[kFurnaceSlotCount]);
 void furnaceSmelt(item::ItemStack slots[kFurnaceSlotCount]);
 
+// **The tail of `TileEntityFurnace`'s readFromNBT.** `currentItemBurnTime` is not saved, so a
+// load asks the fuel slot what it burns for, as the jar does -- and then, where
+// the jar does not, makes it no less than the fire has left. The jar's answer
+// is wrong whenever what is burning is not what sits in the slot, and a lava
+// bucket never is: it burns as a whole item and leaves the slot empty, so the
+// fire has 20,000 ticks left against the 200 the screen assumes for nothing,
+// and its flame (`burnTime * 12 / currentItemBurnTime`) is drawn 1,200 pixels
+// tall -- a strip of the furnace sheet up the screen. Taking what is left as
+// the whole draws a full flame that burns down with it instead. Only the
+// screen reads the value; the next fuel taken replaces it.
+void furnaceLoaded(world::TileEntity& tile);
+
 // `TileEntityFurnace`'s method for the furnace at a position, found by that position in the
 // column's list. Returns true when `onInventoryChanged` would have run -- fuel
 // taken, an item smelted, the fire lit or out -- which is when the column wants

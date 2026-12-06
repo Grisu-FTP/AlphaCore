@@ -261,8 +261,9 @@ Mob* MobSystem::spawnFromServer(const tick::TickWorld& world, i32 entityId, MobT
     // a method of another original class seeds `bd/be/bf` from the spawn packet and *then* places the
     // body there, so the first relative move that arrives is measured against
     // the spawn point and not against zero. Nothing is owed yet, so the clock
-    // is at rest.
-    mob.track.place(x, y, z);
+    // is at rest. An animal walks as a player does, so it is guessed to coast
+    // to a stop the same way.
+    mob.track.place(x, y, z, ServerTrack::kOnFoot);
     mob.serverYaw = double(yaw);
     mob.serverPitch = double(pitch);
     mob.smoothTicks = 0;

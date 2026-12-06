@@ -107,6 +107,18 @@ void furnaceSmelt(item::ItemStack slots[kFurnaceSlotCount])
     }
 }
 
+void furnaceLoaded(world::TileEntity& tile)
+{
+    item::ItemStack slots[kFurnaceSlotCount];
+    tileItems(tile, slots, kFurnaceSlotCount);
+    const item::ItemStack& fuel = slots[kFurnaceFuelSlot];
+    int current = fuelTicks(fuel.empty() ? item::ItemId(0) : item::ItemId(fuel.id));
+    if (current < tile.burnTime) {
+        current = tile.burnTime;
+    }
+    tile.currentBurnTime = i16(current);
+}
+
 bool furnaceTickAt(TickWorld& world, i32 x, int y, i32 z)
 {
     std::vector<world::TileEntity>* list = world.tileEntitiesAt(x, z);

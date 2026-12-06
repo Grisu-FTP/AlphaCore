@@ -2,6 +2,7 @@
 
 #include "core/nbt/nbt.hpp"
 #include "core/nbt/writer.hpp"
+#include "core/tick/furnace.hpp"
 #include "core/world/tile_entity.hpp"
 #include "impl/storage/alpha_chunkfiles/item_nbt.hpp"
 
@@ -244,6 +245,12 @@ bool decodeTileEntity(nbt::Reader& outer, TileEntity* tile, bool* usable)
         } else if (!tile->preserved.capture(r, name, type)) {
             return false;
         }
+    }
+
+    // `TileEntityFurnace`'s readFromNBT ends by asking the fuel slot what it burns for, once
+    // every field has been read, in whatever order the file had them.
+    if (tile->kind == TileEntityKind::Furnace) {
+        tick::furnaceLoaded(*tile);
     }
 
     *usable = seen.complete();

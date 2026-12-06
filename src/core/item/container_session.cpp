@@ -627,8 +627,14 @@ int ContainerSession::furnaceCookScaled(int scale) const
 
 int ContainerSession::furnaceBurnScaled(int scale) const
 {
+    // `getBurnTimeRemainingScaled`: against `currentItemBurnTime`, or 200 when that is zero.
     const int current = furnaceCurrentBurn_ == 0 ? tick::kFurnaceCookTicks : furnaceCurrentBurn_;
-    return furnaceBurn_ * scale / current;
+    const int scaled = furnaceBurn_ * scale / current;
+    // **Never past the flame's own cell.** A fire with more left than that
+    // reference -- a lava bucket's, from a host whose load does not raise it
+    // (see `tick::furnaceLoaded`) -- would otherwise be drawn as a strip of
+    // the sheet hundreds of pixels tall.
+    return scaled > scale ? scale : scaled < 0 ? 0 : scaled;
 }
 
 }  // namespace mc::item

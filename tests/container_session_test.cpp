@@ -103,6 +103,30 @@ TEST(a_furnace_click_writes_the_tile_entity_and_a_tick_shows_after_a_pull)
     CHECK(s.furnaceBurnScaled(14) > 0);
 }
 
+TEST(a_furnace_flame_never_grows_past_its_cell)
+{
+    // A fire with no measure of its whole -- a lava bucket's, sent by a host
+    // whose load leaves `currentBurnTime` at zero -- is scaled against 200 in
+    // the jar and drawn as a strip of the sheet up the screen.
+    SceneWorld scene(0, 0);
+    scene.place(kX, kY, kZ, block::BlockId(Block::Furnace), 2);
+    std::vector<world::TileEntity>* list = scene.w().tileEntitiesAt(kX, kZ);
+    world::TileEntity& tile =
+        world::putTileEntity(*list, kX, kY, kZ, world::TileEntityKind::Furnace);
+    tile.burnTime = 19000;
+    tile.currentBurnTime = 0;
+
+    ContainerSession s;
+    CHECK(s.openFurnace(scene.w(), kX, kY, kZ));
+    CHECK_EQ(s.furnaceBurnScaled(12), 12);
+
+    // A fire that is properly measured is the jar's.
+    tile.burnTime = 800;
+    tile.currentBurnTime = 1600;
+    CHECK(s.pull(&scene.w()));
+    CHECK_EQ(s.furnaceBurnScaled(12), 6);
+}
+
 TEST(a_double_chests_second_half_starts_at_slot_twenty_seven)
 {
     SceneWorld scene(0, 0);

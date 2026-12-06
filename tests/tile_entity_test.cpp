@@ -303,6 +303,9 @@ TEST(all_four_kinds_round_trip_through_a_chunk_file)
         CHECK_EQ(furnace->cookTime, i16(33));
         CHECK_EQ(int(furnace->items.size()), 1);
         CHECK_EQ(int(furnace->items[0].slot), 1);
+        // Not on disk: `TileEntityFurnace`'s readFromNBT asks the fuel slot (coal), even with
+        // `Items` read after `BurnTime`.
+        CHECK_EQ(furnace->currentBurnTime, i16(1600));
 
         const TileEntity* sign = tileAt(*c, 39, 43, -40);
         CHECK(sign != nullptr);

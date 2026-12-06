@@ -631,7 +631,9 @@ bool RemoteEntities::apply(const Packet& packet, tick::TickWorld* world)
         player->prevX = player->x;
         player->prevY = player->y;
         player->prevZ = player->z;
-        player->track.place(player->x, player->y, player->z);
+        // On foot: a guess that coasts to a stop, so one who stands still is
+        // not walked past the spot and back. See core/entity/server_track.hpp.
+        player->track.place(player->x, player->y, player->z, entity::ServerTrack::kOnFoot);
         player->yaw = fromByteAngle(packet.integer(4));
         player->pitch = fromByteAngle(packet.integer(5));
         player->prevYaw = player->yaw;

@@ -117,9 +117,10 @@ struct TileEntity {
     i16 burnTime = 0;
     i16 cookTime = 0;
 
-    // `TileEntityFurnace`'s field -- currentItemBurnTime. **Runtime only**: never encoded, and zero
-    // after a load until the furnace next takes fuel, where `TileEntityFurnace`'s method
-    // recomputes it from the fuel slot. Only the screen's flame reads it.
+    // `TileEntityFurnace`'s field -- currentItemBurnTime. **Runtime only**: never encoded. A load
+    // recomputes it from the fuel slot, as `TileEntityFurnace`'s readFromNBT does, but never
+    // below what the fire has left (`tick::furnaceLoaded`); taking fuel sets it to that fuel's
+    // burn time. Only the screen's flame reads it.
     i16 currentBurnTime = 0;
 
     // a field of another original class. Fixed-width because the original's own limit is fifteen.

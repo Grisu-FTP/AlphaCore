@@ -117,6 +117,39 @@ TEST(a_lava_bucket_burns_bucket_and_all)
     CHECK(slotOf(scene, tick::kFurnaceFuelSlot).empty());
 }
 
+TEST(a_furnace_loaded_mid_burn_draws_a_flame_that_fits_its_cell)
+{
+    // **The flame after a load.** `currentItemBurnTime` is not saved. The jar
+    // asks the fuel slot again, which is right while the same fuel is stacked
+    // there...
+    world::TileEntity tile = world::makeTileEntity(kX, kY, kZ, world::TileEntityKind::Furnace);
+    const ItemStack coal[3] = {stack(i16(Block::IronOre), 4), stack(i16(Item::Coal), 3), {}};
+    tick::setTileItems(tile, coal, 3);
+    tile.burnTime = 900;
+    tick::furnaceLoaded(tile);
+    CHECK_EQ(tile.currentBurnTime, i16(1600));
+
+    // ...and wrong for a lava bucket, which leaves the slot empty: 19,000
+    // ticks to go against the 200 the screen assumes for nothing drew the
+    // flame 1,140 pixels tall. What the fire has left is the whole of it.
+    const ItemStack lava[3] = {stack(i16(Block::Sand), 1), {}, {}};
+    tick::setTileItems(tile, lava, 3);
+    tile.burnTime = 19000;
+    tick::furnaceLoaded(tile);
+    CHECK_EQ(tile.currentBurnTime, i16(19000));
+
+    // A shorter fuel stacked behind it is no better a measure.
+    const ItemStack sticks[3] = {stack(i16(Block::Sand), 1), stack(i16(Item::Stick), 5), {}};
+    tick::setTileItems(tile, sticks, 3);
+    tick::furnaceLoaded(tile);
+    CHECK_EQ(tile.currentBurnTime, i16(19000));
+
+    // A cold furnace keeps the jar's answer, which nothing reads until it lights.
+    tile.burnTime = 0;
+    tick::furnaceLoaded(tile);
+    CHECK_EQ(tile.currentBurnTime, i16(100));
+}
+
 TEST(the_output_slot_holding_something_else_stops_the_furnace)
 {
     SceneWorld scene(0, 0);
