@@ -948,7 +948,7 @@ void Game::frame(const GameInput& input, float dt, i64 nowTick, float partial)
     double ex, ey, ez, lx, ly, lz;
     eye(&ex, &ey, &ez, partial);
     look(&lx, &ly, &lz);
-    aim_ = entity::rayTrace(*tick, ex, ey, ez, lx, ly, lz);
+    aim_ = entity::rayTrace(*tick, ex, ey, ez, lx, ly, lz, blockReach());
     // `getMouseOver`'s second half: an entity within `kEntityReach` and nearer
     // than that block *is* `objectMouseOver`, and the block behind it is then
     // neither outlined, broken nor clicked. Computed here, with the frame's own
@@ -963,10 +963,25 @@ void Game::frame(const GameInput& input, float dt, i64 nowTick, float partial)
     if (!aim_.hit && tick->bedrockBridging()) {
         double fx, fy, fz;
         feet(&fx, &fy, &fz);
-        bridgeAim_ = entity::bridgeTarget(*tick, ex, ey, ez, lx, ly, lz, fx, fy, fz);
+        bridgeAim_ =
+            entity::bridgeTarget(*tick, ex, ey, ez, lx, ly, lz, fx, fy, fz, blockReach());
     }
 
     editBlocks(input, nowTick);
+}
+
+double Game::blockReach() const
+{
+    return creative_ ? entity::kCreativeBlockReach : entity::kBlockReach;
+}
+
+// A block in hand and no entity in the way; the geometry is
+// `entity::isTowerPlacement`'s.
+bool Game::towerTarget() const
+{
+    const item::ItemId held = inventory_.selectedItem();
+    return held > 0 && held < 256 && !aimEntity_.found()
+           && entity::isTowerPlacement(aim_, body_.box);
 }
 
 // The button half of 3DAlpha's `editBlocks`: a fresh press acts at once, a
@@ -994,8 +1009,20 @@ void Game::editBlocks(const GameInput& input, i64 nowTick)
     }
     const bool digRepeats = creative_ && input.attackHeld && !attackLatched_;
     const bool pressed = input.attackPressed || input.usePressed;
+    // **Creative's tower**, the console editions' way of building straight up:
+    // flying up with the place button held while looking down, the block goes
+    // under the player as soon as there is room for it -- every tick rather
+    // than every `kRepeatTicks`, so the column keeps up with the flight's 0.6
+    // blocks a tick. `towerTarget` only answers yes for a cell already clear
+    // of the player's box, so the faster repeat never sends a place the
+    // placement itself would refuse; it is still held to one a tick so a
+    // refusal for any other reason (the top of the world, a chunk not in) is
+    // not retried every frame.
+    const bool towering = creative_ && input.useHeld && !input.attackHeld && towerTarget()
+                          && nowTick != lastEditTick_;
     const bool repeating =
-        (input.useHeld || digRepeats) && nowTick - lastEditTick_ >= kRepeatTicks;
+        towering
+        || ((input.useHeld || digRepeats) && nowTick - lastEditTick_ >= kRepeatTicks);
     if (!pressed && !repeating) {
         // **A held Survival dig swings on the click timer, not on the arm's
         // own.** `Minecraft.runTick` re-fires `clickMouse(0)` every quarter

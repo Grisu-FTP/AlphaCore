@@ -152,3 +152,73 @@ TEST(the_face_a_ray_strikes_names_the_block_a_placement_goes_into)
     const RayHit up = rayTrace(scene.w(), 0.5, 67.0, 0.5, 0.0, 1.0, 0.0);
     CHECK(!up.hit);
 }
+
+TEST(creative_reaches_two_blocks_further_than_survival)
+{
+    // A wall five blocks in front of the eye: past Survival's four, inside
+    // Creative's six.
+    SceneWorld scene(0, 0);
+    for (int y = 60; y <= 70; ++y) {
+        for (i32 x = -3; x <= 3; ++x) {
+            scene.place(x, y, 5, BlockId(mcver::Block::Stone), 0);
+        }
+    }
+    CHECK_EQ(entity::kCreativeBlockReach, entity::kBlockReach + 2.0);
+
+    const RayHit survival = rayTrace(scene.w(), 0.5, 65.5, 0.5, 0.0, 0.0, 1.0);
+    CHECK(!survival.hit);
+    const RayHit creative =
+        rayTrace(scene.w(), 0.5, 65.5, 0.5, 0.0, 0.0, 1.0, entity::kCreativeBlockReach);
+    CHECK(creative.hit);
+    CHECK_EQ(creative.z, 5);
+    CHECK_EQ(int(creative.face), int(mesh::kFaceNegZ));
+}
+
+namespace {
+
+// The player's box with its feet at (x, y, z): 0.6 across, 1.8 tall.
+AABB bodyAt(double x, double y, double z)
+{
+    return AABB{x - 0.3, y, z - 0.3, x + 0.3, y + 1.8, z + 0.3};
+}
+
+// A hit on the top face of the block at (x, y, z).
+RayHit topOf(i32 x, int y, i32 z)
+{
+    RayHit hit;
+    hit.hit = true;
+    hit.x = x;
+    hit.y = y;
+    hit.z = z;
+    hit.face = mesh::kFacePosY;
+    return hit;
+}
+
+}  // namespace
+
+TEST(a_tower_placement_is_the_cell_below_a_body_that_has_risen_clear_of_it)
+{
+    // Standing on the block: the placement would go in the feet's own cell.
+    CHECK(!entity::isTowerPlacement(topOf(0, 64, 0), bodyAt(0.5, 65.0, 0.5)));
+    // Half-way up a flight: not clear yet.
+    CHECK(!entity::isTowerPlacement(topOf(0, 64, 0), bodyAt(0.5, 65.6, 0.5)));
+    // Exactly clear, and well clear: the cell below is free.
+    CHECK(entity::isTowerPlacement(topOf(0, 64, 0), bodyAt(0.5, 66.0, 0.5)));
+    CHECK(entity::isTowerPlacement(topOf(0, 64, 0), bodyAt(0.5, 67.8, 0.5)));
+    // Straddling a corner still counts as the body's own column.
+    CHECK(entity::isTowerPlacement(topOf(0, 64, 0), bodyAt(1.1, 66.0, -0.1)));
+    // A neighbouring column does not.
+    CHECK(!entity::isTowerPlacement(topOf(1, 64, 0), bodyAt(0.5, 66.0, 0.5)));
+    // Only the top face: a side hit places beside the stack, not under it.
+    RayHit side = topOf(0, 65, 1);
+    side.face = mesh::kFaceNegZ;
+    CHECK(!entity::isTowerPlacement(side, bodyAt(0.5, 66.0, 0.5)));
+    // A miss never is.
+    CHECK(!entity::isTowerPlacement(RayHit{}, bodyAt(0.5, 66.0, 0.5)));
+}
+
+TEST(a_tower_placement_works_across_the_negative_axis)
+{
+    CHECK(entity::isTowerPlacement(topOf(-640, 64, -1), bodyAt(-639.5, 66.0, -0.5)));
+    CHECK(!entity::isTowerPlacement(topOf(-640, 64, -1), bodyAt(-638.5, 66.0, -0.5)));
+}

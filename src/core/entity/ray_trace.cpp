@@ -231,6 +231,18 @@ RayHit rayTrace(const tick::TickWorld& world, double eyeX, double eyeY, double e
     return miss;
 }
 
+bool isTowerPlacement(const RayHit& aim, const AABB& body)
+{
+    if (!aim.hit || aim.face != mesh::kFacePosY) {
+        return false;
+    }
+    const double x = double(aim.placeX());
+    const double y = double(aim.placeY());
+    const double z = double(aim.placeZ());
+    return body.minX < x + 1.0 && body.maxX > x && body.minZ < z + 1.0 && body.maxZ > z
+           && y + 1.0 <= body.minY;
+}
+
 double entityPickReach(double eyeX, double eyeY, double eyeZ, const RayHit& blockHit)
 {
     double reach = kBlockReach;

@@ -38,7 +38,14 @@ namespace mc::entity {
 // actually uses.
 inline constexpr double kBlockReach = 4.0;
 
-// a1.1.2's own step cap: twenty cells, which a four-block ray cannot exhaust.
+// **Creative reaches two blocks further**, which a1.1.2 cannot say anything
+// about because it has no gamemode. The console editions give their creative
+// mode the extra reach, and building at a distance is most of what the mode is
+// for. Blocks only: the entity pick keeps `kEntityReach`.
+inline constexpr double kCreativeBlockReach = kBlockReach + 2.0;
+
+// a1.1.2's own step cap: twenty cells, which neither a four- nor a six-block
+// ray can exhaust (a ray of length L crosses at most about L*sqrt(3) + 3).
 inline constexpr int kRayStepLimit = 20;
 
 struct RayHit {
@@ -97,6 +104,15 @@ RayHit rayTrace(const tick::TickWorld& world, double eyeX, double eyeY, double e
 RayHit bridgeTarget(const tick::TickWorld& world, double eyeX, double eyeY, double eyeZ,
                     double dirX, double dirY, double dirZ, double feetX, double feetY,
                     double feetZ, double reach = kBlockReach);
+
+// Creative's tower: whether a placement against `aim` would fill a cell **in
+// the body's own column and wholly below its feet** -- overlapping `body`
+// across, with the cell's top at or under the box's bottom. Only a hit on a
+// top face counts. Standing on the ground and looking down puts the placement
+// in the feet's own cell, which the body is in, so this is false there; it
+// turns true only once the body has risen clear of the block it would stand
+// on. See `play::Game::editBlocks` for what it speeds up.
+bool isTowerPlacement(const RayHit& aim, const AABB& body);
 
 // ---------------------------------------------------------------------------
 // The entity half of the crosshair -- `EntityRenderer`'s method, EntityRenderer.getMouseOver

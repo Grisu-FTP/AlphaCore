@@ -423,6 +423,11 @@ private:
         const item::ItemId held = inventory_.selectedItem();
         return bridgeAim_.hit && held > 0 && held < 256;
     }
+    // The crosshair's block reach: `kCreativeBlockReach` in Creative.
+    double blockReach() const;
+    // Creative's tower: a block in hand, aimed at the top of a block in the
+    // player's own column wholly below their feet. See `editBlocks`.
+    bool towerTarget() const;
     item::EntityTarget aimEntity_;
     item::LimitedEntity refused_ = item::LimitedEntity::None;
 
