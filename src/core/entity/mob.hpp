@@ -86,6 +86,34 @@ class Explosion;
 // The dropped stacks a blast reaches. See `MobSurroundings::items`.
 class ItemEntitySystem;
 
+// **Everything else a blast reaches**, which in a1.1.2 is every entity there
+// is. See `BlastTargets`.
+class BoatSystem;
+class MinecartSystem;
+class PaintingSystem;
+class PrimedTntSystem;
+class FallingBlockSystem;
+class ArrowSystem;
+class SnowballSystem;
+
+// **The pools `applyBlast` reaches beyond the mobs, the player and the items.**
+// `Explosion` takes every entity in its box and does two things to each:
+// `attackEntityFrom(exploder, damage)`, which only three of these override --
+// a painting dies and drops itself, a boat and a cart take `damage * 10` on
+// their counter and so break (a chest cart spilling) -- and the impulse added
+// to its motion, which all of them take: lit TNT and falling sand are flung,
+// so are arrows and snowballs in flight. Any of them unset is a blast that
+// leaves that pool alone.
+struct BlastTargets {
+    BoatSystem* boats = nullptr;
+    MinecartSystem* minecarts = nullptr;
+    PaintingSystem* paintings = nullptr;
+    PrimedTntSystem* tnt = nullptr;
+    FallingBlockSystem* falling = nullptr;
+    ArrowSystem* arrows = nullptr;
+    SnowballSystem* snowballs = nullptr;
+};
+
 // **The nine, in the order `PlayerControllerSP`'s two spawners list them.** Each array is what
 // a spawn draws its type from, and a reader comparing the two should not have
 // to reorder one of them:
@@ -809,6 +837,8 @@ struct MobSurroundings {
     // creeper or TNT going off beside one destroys it. Unset is a blast that
     // leaves items alone, which is what every headless caller gets.
     ItemEntitySystem* items = nullptr;
+    // And the rest, for the same reason. See `BlastTargets`.
+    BlastTargets blastTargets;
 };
 
 // **No cap, as with every other pool here** -- a1.1.2 caps mob *spawning* and

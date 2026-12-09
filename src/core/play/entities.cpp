@@ -370,6 +370,13 @@ void Entities::tick(tick::TickWorld& world, const Player& player, const Rules& r
     around.shootArrowCtx = this;
     // A creeper's blast and TNT's both destroy what is lying near them.
     around.items = &drops_;
+    around.blastTargets.boats = &boats_;
+    around.blastTargets.minecarts = &minecarts_;
+    around.blastTargets.paintings = &paintings_;
+    around.blastTargets.tnt = &tnt_;
+    around.blastTargets.falling = &falling_;
+    around.blastTargets.arrows = &arrows_;
+    around.blastTargets.snowballs = &snowballs_;
     mobs_.tick(world, around);
 
     // **Primed TNT, ticked here and not beside the falling blocks**, because
@@ -460,6 +467,40 @@ void Entities::tick(tick::TickWorld& world, const Player& player, const Rules& r
     // never run it.
     for (int i = 0; i < drops_.count(); ++i) {
         tick::entityCollidedWithBlocks(world, drops_[i].box);
+    }
+    // **And every other entity that runs `moveEntity`**: an animal or a
+    // monster, a boat, a cart, falling sand and primed TNT all end their move
+    // in the same scan, so a zombie walking on a stone plate presses it and a
+    // cart rolling over a wooden one does too. Arrows and snowballs move by
+    // ray and never run it, which is the jar's. **Only where this world is
+    // simulated**: a guest's copies walk to the server's positions, and the
+    // server's own scan presses the plate and sends the change.
+    if (rules.spawnsLocally) {
+        for (int i = 0; i < mobs_.count(); ++i) {
+            if (mobs_[i].alive) {
+                tick::entityCollidedWithBlocks(world, mobs_[i].body.box);
+            }
+        }
+        for (int i = 0; i < boats_.count(); ++i) {
+            if (boats_[i].alive) {
+                tick::entityCollidedWithBlocks(world, boats_[i].box);
+            }
+        }
+        for (int i = 0; i < minecarts_.count(); ++i) {
+            if (minecarts_[i].alive) {
+                tick::entityCollidedWithBlocks(world, minecarts_[i].box);
+            }
+        }
+        for (int i = 0; i < falling_.count(); ++i) {
+            if (falling_[i].alive()) {
+                tick::entityCollidedWithBlocks(world, falling_[i].box);
+            }
+        }
+        for (int i = 0; i < tnt_.count(); ++i) {
+            if (tnt_[i].alive()) {
+                tick::entityCollidedWithBlocks(world, tnt_[i].box);
+            }
+        }
     }
 
     shootWorld_ = nullptr;

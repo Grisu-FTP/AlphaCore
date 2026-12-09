@@ -83,6 +83,14 @@ inline constexpr float kAirAcceleration = 0.02f;
 // 0.02 under 0.91 friction, 0.018. In water that is a boat near 0.36 a tick;
 // on land the ground halving leaves it at about 0.007.
 inline constexpr float kRiderAcceleration = kAirAcceleration;
+
+// **A player sits half a block into its seat.** A vehicle places its rider at
+// `posY + getMountedYOffset() + rider.getYOffset()`, and `Entity.getYOffset()`
+// is `yOffset` -- but `EntityPlayer` overrides it as `yOffset - 0.5F`, the one
+// override in the jar. So a mob riding something has its feet on the seat, and
+// the player's are 0.5 below it: in a boat that puts them 0.8 under the hull's
+// centre, waist-deep in the boat rather than standing on its floor.
+inline constexpr float kPlayerRideDrop = 0.5f;
 inline constexpr double kSneakProbe = 0.05;
 
 // **A sneaking player moves at 30 %, and this one really is a1.1.2's.** The
@@ -495,8 +503,8 @@ struct PlayerBody {
     // and the air friction and then puts the body where the seat says.
     //
     // `seatY` is the vehicle's `posY + getMountedYOffset()`; this adds the
-    // body's own `yOffset` on top, which is the rider's business and not the
-    // vehicle's.
+    // body's own `getYOffset()` on top, which is the rider's business and not
+    // the vehicle's -- and for a player is `kPlayerRideDrop` short of `yOffset`.
     void tickRiding(const PlayerInput& input, double seatX, double seatY, double seatZ);
 
     // **The position half of `tickRiding`, for a vehicle that moves after its
@@ -511,6 +519,9 @@ struct PlayerBody {
     // that this tick, and doing it twice would flatten the camera's
     // interpolation to nothing.
     void followSeat(double seatX, double seatY, double seatZ);
+
+    // What both of those put the body at: `getYOffset()` on top of the seat.
+    void placeOnSeat(double seatX, double seatY, double seatZ);
 
     // `Entity`'s method and `Entity`'s method. Both shrink the body's box by 0.4 top and bottom
     // before asking, so a puddle at the ankles is not water to swim in.

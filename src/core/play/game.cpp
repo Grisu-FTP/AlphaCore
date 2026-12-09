@@ -157,11 +157,44 @@ bool Game::anyEntityIn(void* ctx, const AABB& box, tick::EntityFilter filter)
     if (filter != tick::EntityFilter::Everything) {
         return false;
     }
-    const entity::ItemEntitySystem& drops = game->entities_.drops();
+    const Entities& all = game->entities_;
+    const entity::ItemEntitySystem& drops = all.drops();
     for (int i = 0; i < drops.count(); ++i) {
         if (drops[i].box.intersects(box)) {
             return true;
         }
+    }
+    // **Nor is anything else**, and a wooden plate's
+    // `getEntitiesWithinAABBExcludingEntity(null, box)` takes every entity
+    // there is: a boat, a cart, falling sand, lit TNT, an arrow stuck in the
+    // plate, a painting hanging low enough to reach into it.
+    const entity::BoatSystem& boats = all.boats();
+    for (int i = 0; i < boats.count(); ++i) {
+        if (boats[i].alive && boats[i].box.intersects(box)) return true;
+    }
+    const entity::MinecartSystem& carts = all.minecarts();
+    for (int i = 0; i < carts.count(); ++i) {
+        if (carts[i].alive && carts[i].box.intersects(box)) return true;
+    }
+    const entity::FallingBlockSystem& falling = all.falling();
+    for (int i = 0; i < falling.count(); ++i) {
+        if (falling[i].alive() && falling[i].box.intersects(box)) return true;
+    }
+    const entity::PrimedTntSystem& tnt = all.tnt();
+    for (int i = 0; i < tnt.count(); ++i) {
+        if (tnt[i].alive() && tnt[i].box.intersects(box)) return true;
+    }
+    const entity::ArrowSystem& arrows = all.arrows();
+    for (int i = 0; i < arrows.count(); ++i) {
+        if (arrows[i].alive && arrows[i].box.intersects(box)) return true;
+    }
+    const entity::SnowballSystem& snowballs = all.snowballs();
+    for (int i = 0; i < snowballs.count(); ++i) {
+        if (snowballs[i].alive && snowballs[i].box.intersects(box)) return true;
+    }
+    const entity::PaintingSystem& paintings = all.paintings();
+    for (int i = 0; i < paintings.count(); ++i) {
+        if (paintings[i].alive && paintings[i].box.intersects(box)) return true;
     }
     return false;
 }
@@ -1555,6 +1588,10 @@ void Game::tick(const GameInput& input, int ticks)
                     item::BreakContext dig{*tick, inventory_, fx};
                     dig.eyeInWater = entity::playerEyeInWater(*tick, body_);
                     dig.onGround = body_.onGround;
+                    // What the hand held *before* the blow: a tool used up on
+                    // the block that gives still harvests it, here and on the
+                    // server, which is handed this id to ask the same question.
+                    const int heldBefore = int(inventory_.selectedItem());
                     const bool broke = breaker_.damage(dig, aim.x, aim.y, aim.z, int(aim.face));
                     if (broke) {
                         inventoryEdited();
@@ -1564,8 +1601,7 @@ void Game::tick(const GameInput& input, int ticks)
                     // button is down -- with a 3 behind it on the tick the
                     // block gives.
                     if (net_ != nullptr) {
-                        net_->digProgress(aim.x, aim.y, aim.z, int(aim.face), broke,
-                                          int(inventory_.selectedItem()));
+                        net_->digProgress(aim.x, aim.y, aim.z, int(aim.face), broke, heldBefore);
                     }
                     digging = true;
                 }

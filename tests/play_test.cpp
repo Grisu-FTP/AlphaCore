@@ -186,3 +186,83 @@ TEST(online_makes_a_key_hands_it_back_and_gives_up_without_an_address)
     CHECK(!again.keyIsNew());
     CHECK_EQ(platform.keysCommitted, 1);
 }
+
+// ---- pressure plates under everything that moves ----------------------
+//
+// `Entity.moveEntity` ends in the block-collision scan for every entity that
+// runs it, so a mob arms a stone plate and a boat a wooden one. `Entities::tick`
+// used to run it for dropped items alone.
+
+#include "core/entity/boat.hpp"
+#include "core/entity/mob.hpp"
+#include "core/play/entities.hpp"
+#include "core/tick/tick_world.hpp"
+#include "scene_world.hpp"
+
+namespace {
+
+// What `Game::anyEntityIn` answers, cut down to the two pools asked here.
+bool plateQuery(void* ctx, const AABB& box, tick::EntityFilter filter)
+{
+    const play::Entities& all = *static_cast<const play::Entities*>(ctx);
+    if (filter == tick::EntityFilter::Players) return false;
+    const entity::MobSystem& mobs = const_cast<play::Entities&>(all).mobs();
+    for (int i = 0; i < mobs.count(); ++i) {
+        if (mobs[i].alive && mobs[i].body.box.intersects(box)) return true;
+    }
+    if (filter != tick::EntityFilter::Everything) return false;
+    const entity::BoatSystem& boats = all.boats();
+    for (int i = 0; i < boats.count(); ++i) {
+        if (boats[i].alive && boats[i].box.intersects(box)) return true;
+    }
+    return false;
+}
+
+struct PlateYard {
+    mc::test::SceneWorld scene{0, 0};
+    play::Entities entities{1234};
+    play::Entities::Player player;
+    play::Entities::Rules rules;
+
+    PlateYard()
+    {
+        for (i32 x = -6; x <= 6; ++x) {
+            for (i32 z = -6; z <= 6; ++z) {
+                scene.place(x, 63, z, block::BlockId(mcver::Block::Stone), 0);
+            }
+        }
+        scene.w().setEntityQuery(&plateQuery, &entities);
+        // Close enough that nothing despawns, bodiless so it presses nothing,
+        // and Peaceful on bare stone so the spawners add nobody.
+        player.hasBody = false;
+        player.x = 6.5;
+        player.y = 65.62;
+        player.z = 6.5;
+        rules.difficulty = 0;
+    }
+
+    void run(int ticks)
+    {
+        for (int i = 0; i < ticks; ++i) entities.tick(scene.w(), player, rules);
+    }
+};
+
+}  // namespace
+
+TEST(a_pig_standing_on_a_stone_plate_presses_it)
+{
+    PlateYard y;
+    y.scene.place(0, 64, 0, block::BlockId(mcver::Block::StonePressurePlate), 0);
+    CHECK(y.entities.mobs().spawn(y.scene.w(), entity::MobType::Pig, 0.5, 64.0, 0.5, 0.0f));
+    y.run(1);
+    CHECK_EQ(int(y.scene.w().dataAt(0, 64, 0)), 1);
+}
+
+TEST(a_boat_on_a_wooden_plate_presses_it)
+{
+    PlateYard y;
+    y.scene.place(0, 64, 0, block::BlockId(mcver::Block::WoodenPressurePlate), 0);
+    CHECK(y.entities.boats().place(y.scene.w(), 0, 63, 0));
+    y.run(40);
+    CHECK_EQ(int(y.scene.w().dataAt(0, 64, 0)), 1);
+}

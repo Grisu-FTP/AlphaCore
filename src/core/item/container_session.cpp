@@ -526,6 +526,11 @@ SlotClick ContainerSession::quickMove(tick::TickWorld* world, Inventory& invento
     ItemStack& from = *where.stack;
     bool moved = false;
     bool intoGrid = false;
+    // **A chest cart is a chest here**, in all three places: where a stack
+    // taken out of it lands, where a stack put into it goes, and the write
+    // back. Missing the last one left the stack in the cart as well as in the
+    // hand.
+    const bool chest = kind_ == ScreenKind::Chest || kind_ == ScreenKind::MinecartChest;
 
     if (where.result) {
         // a method of another original class once per craft, and only for a result the player has room
@@ -541,12 +546,11 @@ SlotClick ContainerSession::quickMove(tick::TickWorld* world, Inventory& invento
         }
     } else if (where.playerSlot < 0) {
         const bool fromTheRight =
-            kind_ == ScreenKind::Chest
-            || (kind_ == ScreenKind::Furnace && index == tick::kFurnaceOutputSlot);
+            chest || (kind_ == ScreenKind::Furnace && index == tick::kFurnaceOutputSlot);
         moved = mergeInto(inventory, from, own, end, fromTheRight);
     } else {
         const ItemId id = ItemId(from.id);
-        if (kind_ == ScreenKind::Chest) {
+        if (chest) {
             moved = mergeInto(inventory, from, 0, own, false);
         } else {
             if (kind_ == ScreenKind::Inventory && def(id).armour >= 0) {
@@ -588,7 +592,7 @@ SlotClick ContainerSession::quickMove(tick::TickWorld* world, Inventory& invento
     if (where.grid || intoGrid) {
         refreshResult(grid_);
     }
-    if (kind_ == ScreenKind::Furnace || kind_ == ScreenKind::Chest) {
+    if (kind_ == ScreenKind::Furnace || chest) {
         push(world);
     }
     return out;

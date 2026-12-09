@@ -174,8 +174,10 @@ TEST(the_seat_is_under_the_boat_by_three_tenths)
 
     const entity::RiderSeat seat = pond.boats.seat();
     CHECK(seat.valid);
-    CHECK_EQ(seat.x, pond.boats[0].x);
-    CHECK_EQ(seat.z, pond.boats[0].z);
+    // Shifted 0.4 along the heading by the boat's `updateRiderPosition`.
+    const double rad = double(pond.boats[0].yaw) * 3.141592653589793 / 180.0;
+    CHECK(std::fabs(seat.x - (pond.boats[0].x + std::cos(rad) * 0.4)) < 1e-12);
+    CHECK(std::fabs(seat.z - (pond.boats[0].z + std::sin(rad) * 0.4)) < 1e-12);
     // `getMountedYOffset()` is the height times zero, minus 0.3, which is a
     // constant with
     // the height multiplied out by zero.
@@ -184,10 +186,11 @@ TEST(the_seat_is_under_the_boat_by_three_tenths)
 
 TEST(a_rider_sits_in_the_boat_rather_than_under_or_above_it)
 {
-    // The arithmetic in `updateRidden` cancels -- 1.62 goes into `setPosition`
-    // and comes straight back out of the box -- so the feet land exactly on the
-    // seat. Getting it wrong by the eye height is the easy mistake and puts the
-    // camera in the water.
+    // `updateRidden` passes `seat + getYOffset()` to `setPosition`, and
+    // `EntityPlayer.getYOffset()` is `yOffset - 0.5F`: the 1.62 goes in and
+    // comes back out of the box, the half block does not. So the feet are half
+    // a block under the seat -- 0.8 below the hull's centre -- and the eye 1.12
+    // above it. Feet on the seat is what floated the player above the boat.
     Pond pond;
     CHECK(pond.boats.place(pond.w(), 0, 63, 0));
     CHECK(pond.boats.mount(0));
@@ -197,8 +200,9 @@ TEST(a_rider_sits_in_the_boat_rather_than_under_or_above_it)
     entity::PlayerInput input;
     body.tickRiding(input, seat.x, seat.y, seat.z);
 
-    CHECK(std::fabs(body.y - seat.y) < 1e-12);
-    CHECK(std::fabs(body.eyeY() - (seat.y + 1.62)) < 1e-6);
+    CHECK(std::fabs(body.y - (seat.y - 0.5)) < 1e-6);
+    CHECK(std::fabs(body.eyeY() - (seat.y + 1.12)) < 1e-6);
+    CHECK(std::fabs(body.y - (pond.boats[0].y - 0.8)) < 1e-6);
     CHECK(std::fabs(body.x - seat.x) < 1e-12);
 }
 

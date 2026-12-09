@@ -14,7 +14,14 @@
 #include "core/block/fluid_flow.hpp"
 #include "core/block/registry.hpp"
 #include "core/entity/explosion.hpp"
+#include "core/entity/arrow.hpp"
 #include "core/entity/block_contact.hpp"
+#include "core/entity/boat.hpp"
+#include "core/entity/falling_block.hpp"
+#include "core/entity/minecart.hpp"
+#include "core/entity/painting.hpp"
+#include "core/entity/primed_tnt.hpp"
+#include "core/entity/snowball.hpp"
 #include "core/entity/fire_entry.hpp"
 #include "core/entity/item_entity.hpp"
 #include "core/entity/particle.hpp"
@@ -2306,6 +2313,92 @@ void MobSystem::tick(tick::TickWorld& world, const MobSurroundings& around)
 }
 
 
+namespace {
+
+// `BlastTargets`' half of `Explosion`'s middle block. **Backwards over each pool**,
+// because a broken boat, cart or painting is swap-removed and the slot then
+// holds one already visited; and the impulse goes on before the hit for the
+// same reason -- after a removal the slot is somebody else.
+void blastOthers(const tick::TickWorld& world, const Explosion& blast, const BlastTargets& to)
+{
+    int damage = 0;
+    double vx = 0.0;
+    double vy = 0.0;
+    double vz = 0.0;
+    const auto push = [&](auto& e) {
+        e.motionX += vx;
+        e.motionY += vy;
+        e.motionZ += vz;
+    };
+    if (BoatSystem* boats = to.boats) {
+        for (int i = boats->count() - 1; i >= 0; --i) {
+            Boat& b = boats->at(i);
+            if (!b.alive || !blast.effectOn(world, b.x, b.y, b.z, b.box, &damage, &vx, &vy, &vz)) {
+                continue;
+            }
+            push(b);
+            boats->attack(world, i, damage);
+        }
+    }
+    if (MinecartSystem* carts = to.minecarts) {
+        for (int i = carts->count() - 1; i >= 0; --i) {
+            Minecart& c = carts->at(i);
+            if (!c.alive || !blast.effectOn(world, c.x, c.y, c.z, c.box, &damage, &vx, &vy, &vz)) {
+                continue;
+            }
+            push(c);
+            carts->attack(world, i, damage);
+        }
+    }
+    if (PaintingSystem* paintings = to.paintings) {
+        // No motion worth adding: a painting never moves, and its
+        // `attackEntityFrom` kills it whatever the damage.
+        for (int i = paintings->count() - 1; i >= 0; --i) {
+            const Painting& p = paintings->at(i);
+            if (p.alive && blast.effectOn(world, p.x, p.y, p.z, p.box, &damage, &vx, &vy, &vz)) {
+                paintings->attack(world, i);
+            }
+        }
+    }
+    // `Entity.attackEntityFrom` is `return false` for the rest: flung, not hurt.
+    if (PrimedTntSystem* tnt = to.tnt) {
+        for (int i = 0; i < tnt->count(); ++i) {
+            PrimedTnt& t = tnt->at(i);
+            if (t.alive() && blast.effectOn(world, t.x, t.y, t.z, t.box, &damage, &vx, &vy, &vz)) {
+                push(t);
+            }
+        }
+    }
+    if (FallingBlockSystem* falling = to.falling) {
+        for (int i = 0; i < falling->count(); ++i) {
+            FallingBlock& f = falling->at(i);
+            if (f.alive() && blast.effectOn(world, f.x, f.y, f.z, f.box, &damage, &vx, &vy, &vz)) {
+                push(f);
+            }
+        }
+    }
+    if (ArrowSystem* arrows = to.arrows) {
+        for (int i = 0; i < arrows->count(); ++i) {
+            Arrow* a = arrows->at(i);
+            if (a != nullptr && a->alive
+                && blast.effectOn(world, a->x, a->y, a->z, a->box, &damage, &vx, &vy, &vz)) {
+                push(*a);
+            }
+        }
+    }
+    if (SnowballSystem* snowballs = to.snowballs) {
+        for (int i = 0; i < snowballs->count(); ++i) {
+            Snowball* s = snowballs->at(i);
+            if (s != nullptr && s->alive
+                && blast.effectOn(world, s->x, s->y, s->z, s->box, &damage, &vx, &vy, &vz)) {
+                push(*s);
+            }
+        }
+    }
+}
+
+}  // namespace
+
 // See mob.hpp. The transcription is `Explosion`'s middle block, whose two halves --
 // the damage and the impulse -- come out of one `effectOn`.
 void applyBlast(tick::TickWorld& world, const Explosion& blast, MobSystem* mobs,
@@ -2349,6 +2442,12 @@ void applyBlast(tick::TickWorld& world, const Explosion& blast, MobSystem* mobs,
 
     if (around != nullptr && around->items != nullptr) {
         around->items->takeBlast(world, blast);
+    }
+    // After the items, so that what a broken chest cart spills is not caught by
+    // the blast that broke it -- in the jar the spill joins the world after the
+    // entity list was taken.
+    if (around != nullptr) {
+        blastOthers(world, blast, around->blastTargets);
     }
 
     if (mobs == nullptr) {

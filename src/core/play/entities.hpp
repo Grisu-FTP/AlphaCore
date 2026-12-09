@@ -278,6 +278,12 @@ public:
     const entity::ItemEntitySystem& drops() const { return drops_; }
     entity::MobSystem& mobs() { return mobs_; }
     const entity::PaintingSystem& paintings() const { return paintings_; }
+    const entity::BoatSystem& boats() const { return boats_; }
+    const entity::MinecartSystem& minecarts() const { return minecarts_; }
+    const entity::FallingBlockSystem& falling() const { return falling_; }
+    const entity::PrimedTntSystem& tnt() const { return tnt_; }
+    const entity::ArrowSystem& arrows() const { return arrows_; }
+    const entity::SnowballSystem& snowballs() const { return snowballs_; }
     entity::MinecartSystem& minecarts() { return minecarts_; }
     entity::BoatSystem& boats() { return boats_; }
     entity::ArrowSystem& arrows() { return arrows_; }

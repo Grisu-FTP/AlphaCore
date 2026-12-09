@@ -141,11 +141,15 @@ RiderSeat BoatSystem::seat() const
     }
     const Boat& b = boats_[ridden_];
     s.valid = true;
-    s.x = b.x;
-    // `posY + getMountedYOffset()`. The rider's own `yOffset` is added by
+    // **The boat's own `updateRiderPosition`** moves the rider 0.4 along the
+    // hull's heading, `cos(yaw) * 0.4` and `sin(yaw) * 0.4` -- a cart and a pig
+    // keep `Entity`'s, which seats it on the centre.
+    const double rad = double(b.yaw) * kPi / 180.0;
+    s.x = b.x + std::cos(rad) * kBoatRiderShift;
+    // `posY + getMountedYOffset()`. The rider's own `getYOffset()` is added by
     // whatever is riding, which is why it is not here.
     s.y = b.y + kBoatMountedYOffset;
-    s.z = b.z;
+    s.z = b.z + std::sin(rad) * kBoatRiderShift;
     s.yaw = b.yaw;
     return s;
 }

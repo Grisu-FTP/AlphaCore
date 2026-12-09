@@ -79,6 +79,12 @@ bool harvestBlock(BreakContext& ctx, i32 x, int y, i32 z)
     const u8 metadata = ctx.world.dataAt(x, y, z);
     const bool removed = destroyBlock(ctx.world, x, y, z, ctx.effects);
 
+    // **Asked before the wear**, of the tool that did the breaking:
+    // `PlayerControllerSP` reads `canHarvestBlock` into a local and only then
+    // calls `hitBlock`. So a pickaxe that breaks on its last stone still
+    // drops the stone.
+    const bool harvests = canHarvest(ctx.inventory.selectedItem(), self);
+
     // `stack.hitBlock(id, x, y, z)`, and a stack that used itself up is taken
     // out of the hand -- `destroyCurrentEquippedItem`.
     ItemStack& held = ctx.inventory.main[ctx.inventory.selected];
@@ -91,10 +97,7 @@ bool harvestBlock(BreakContext& ctx, i32 x, int y, i32 z)
         }
     }
 
-    // **Asked after the wear**, of whatever is in the hand now. A pickaxe that
-    // broke on this block has already gone, so the block drops nothing -- the
-    // original's order, and a real cost of running a tool to its last use.
-    if (removed && canHarvest(ctx.inventory.selectedItem(), self)) {
+    if (removed && harvests) {
         tick::harvestBlockDrop(ctx.world, x, y, z, self, metadata);
     }
     return removed;

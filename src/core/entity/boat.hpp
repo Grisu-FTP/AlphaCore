@@ -76,6 +76,10 @@ inline constexpr double kBoatYOffset = double(0.6f / 2.0f);
 // zero is the class file's own, not a simplification here.
 inline constexpr double kBoatMountedYOffset = -0.30000001192092896;
 
+// How far along its heading a boat seats its rider: `updateRiderPosition`'s
+// `cos(yaw) * 0.4` and `sin(yaw) * 0.4`, a double literal.
+inline constexpr double kBoatRiderShift = 0.4;
+
 // a method of another original class's reach, which is the bucket's 5.0 and not the hand's 4.0, and it
 // rays **with liquids** -- which is the whole reason a boat cannot go down the
 // block-placement path.

@@ -769,10 +769,17 @@ bool rightClick(tick::TickWorld& world, ItemId held, const entity::RayHit& hit,
         return false;
     }
 
-    // **Minecarts are handled before block activation.** Rails normally answer
-    // false to `onBlockActivated`, but the cart item is an `onItemUse` path and
-    // must be allowed to consume the click on the struck rail directly. This
-    // also keeps a future rail interaction from swallowing cart placement.
+    // **The block is asked first** for every item, and an empty hand still
+    // asks it: `PlayerControllerSP.sendPlaceBlock` calls `blockActivated` before
+    // `ItemStack.useItem`. A held minecart opens a door or a chest like
+    // anything else does; a rail answers false and the cart goes on it below.
+    if (tick::blockActivated(world, hit.x, hit.y, hit.z)) {
+        return true;
+    }
+
+    // **A minecart goes on the rail it struck**, which is `ItemMinecart.onItemUse`:
+    // the cell clicked, not the one past it, so it is routed before anything
+    // that places a block.
     if (held != 0 && def(held).spawns == SpawnsEntity::Minecart) {
         if (effects.entities.minecarts == nullptr) {
             return false;
@@ -781,18 +788,11 @@ bool rightClick(tick::TickWorld& world, ItemId held, const entity::RayHit& hit,
             world, hit.x, hit.y, hit.z, entity::MinecartType(def(held).spawnVariant)));
     }
 
-    // **The block is asked first** for every other item, and an empty hand still
-    // asks it.
-    if (tick::blockActivated(world, hit.x, hit.y, hit.z)) {
-        return true;
-    }
-
     // **An item that spawns an entity rather than placing a block**, which is
     // six items in a1.1.2 and is checked here because it is the *item* that
     // decides, not the block -- there is no block. `places` is 0 for all six,
     // so without this column they fall through to "does nothing", which is what
-    // they did. Minecarts were consumed above because their entry point is
-    // specifically the block-use route rather than the general activation one.
+    // they did. Minecarts were handled above.
     //
     // A painting is the only one wired up so far. The other five need pools
     // this build does not have yet; they fall through as before and are named

@@ -492,14 +492,19 @@ void redstoneTorchTick(TickWorld& world, i32 x, int y, i32 z, BlockId self, Java
     const bool shouldBeOff = torchShouldBeOff(world, x, y, z);
     const u8 md = world.dataAt(x, y, z);
 
+    // **The swap is `setBlockAndMetadataWithNotify`**, and all three of its
+    // notifications matter: the lit torch's `onBlockRemoval` and the new lit
+    // torch's `onBlockAdded` tell the neighbours of the six cells around it
+    // (`notifySix`, run by the write itself), and the write's own tail tells the
+    // six cells *themselves*. Without that last one a wire laid right beside
+    // the torch never heard it toggle.
     if (torchIsLit(self)) {
         if (!shouldBeOff) return;
-        world.setBlockAndDataRaw(x, y, z, torchUnlit(), md);
+        world.setBlockAndDataWithNotify(x, y, z, torchUnlit(), md);
         // a method of another original class with `true`: record the toggle, and if this
         // position has flipped eight times inside 100 ticks the torch has
         // burnt out and stays dark. That is a1.1.2's oscillator brake.
         (void) world.noteTorchToggle(x, y, z);
-        notifySix(world, x, y, z, torchUnlit());
         return;
     }
 
@@ -507,8 +512,7 @@ void redstoneTorchTick(TickWorld& world, i32 x, int y, i32 z, BlockId self, Java
     // Recording is *not* done on the way back on: the original passes false,
     // so relighting only reads the count.
     if (world.torchToggleCount(x, y, z) >= 8) return;
-    world.setBlockAndDataRaw(x, y, z, torchLit(), md);
-    notifySix(world, x, y, z, torchLit());
+    world.setBlockAndDataWithNotify(x, y, z, torchLit(), md);
 }
 
 void redstoneTorchNeighbourChanged(TickWorld& world, i32 x, int y, i32 z, BlockId self)

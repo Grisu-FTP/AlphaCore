@@ -12,9 +12,13 @@
 // block behaviours.
 
 #include "core/block/registry.hpp"
+#include "core/entity/boat.hpp"
 #include "core/entity/explosion.hpp"
+#include "core/entity/minecart.hpp"
+#include "core/entity/mob.hpp"
 #include "core/entity/particle.hpp"
 #include "core/entity/primed_tnt.hpp"
+#include "core/item/registry.hpp"
 #include "core/item/use.hpp"
 #include "core/render/entity_units.hpp"
 #include "core/render/primed_tnt_mesh.hpp"
@@ -424,4 +428,52 @@ TEST(the_flash_cube_is_the_same_cube_the_textured_pass_draws)
     CHECK_EQ(buildPrimedTntFlash(e, 0.0, 0.0, 0.0, 0.5f, flash,
                                  kPrimedTntFlashVerticesEach),
              0);
+}
+
+namespace {
+
+int g_spilled = 0;
+void countSpill(void*, double, double, double, u16, int count, i16, double, double, double)
+{
+    g_spilled += count;
+}
+
+}  // namespace
+
+// **`Explosion` reaches every entity**, not just the living ones and the items:
+// `attackEntityFrom` breaks a boat and a cart (`damage * 10` past 40, and a
+// chest cart spills), and the impulse flings what does not override it --
+// another block of lit TNT among them.
+TEST(a_blast_breaks_boats_and_carts_and_flings_other_tnt)
+{
+    TntScene g;
+    g.scene.place(-2, 64, 0, bid(mcver::Block::Rail), 0);
+    entity::BoatSystem boats(1);
+    entity::MinecartSystem carts(2);
+    CHECK(boats.place(g.w(), 2, 63, 0));
+    CHECK(carts.place(g.w(), -2, 64, 0, entity::MinecartType::Chest));
+    item::ItemStack* slots = carts.chestSlots(carts[0].id);
+    CHECK(slots != nullptr);
+    slots[0].id = i16(mcver::Block::Dirt);
+    slots[0].count = 12;
+    g_spilled = 0;
+    g.w().setStackSink(&countSpill, nullptr);
+    CHECK(g.tnt.spawn(g.w(), 0, 64, 3, entity::kPrimedTntFuse));
+    const double before = g.tnt[0].motionZ;
+
+    entity::MobSurroundings around;
+    around.blastTargets.boats = &boats;
+    around.blastTargets.minecarts = &carts;
+    around.blastTargets.tnt = &g.tnt;
+    entity::Explosion blast(0.5, 64.5, 0.5, entity::kPrimedTntStrength);
+    blast.cast(g.w());
+    entity::applyBlast(g.w(), blast, nullptr, &around);
+
+    CHECK_EQ(boats.count(), 0);
+    CHECK_EQ(carts.count(), 0);
+    CHECK_EQ(g_spilled, 12);
+    CHECK_EQ(g.caught.countOf(u16(mcver::Item::Minecart)), 1);
+    CHECK_EQ(g.caught.countOf(u16(mcver::Block::Chest)), 1);
+    // Flung away from the centre, which is +z from where it lies.
+    CHECK(g.tnt[0].motionZ > before);
 }

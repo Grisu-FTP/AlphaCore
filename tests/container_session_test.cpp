@@ -355,6 +355,35 @@ TEST(a_chest_cart_opens_a_chests_screen_on_the_carts_own_slots)
     CHECK_EQ(int(again.slotAt(inventory, 0).count), 20);
 }
 
+// **A shift-click treats a chest cart as a chest**, both ways, and writes the
+// cart back: the backpack's stack goes into the cart rather than across to the
+// hand, and the cart's goes to the hand and *leaves* the cart -- not left in
+// it as well, which is what a missing write back did.
+TEST(a_quick_move_into_and_out_of_a_chest_cart_moves_the_stack_once)
+{
+    SceneWorld scene(0, 0);
+    entity::MinecartSystem carts(1234);
+    scene.place(kX, kY, kZ, block::BlockId(Block::Rail), 0);
+    CHECK(carts.place(scene.w(), kX, kY, kZ, entity::MinecartType::Chest));
+    const u32 cart = carts[0].id;
+
+    Inventory inventory;
+    inventory.set(9, item::ItemId(Block::Dirt), 5);
+
+    ContainerSession s;
+    CHECK(s.openMinecartChest(carts, cart));
+    CHECK(s.quickMove(nullptr, inventory, backpack(s, 0)).changed);
+    CHECK(inventory.at(9).empty());
+    const item::ItemStack* slots = carts.chestSlots(cart);
+    CHECK(slots != nullptr);
+    CHECK_EQ(int(slots[0].id), int(Block::Dirt));
+    CHECK_EQ(int(slots[0].count), 5);
+
+    CHECK(s.quickMove(nullptr, inventory, 0).changed);
+    CHECK(carts.chestSlots(cart)[0].empty());
+    CHECK_EQ(int(inventory.at(item::kHotbarSlots - 1).count), 5);
+}
+
 // A cart that is not a chest cart, and an id nothing carries, both refuse --
 // and refusing is what the caller turns into "no screen opened".
 TEST(only_a_chest_cart_opens_a_screen)

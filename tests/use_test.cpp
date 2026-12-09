@@ -216,6 +216,18 @@ TEST(a_hand_opens_a_door_from_either_half)
     CHECK_EQ((long long) g.md(0, 65, 0), (long long) (shut + 8));
 }
 
+TEST(a_held_minecart_still_opens_a_door)
+{
+    // `sendPlaceBlock` asks `blockActivated` before the item's `onItemUse`, so
+    // a cart in the hand is no different from any other item at a door, a
+    // chest or a lever. Asking the cart first ate the click.
+    Ground g;
+    CHECK(g.click(kWoodDoorItem, 0, 63, 0, mesh::kFacePosY));
+    const int shut = g.md(0, 64, 0);
+    CHECK(g.click(item::ItemId(mcver::Item::Minecart), 0, 64, 0, mesh::kFacePosX));
+    CHECK_EQ((long long) g.md(0, 64, 0), (long long) (shut ^ 4));
+}
+
 TEST(an_iron_door_eats_the_click_and_stays_shut)
 {
     Ground g;

@@ -28,9 +28,9 @@
 // (particles, sound, `onBlockDestroyedByPlayer`), the held stack takes its
 // `hitBlock` wear and is destroyed if that used it up, and **only then**, and
 // only if the removal happened and the player could harvest the block, does
-// `harvestBlock` drop anything. **`canHarvestBlock` is asked after the wear**,
-// of whatever the hand holds by then -- so a pickaxe that breaks on its last
-// block has already left the hand, and that block drops nothing.
+// `harvestBlock` drop anything. **`canHarvestBlock` is asked before the wear**
+// -- the controller reads it into a local ahead of `hitBlock` -- so a pickaxe
+// that breaks on its last block still drops that block.
 
 #include "core/item/item_def.hpp"
 #include "core/util/types.hpp"

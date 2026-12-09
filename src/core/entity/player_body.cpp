@@ -124,32 +124,29 @@ void PlayerBody::tickRiding(const PlayerInput& input, double seatX, double seatY
     steppedOn = false;
 
     // `Entity.updateRidden`: the position is the vehicle's, plus the vehicle's
-    // mounted offset (already in `seatY`), plus the rider's own `yOffset`.
-    //
-    // **The feet land exactly on `seatY`**, and the arithmetic is worth
-    // spelling out because it cancels: the original passes
-    // `vehicle.posY + mountedOffset + rider.yOffset` to `setPosition`, which
-    // stores it as `posY` and puts the box at `posY - yOffset`. The 1.62 goes
-    // in and comes straight back out, so the box's bottom is the vehicle's
-    // seat and the eye is 1.62 above it.
+    // mounted offset (already in `seatY`), plus the rider's `getYOffset()`.
+    placeOnSeat(seatX, seatY, seatZ);
+}
+
+void PlayerBody::placeOnSeat(double seatX, double seatY, double seatZ)
+{
+    // The original passes `vehicle.posY + mountedOffset + rider.getYOffset()`
+    // to `setPosition`, which stores it as `posY` and puts the box at
+    // `posY - yOffset`. `EntityPlayer.getYOffset()` is `yOffset - 0.5F`, taken
+    // in float and widened once, so the 1.62 goes in and comes back out and
+    // **the feet land half a block below `seatY`**; see `kPlayerRideDrop`.
+    posY = seatY + double(yOffset - kPlayerRideDrop);
     x = seatX;
-    y = seatY;
+    y = posY - double(yOffset);
     z = seatZ;
     const double half = double(width / 2.0f);
     box = AABB{x - half, y, z - half, x + half, y + double(height), z + half};
     ySize = 0.0f;
-    posY = y + double(yOffset);
 }
 
 void PlayerBody::followSeat(double seatX, double seatY, double seatZ)
 {
-    x = seatX;
-    y = seatY;
-    z = seatZ;
-    const double half = double(width / 2.0f);
-    box = AABB{x - half, y, z - half, x + half, y + double(height), z + half};
-    ySize = 0.0f;
-    posY = y + double(yOffset);
+    placeOnSeat(seatX, seatY, seatZ);
 }
 
 void PlayerBody::setSize(float w, float h, float offset, float step)

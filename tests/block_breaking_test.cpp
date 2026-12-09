@@ -139,15 +139,17 @@ TEST(a_wooden_pickaxe_breaks_stone_into_cobblestone_and_wears_by_one)
     CHECK_EQ(int(f.inventory.main[0].damage), 1);
 }
 
-TEST(a_pickaxe_used_up_on_the_block_is_gone_and_the_block_drops_nothing)
+TEST(a_pickaxe_used_up_on_the_block_is_gone_and_the_block_still_drops)
 {
+    // `PlayerControllerSP` asks `canHarvestBlock` before `hitBlock`, so the
+    // last stone a pickaxe breaks is harvested by the pickaxe that broke it.
     Fixture f;
     f.put(Block::Stone);
     const int durability = item::def(item::ItemId(Item::WoodenPickaxe)).durability;
     f.hold(Item::WoodenPickaxe, i16(durability));
     CHECK(f.ticksToBreak() > 0);
     CHECK(f.inventory.main[0].empty());
-    CHECK_EQ(f.catcher.total(), 0);
+    CHECK_EQ(f.catcher.countOf(u16(Block::Cobblestone)), 1);
 }
 
 TEST(five_ticks_pass_after_a_break_before_the_next_block_takes_any)

@@ -1247,6 +1247,34 @@ TEST(an_unpowered_torch_lights_again_when_the_input_goes_away)
     CHECK_EQ((long long) t.get(2, 62, 0), (long long) bid(mcver::Block::RedstoneTorch));
 }
 
+TEST(a_wire_beside_a_torch_follows_it_when_it_toggles)
+{
+    // `BlockRedstoneTorch.updateTick` swaps the block with
+    // `setBlockAndMetadataWithNotify`, whose tail tells the torch's own six
+    // neighbours. The torch's removal and placement hooks only reach the cells
+    // two away, so without that tail a wire right beside the torch kept the
+    // power it had before the toggle.
+    TestWorld t;
+    t.floorOf(mcver::Block::Stone, 60);
+    t.set(2, 61, 0, mcver::Block::Stone);  // the block torch B stands on
+    t.set(3, 61, 0, mcver::Block::Stone);  // the floor under B's wire
+    placeTorch(t, 2, 62, 0);               // torch B
+    placeWire(t, 3, 62, 0);                // wire beside B
+    CHECK_EQ((long long) t.dataAt(3, 62, 0), 15LL);
+
+    placeWire(t, 1, 61, 0);
+    placeTorch(t, 0, 61, 0);  // torch A powers B's block through the wire
+    const TickWorld::Centre centre{0, 0};
+    for (int i = 0; i < 8; ++i) t.w().tick(&centre, 1, 0);
+    CHECK_EQ((long long) t.get(2, 62, 0), (long long) bid(mcver::Block::UnlitRedstoneTorch));
+    CHECK_EQ((long long) t.dataAt(3, 62, 0), 0LL);
+
+    t.w().setBlockWithNotify(0, 61, 0, bid(mcver::Block::Air));
+    for (int i = 0; i < 8; ++i) t.w().tick(&centre, 1, 0);
+    CHECK_EQ((long long) t.get(2, 62, 0), (long long) bid(mcver::Block::RedstoneTorch));
+    CHECK_EQ((long long) t.dataAt(3, 62, 0), 15LL);
+}
+
 TEST(wire_needs_something_solid_under_it)
 {
     TestWorld t;
