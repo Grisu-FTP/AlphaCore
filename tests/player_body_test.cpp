@@ -23,6 +23,7 @@
 #include "player_body_vectors.hpp"
 #include "scene_world.hpp"
 
+#include <cmath>
 #include <cstdio>
 #include <cstring>
 #include <memory>
@@ -417,9 +418,39 @@ TEST(jump_climbs_a_ladder_without_pressing_into_it)
     for (int i = 0; i < 60; ++i) {
         body.tick(shaft.scene.w(), jumping);
     }
-    // The same 0.2 a tick the wall-press gives, so the same bound as
-    // `pressing_into_a_ladder_climbs_it` -- the two routes are one speed.
     CHECK(body.box.minY > start + 3.0);
+}
+
+TEST(jump_climbs_a_ladder_no_faster_than_pressing_into_it)
+{
+    // **The bound above could not see this.** Jump used to set the climb speed
+    // before the move, so it spent the whole 0.2 every tick, while the
+    // wall-press sets it after and loses gravity and drag first -- about 0.118
+    // a tick. Both cleared "three blocks in sixty ticks"; one was seventy per
+    // cent faster. Run both side by side for thirty ticks, short of the shaft's
+    // top, and they must end at the same height.
+    LadderShaft shaft;
+    PlayerBody pressing;
+    PlayerBody jumpingBody;
+    pressing.setFeet(0.4, 64.0, 0.5);
+    jumpingBody.setFeet(0.4, 64.0, 0.5);
+    pressing.onGround = true;
+    jumpingBody.onGround = true;
+
+    entity::PlayerInput jumping;
+    jumping.yawDegrees = 270.0f;
+    jumping.jump = true;
+
+    // The jumping body never touches the wall, so it gets one tick's start on
+    // the presser at most; the old speed gap was over two blocks by here.
+    for (int i = 0; i < 30; ++i) {
+        pressing.tick(shaft.scene.w(), intoTheWall());
+        jumpingBody.tick(shaft.scene.w(), jumping);
+    }
+    const double climbedPressing = pressing.box.minY - 64.0;
+    const double climbedJumping = jumpingBody.box.minY - 64.0;
+    CHECK(climbedPressing > 2.0);
+    CHECK(std::fabs(climbedJumping - climbedPressing) < 0.25);
 }
 
 TEST(jump_off_a_ladder_is_still_a_jump)

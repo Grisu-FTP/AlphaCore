@@ -654,18 +654,26 @@ void PlayerBody::tick(const tick::TickWorld& world, const PlayerInput& input)
     // circle pad both steers and looks away, so the moment a player turns their
     // head to see where they are going the stick stops pressing the wall and
     // they slide back down. Jump is the button that is otherwise dead on a
-    // ladder, it means "up" everywhere else in the game, and it climbs at
-    // `kLadderClimb` -- the same 0.2 a tick the wall-press gives -- so the two
-    // routes up a ladder are the same speed and neither is a shortcut.
+    // ladder, it means "up" everywhere else in the game, and so it climbs.
+    //
+    // **It does not set the speed here; it stands in for the wall.** The
+    // wall-press sets `kLadderClimb` *after* the move, so gravity and drag
+    // take their cut before it is ever used: 0.2 becomes (0.2 - 0.08) * 0.98,
+    // about 0.118 a tick, which is the climb speed the original actually has.
+    // Setting 0.2 here, before the move, spent the whole 0.2 every tick --
+    // seventy per cent faster than walking into the ladder. Routing jump
+    // through the same post-move assignment makes the two routes one speed by
+    // construction rather than by matching constants.
     //
     // **It is asked before `onGround`**, so standing at the foot of a ladder
     // climbs rather than jumps. That is the whole request: a ladder you have to
     // step onto before the button changes meaning is one you fall off.
+    bool jumpClimbs = false;
     if (input.jump) {
         if (handleWaterMovement(world) || inLava(world)) {
             motionY += kLiquidRise;
         } else if (onLadder(world)) {
-            motionY = kLadderClimb;
+            jumpClimbs = true;
         } else if (onGround) {
             jump();
         }
@@ -713,8 +721,8 @@ void PlayerBody::tick(const tick::TickWorld& world, const PlayerInput& input)
     // The second is why climbing needs the stick held *into* the wall: the
     // ladder itself is a collision box two sixteenths thick, so walking at it
     // is what makes `collidedHorizontally` true. Let go and you slide back
-    // down at the clamped rate. There is no separate "climb" input in a1.1.2
-    // and there is none here.
+    // down at the clamped rate. There is no separate "climb" input in a1.1.2;
+    // the one here is jump, and it feeds the same assignment below.
     if (onLadder(world)) {
         fallDistance = 0.0f;
         if (motionY < kLadderSlide) {
@@ -724,7 +732,10 @@ void PlayerBody::tick(const tick::TickWorld& world, const PlayerInput& input)
 
     move(world, motionX, motionY, motionZ);
 
-    if (collidedHorizontally && onLadder(world)) {
+    // `jumpClimbs` is ours -- see the jump branch above. It joins the
+    // original's wall test rather than replacing it, so it climbs at exactly
+    // the wall-press rate.
+    if ((collidedHorizontally || jumpClimbs) && onLadder(world)) {
         motionY = kLadderClimb;
     }
 
