@@ -162,4 +162,9 @@ int foodHeals(ItemId held)
     return 0;
 }
 
+ItemId foodLeaves(ItemId held)
+{
+    return held == ItemId(mcver::Item::MushroomStew) ? ItemId(mcver::Item::Bowl) : ItemId(0);
+}
+
 }  // namespace mc::item

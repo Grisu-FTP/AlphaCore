@@ -230,6 +230,18 @@ public:
     // not break it still returns true, as the original's does.
     bool attack(const tick::TickWorld& world, int index, int amount);
 
+    // **A living body walking into a boat shoves it.** `EntityLiving`'s
+    // tail asks every entity within its box grown 0.2 sideways whether it
+    // `canBePushed`, which a boat does, and calls its `applyEntityCollision`
+    // -- `Entity`'s own, which pushes the boat and the body apart by the same
+    // 0.05 along the larger axis gap that two boats use. `reach` is that grown
+    // box, `x`/`z` the body's centre, and its motion is pushed through the two
+    // pointers. `riderOf` is the boat the body is sitting in, which it does
+    // not push (-1 for none). A boat another console steers still pushes the
+    // body but is not pushed itself: it is that console's to move.
+    void collideWithLiving(const AABB& reach, double x, double z, double* motionX,
+                           double* motionZ, int riderOf = -1);
+
     void clear()
     {
         boats_.clear();

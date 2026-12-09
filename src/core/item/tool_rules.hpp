@@ -55,6 +55,13 @@ int wearOnHit(ItemId held);
 // food.
 int foodHeals(ItemId held);
 
+// What the hand holds after eating `held`: 0 for food that is simply used up,
+// and **an empty bowl for mushroom stew**. `ItemSoup` is the one food class
+// that overrides `ItemFood.onItemRightClick`: it lets its parent take one off
+// the stack and heal, then returns a new bowl stack, which the click puts in
+// the hand in place of the stew.
+ItemId foodLeaves(ItemId held);
+
 // **What an item's own right-click costs its stack in Survival**, once the item
 // -- not the block it was aimed at -- took the click. Read off the item table's
 // columns rather than listed, and checked against every class in the jar that

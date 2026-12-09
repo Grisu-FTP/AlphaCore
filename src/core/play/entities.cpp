@@ -284,6 +284,35 @@ entity::RiderSeat Entities::tickRidden(const tick::TickWorld& world, double ride
     return mobs_.seat();
 }
 
+// **A mob in a cart is put back in its seat** once its own tick has run --
+// `updateRidden` runs the rider's whole `onUpdate` and then the cart's
+// `updateRiderPosition` overwrites where it got to, so a cow in a cart still
+// wanders, aims and turns and only its position is the cart's. A rider that
+// is gone (dead, despawned) empties the seat, as the cart's own tick does
+// when `riddenByEntity.isDead`.
+void Entities::seatCartRiders()
+{
+    for (int i = 0; i < minecarts_.count(); ++i) {
+        entity::Minecart& c = minecarts_.at(i);
+        if (c.mobRider == 0) {
+            continue;
+        }
+        const int index = c.alive ? mobs_.indexOfHandle(c.mobRider) : -1;
+        if (index < 0) {
+            c.mobRider = 0;
+            continue;
+        }
+        // `posY + getMountedYOffset() + rider.getYOffset()`, and a mob's
+        // `yOffset` is zero.
+        entity::Mob& rider = mobs_.at(index);
+        rider.body.moveFeet(c.x, c.y + entity::kMinecartMountedYOffset, c.z);
+        rider.body.motionX = 0.0;
+        rider.body.motionY = 0.0;
+        rider.body.motionZ = 0.0;
+        rider.body.onGround = true;
+    }
+}
+
 entity::RiderSeat Entities::dismount()
 {
     const entity::RiderSeat offBoat = boats_.dismount();
@@ -319,9 +348,13 @@ void Entities::tick(tick::TickWorld& world, const Player& player, const Rules& r
     // **A walking player shoves a cart** -- `EntityLiving`'s tail asks every pushable
     // entity in its box grown 0.2 either side to `applyEntityCollision`. Every
     // gamemode with a body, Creative flight included; a rider is skipped.
+    // A boat as well: `Entity`'s own `applyEntityCollision`, equal and
+    // opposite, and never the boat the player sits in.
     if (player.hasBody && player.motionX != nullptr && player.motionZ != nullptr) {
         minecarts_.collideWithPlayer(player.box, player.x, player.z, player.motionX,
                                      player.motionZ);
+        boats_.collideWithLiving(player.box.expand(0.2, 0.0, 0.2), player.x, player.z,
+                                 player.motionX, player.motionZ, boats_.riddenIndex());
     }
 
     // **The animals.** They need to know where the player is -- they despawn by
@@ -378,6 +411,7 @@ void Entities::tick(tick::TickWorld& world, const Player& player, const Rules& r
     around.blastTargets.arrows = &arrows_;
     around.blastTargets.snowballs = &snowballs_;
     mobs_.tick(world, around);
+    seatCartRiders();
 
     // **Primed TNT, ticked here and not beside the falling blocks**, because
     // the last tick of a fuse is a blast and a blast needs to know who is

@@ -2168,6 +2168,21 @@ void MobSystem::tick(tick::TickWorld& world, const MobSurroundings& around)
                 shove(mob, neighbour.body.x, neighbour.body.z, &neighbour.body.motionX,
                       &neighbour.body.motionZ);
             }
+            // **And the vehicles**, which `canBePushed` as much as an animal
+            // does: a boat is shoved by `Entity`'s own `applyEntityCollision`
+            // and a cart by its override, which may also take the mob aboard.
+            // The pools are the blast's -- the same boats and carts.
+            if (around.blastTargets.boats != nullptr) {
+                around.blastTargets.boats->collideWithLiving(reach, mob.body.x, mob.body.z,
+                                                             &mob.body.motionX,
+                                                             &mob.body.motionZ);
+            }
+            if (around.blastTargets.minecarts != nullptr) {
+                MinecartSystem& carts = *around.blastTargets.minecarts;
+                const bool canBoard = mob.mountIndex < 0 && !carts.carrying(mob.handle);
+                carts.collideWithMob(reach, mob.body.x, mob.body.z, &mob.body.motionX,
+                                     &mob.body.motionZ, mob.handle, canBoard);
+            }
         }
 
         // ---- the chicken's wings, a method of another original class ------------------------------
@@ -2453,6 +2468,15 @@ void applyBlast(tick::TickWorld& world, const Explosion& blast, MobSystem* mobs,
     if (mobs == nullptr) {
         return;
     }
+    // **Who exploded is handed to `attackEntityFrom`**, and for a creeper that
+    // is the creeper -- an `EntityLiving`. So, as for any blow from a living
+    // thing, a sheep in the blast sheds its wool, every mob is knocked back
+    // from the creeper's position on top of the blast's own impulse, and a
+    // monster turns on the creeper (`EntityMob` sets `entityToAttack` to the
+    // attacker), which is gone a moment later -- so what it was hunting is
+    // forgotten. Primed TNT passes null: no wool, no knockback, no target.
+    const u32 exploder = exclude >= 0 ? mobs->handleAt(exclude) : 0u;
+    const bool byLiving = exploder != 0;
     for (int other = 0; other < mobs->count(); ++other) {
         if (other == exclude || !(*mobs)[other].alive) {
             continue;
@@ -2462,9 +2486,8 @@ void applyBlast(tick::TickWorld& world, const Explosion& blast, MobSystem* mobs,
                             victim.body.box, &damage, &vx, &vy, &vz)) {
             continue;
         }
-        // `fromPlayer` is false: an explosion is not an `EntityLiving`, so a
-        // sheep caught in one keeps its wool.
-        mobs->attack(world, other, damage, false);
+        mobs->attack(world, other, damage, byLiving, blast.x(), blast.z(), byLiving, false,
+                     true, exploder);
         victim.body.motionX += vx;
         victim.body.motionY += vy;
         victim.body.motionZ += vz;

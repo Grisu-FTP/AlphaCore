@@ -153,8 +153,9 @@ struct Painting {
 // without building one.
 void setPaintingDirection(Painting* painting, int direction);
 
-// `i()` -- **onValidSurface**. True when every block the canvas covers is solid
-// and nothing already occupies the space.
+// `i()` -- **onValidSurface**. True when nothing solid is in the canvas's box
+// (no block collision box, no boat or cart), every block the canvas covers is
+// solid, and no other painting already occupies the space.
 //
 // `existing` is the pool, so the "is there already a painting here" half of the
 // original's entity scan has something to scan; pass a null pool and that half

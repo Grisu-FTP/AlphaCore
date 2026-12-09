@@ -1773,6 +1773,9 @@ TEST(a_painting_is_announced_once_and_destroyed_when_it_goes)
 
     // A painting is one of ours, so it goes only to a guest that has shown it
     // understands ours -- by sending a skin. A 3DS guest never does.
+    // Hung on the -Z face of a stone block with the cell in front of it dug
+    // out: a canvas inside a block is refused, as `onValidSurface` refuses it.
+    fixture.ticks->setBlockRaw(8, 39, 7, block::kAir);
     CHECK(hung.place(*fixture.ticks, 8, 39, 8, 2));
     server.pump(9000);
     CHECK_EQ(sink.count(kGuest, packet::Painting), 0);

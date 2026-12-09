@@ -77,7 +77,14 @@ enum class Side : u8 { NegX = 0, PosX, NegY, PosY, NegZ, PosZ };
 // (`World`'s method with a null exclusion), every `EntityLiving` in it, or every
 // `EntityPlayer`. The ordinals are the enum's own, so a table indexed by one
 // stays in step with the jar.
-enum class EntityFilter : u8 { Everything = 0, Mobs = 1, Players = 2 };
+//
+// **`Solid` is the fourth question, and no plate asks it**: every entity whose
+// `preventEntitySpawning` is set, which is what `World.checkIfAABBIsClear`
+// refuses a block placement on. In a1.1.2 exactly five classes set it --
+// `EntityLiving` (so every mob and every player), the boat, the minecart,
+// falling sand and lit TNT. A dropped item, an arrow, a snowball and a
+// painting do not, so a block goes down on top of any of those.
+enum class EntityFilter : u8 { Everything = 0, Mobs = 1, Players = 2, Solid = 3 };
 
 class TickWorld {
 public:

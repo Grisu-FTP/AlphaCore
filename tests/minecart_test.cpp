@@ -240,6 +240,80 @@ TEST(a_player_body_pushes_an_unridden_cart)
     CHECK(track.carts[0].motionZ > 0.0);
 }
 
+TEST(a_cart_rolling_off_the_end_of_its_track_keeps_its_speed_for_the_first_tick)
+{
+    // A rail move has no y in it, so `moveEntity` leaves `onGround` false and
+    // the off-rail branch's halving waits until the cart has landed.
+    Track track;
+    for (i32 z = 56; z <= 70; ++z) {
+        track.scene.place(0, 63, z, bid(mcver::Block::Stone), 0);
+    }
+    CHECK(track.carts.place(track.w(), 0, 64, 52, MinecartType::Rideable));
+    const_cast<Minecart&>(track.carts[0]).motionZ = 0.3;
+    bool left = false;
+    for (int i = 0; i < 40 && !left; ++i) {
+        const double before = track.carts[0].motionZ;
+        track.run(1);
+        if (!track.carts[0].onRail) {
+            left = true;
+            CHECK(track.carts[0].motionZ > before * 0.9);
+        }
+    }
+    CHECK(left);
+}
+
+TEST(a_rolling_cart_takes_a_mob_aboard_and_a_still_one_does_not)
+{
+    // `EntityMinecart.applyEntityCollision`: a plain, empty cart moving faster
+    // than 0.1 a tick boards a living non-player it bumps.
+    Track track;
+    CHECK(track.carts.place(track.w(), 0, 64, 0, MinecartType::Rideable));
+    const Minecart& c = track.carts[0];
+    const AABB reach = AABB{0.2, 64.0, 0.6, 0.8, 65.0, 1.2}.expand(0.2, 0.0, 0.2);
+    double mx = 0.0;
+    double mz = 0.0;
+
+    CHECK(!track.carts.collideWithMob(reach, 0.5, 0.9, &mx, &mz, 7, true));
+    CHECK_EQ(int(c.mobRider), 0);
+    // The push still happened: the mob is shoved away and the cart back.
+    CHECK(mz > 0.0);
+
+    const_cast<Minecart&>(c).motionZ = 0.2;
+    CHECK(!track.carts.collideWithMob(reach, 0.5, 0.9, &mx, &mz, 7, false));
+    CHECK_EQ(int(c.mobRider), 0);
+    CHECK(track.carts.collideWithMob(reach, 0.5, 0.9, &mx, &mz, 7, true));
+    CHECK_EQ(int(c.mobRider), 7);
+    CHECK(track.carts.carrying(7));
+
+    // A second mob finds the seat taken, and a player getting in turns the
+    // mob out.
+    CHECK(!track.carts.collideWithMob(reach, 0.5, 0.9, &mx, &mz, 8, true));
+    CHECK(track.carts.mount(0));
+    CHECK(!track.carts.carrying(7));
+}
+
+TEST(a_living_body_shoves_a_boat_and_is_shoved_back)
+{
+    Track track;
+    entity::BoatSystem boats{1};
+    CHECK(boats.place(track.w(), 3, 63, 0));
+    CHECK_EQ(boats.count(), 1);
+    const entity::Boat& b = boats[0];
+    const AABB body{b.x - 0.3, b.y, b.z + 0.4, b.x + 0.3, b.y + 1.8, b.z + 1.0};
+    double mx = 0.0;
+    double mz = 0.0;
+    boats.collideWithLiving(body.expand(0.2, 0.0, 0.2), b.x, b.z + 0.7, &mx, &mz);
+    CHECK(mz > 0.0);
+    CHECK(b.motionZ < 0.0);
+    // Not the boat the body is sitting in.
+    double sx = 0.0;
+    double sz = 0.0;
+    const double before = b.motionZ;
+    boats.collideWithLiving(body.expand(0.2, 0.0, 0.2), b.x, b.z + 0.7, &sx, &sz, 0);
+    CHECK_EQ(sz, 0.0);
+    CHECK_EQ(b.motionZ, before);
+}
+
 TEST(a_cart_takes_a_corner_without_losing_its_speed)
 {
     // The speed is re-pointed, not re-computed: the magnitude of the motion is

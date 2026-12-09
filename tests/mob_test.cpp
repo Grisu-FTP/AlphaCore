@@ -19,6 +19,7 @@
 // into a thousand cows.
 
 #include "core/block/registry.hpp"
+#include "core/entity/explosion.hpp"
 #include "core/entity/mob.hpp"
 #include "core/entity/mob_spawn.hpp"
 #include "core/entity/path_finder.hpp"
@@ -215,6 +216,44 @@ TEST(a_second_hit_inside_the_invulnerability_window_does_only_its_difference)
     // A bigger one lands its difference, not its whole value.
     CHECK(field.mobs.attack(field.w(), cow, 5, true));
     CHECK_EQ(field.mobs[cow].health, 5);
+}
+
+TEST(a_creepers_blast_shears_knocks_back_and_turns_monsters_on_it)
+{
+    // `Explosion` hands its exploder to `attackEntityFrom`, and a creeper is
+    // an `EntityLiving`: a sheep sheds its wool, every mob is knocked back
+    // from the creeper as well as flung, and a monster targets the creeper.
+    Field field;
+    const int creeper = field.add(MobType::Creeper, 0.5, 0.5);
+    const int sheep = field.add(MobType::Sheep, 3.5, 0.5);
+    const int zombie = field.add(MobType::Zombie, 0.5, 3.5);
+    MobSurroundings around;
+    entity::Explosion blast(field.mobs[creeper].body.x, field.mobs[creeper].body.y,
+                            field.mobs[creeper].body.z, entity::kCreeperBlast);
+    blast.cast(field.w());
+    entity::applyBlast(field.w(), blast, &field.mobs, &around, creeper);
+
+    CHECK(field.mobs[sheep].flag);
+    CHECK(field.drops.countOf(u16(mcver::Block::Wool)) >= 1);
+    CHECK_EQ(field.mobs[zombie].target, field.mobs.handleAt(creeper));
+    // Knocked back: `knockBack` lifts by 0.4 on top of the blast's push.
+    CHECK(field.mobs[zombie].body.motionY > 0.3);
+    CHECK(field.mobs[zombie].body.motionZ > 0.0);
+}
+
+TEST(a_tnt_blast_shears_nobody_and_provokes_nobody)
+{
+    Field field;
+    const int sheep = field.add(MobType::Sheep, 3.5, 0.5);
+    const int zombie = field.add(MobType::Zombie, 0.5, 3.5);
+    MobSurroundings around;
+    entity::Explosion blast(0.5, Field::kGround, 0.5, entity::kCreeperBlast);
+    blast.cast(field.w());
+    entity::applyBlast(field.w(), blast, &field.mobs, &around);
+
+    CHECK(!field.mobs[sheep].flag);
+    CHECK_EQ(field.drops.countOf(u16(mcver::Block::Wool)), 0);
+    CHECK_EQ(field.mobs[zombie].target, 0u);
 }
 
 TEST(a_sheep_is_shorn_once_and_a_hit_from_nobody_never_shears_it)

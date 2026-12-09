@@ -14,6 +14,7 @@
 #include "core/tick/tick_timer.hpp"
 #include "core/tick/tick_world.hpp"
 #include "framework.hpp"
+#include "drop_catcher.hpp"
 #include "sound_catcher.hpp"
 
 #include <cmath>
@@ -1002,6 +1003,44 @@ TEST(water_washes_a_flower_away)
     settle(t);
 
     CHECK(t.w().blockAt(1, 61, 0) != bid(mcver::Block::Dandelion));
+}
+
+TEST(water_drops_what_it_washes_away_and_lava_fizzes_it)
+{
+    // `BlockFlowing.flowIntoBlock`: a non-air cell in a fluid's way goes to
+    // `dropBlockAsItem` under water and to the lava's quench under lava --
+    // never both, and never silently.
+    {
+        TestWorld t;
+        test::DropCatcher drops;
+        drops.watch(t.w());
+        test::SoundCatcher sounds;
+        sounds.watch(t.w());
+        t.floorOf(mcver::Block::Dirt, 60);
+        t.set(1, 61, 0, mcver::Block::Dandelion);
+        placeSource(t, 0, 61, 0, mcver::Block::FlowingWater);
+        settle(t);
+        CHECK_EQ(drops.countOf(u16(mcver::Block::Dandelion)), 1);
+        CHECK_EQ(sounds.countOf("random.fizz"), 0);
+    }
+    {
+        TestWorld t;
+        test::DropCatcher drops;
+        drops.watch(t.w());
+        test::SoundCatcher sounds;
+        sounds.watch(t.w());
+        t.floorOf(mcver::Block::Dirt, 60);
+        t.set(1, 61, 0, mcver::Block::Dandelion);
+        placeSource(t, 0, 61, 0, mcver::Block::FlowingLava);
+        settle(t);
+        CHECK(t.w().blockAt(1, 61, 0) != bid(mcver::Block::Dandelion));
+        CHECK_EQ(drops.countOf(u16(mcver::Block::Dandelion)), 0);
+        const test::Sound* hiss = sounds.first("random.fizz");
+        CHECK(hiss != nullptr);
+        if (hiss != nullptr) {
+            CHECK(hiss->x == 1.5 && hiss->y == 61.5 && hiss->z == 0.5);
+        }
+    }
 }
 
 // ---- fire -------------------------------------------------------------

@@ -132,4 +132,8 @@ TEST(food_heals_what_the_jar_constructed_it_with)
     CHECK_EQ(item::foodHeals(i(Item::GoldenApple)), 42);
     CHECK_EQ(item::foodHeals(i(Item::Stick)), 0);
     CHECK_EQ(item::foodHeals(0), 0);
+    // ItemSoup hands back a bowl; every other food is just used up.
+    CHECK_EQ(int(item::foodLeaves(i(Item::MushroomStew))), int(Item::Bowl));
+    CHECK_EQ(int(item::foodLeaves(i(Item::Bread))), 0);
+    CHECK_EQ(int(item::foodLeaves(0)), 0);
 }

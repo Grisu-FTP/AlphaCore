@@ -219,6 +219,15 @@ struct Minecart {
     bool settle = false;
     i32 riderId = 0;
 
+    // **A mob sitting in it**, as its `Mob::handle`, or zero. `EntityMinecart`'s
+    // `applyEntityCollision` puts any `EntityLiving` that is not a player into
+    // an empty plain cart that bumps it while rolling (see
+    // `collideWithMob`). Not saved: a1.1.2 writes no riding state, so a mob
+    // read back off the card is out of its cart. A mob aboard counts as a
+    // rider for the cart's own drag, as `riddenByEntity` does.
+    u32 mobRider = 0;
+    bool occupied() const { return ridden || mobRider != 0; }
+
     void setPosition(double px, double py, double pz);
 };
 
@@ -249,6 +258,19 @@ public:
     // still has a body and therefore still pushes carts.
     void collideWithPlayer(const AABB& playerBox, double playerX, double playerZ,
                            double* playerMotionX, double* playerMotionZ);
+
+    // **The same collision, with a mob on the other end** -- `EntityLiving`'s
+    // tail calls `applyEntityCollision` on every cart within its box grown 0.2
+    // sideways. The push is the player's (the cart takes `-d`, the mob
+    // `d / 4`), and first the cart's one extra rule: **a plain cart rolling
+    // faster than 0.1 a tick with nobody in it takes the mob aboard**, if the
+    // mob is riding nothing (`canBoard`). The cart it already sits in is
+    // skipped, as `riddenByEntity` is. A cart another console drives pushes
+    // the mob and is not pushed. Returns whether the mob got in.
+    bool collideWithMob(const AABB& reach, double x, double z, double* motionX,
+                        double* motionZ, u32 mobHandle, bool canBoard);
+    // Whether a mob with this handle is sitting in any cart.
+    bool carrying(u32 mobHandle) const;
 
     int riddenIndex() const { return ridden_; }
     RiderSeat seat() const;

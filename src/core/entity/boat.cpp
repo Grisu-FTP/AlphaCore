@@ -37,10 +37,11 @@ u8 packedLightAt(const tick::TickWorld& world, double x, double y, double z)
 // that gap (capped at 0.05). Two boats on the very same spot have no line to
 // push along, and the original does nothing for a gap under 0.01: boats placed
 // into each other sit still until something nudges one, and then burst apart.
-void shove(Boat& self, Boat& other)
+void shove(Boat& self, double otherX, double otherZ, double* otherMotionX,
+           double* otherMotionZ)
 {
-    double dx = other.x - self.x;
-    double dz = other.z - self.z;
+    double dx = otherX - self.x;
+    double dz = otherZ - self.z;
     double gap = std::fabs(dx) > std::fabs(dz) ? std::fabs(dx) : std::fabs(dz);
     if (gap < 0.01) {
         return;
@@ -56,8 +57,13 @@ void shove(Boat& self, Boat& other)
     dz *= fall * 0.05000000074505806;
     self.motionX -= dx;
     self.motionZ -= dz;
-    other.motionX += dx;
-    other.motionZ += dz;
+    *otherMotionX += dx;
+    *otherMotionZ += dz;
+}
+
+void shove(Boat& self, Boat& other)
+{
+    shove(self, other.x, other.z, &other.motionX, &other.motionZ);
 }
 
 }  // namespace
@@ -635,6 +641,30 @@ void BoatSystem::tick(const tick::TickWorld& world, const VehicleRider& rider)
         ++i;
     }
     boats_.trim();
+}
+
+void BoatSystem::collideWithLiving(const AABB& reach, double x, double z, double* motionX,
+                                   double* motionZ, int riderOf)
+{
+    if (motionX == nullptr || motionZ == nullptr) {
+        return;
+    }
+    for (int i = 0; i < boats_.size(); ++i) {
+        Boat& b = boats_[i];
+        if (!b.alive || i == riderOf || !reach.intersects(b.box)) {
+            continue;
+        }
+        // **A boat another console steers still pushes the body**: the jar's
+        // server shoves a mob off a boat whoever is driving it. Only the
+        // boat's half is dropped, since its position is the driver's to say.
+        const double keepX = b.motionX;
+        const double keepZ = b.motionZ;
+        shove(b, x, z, motionX, motionZ);
+        if (b.remote) {
+            b.motionX = keepX;
+            b.motionZ = keepZ;
+        }
+    }
 }
 
 }  // namespace mc::entity

@@ -322,6 +322,47 @@ TEST(a_placement_is_refused_inside_the_player)
     CHECK_EQ((long long) g.id(0, 64, 0), 0LL);
 }
 
+namespace {
+
+// One entity standing in the cell at (0, 64, 0), answering as the given kind:
+// `solid` says whether it is one of `preventEntitySpawning`'s five classes.
+struct OneEntity {
+    AABB box{0.2, 64.0, 0.2, 0.8, 64.6, 0.8};
+    bool solid = true;
+
+    static bool query(void* ctx, const AABB& box, mc::tick::EntityFilter filter)
+    {
+        const OneEntity* self = static_cast<const OneEntity*>(ctx);
+        if (filter == mc::tick::EntityFilter::Solid && !self->solid) {
+            return false;
+        }
+        return self->box.intersects(box);
+    }
+};
+
+}  // namespace
+
+TEST(a_block_is_refused_inside_a_boat_a_cart_a_mob_or_another_player)
+{
+    // `World.checkIfAABBIsClear` refuses a placement on any entity whose
+    // `preventEntitySpawning` is set, not only on the placer.
+    Ground g;
+    OneEntity boat;
+    g.w().setEntityQuery(&OneEntity::query, &boat);
+    CHECK(!g.click(kStoneItem, 0, 63, 0, mesh::kFacePosY));
+    CHECK_EQ((long long) g.id(0, 64, 0), 0LL);
+}
+
+TEST(a_block_goes_down_on_a_dropped_item_or_an_arrow)
+{
+    Ground g;
+    OneEntity item;
+    item.solid = false;
+    g.w().setEntityQuery(&OneEntity::query, &item);
+    CHECK(g.click(kStoneItem, 0, 63, 0, mesh::kFacePosY));
+    CHECK_EQ((long long) g.id(0, 64, 0), (long long) int(mcver::Block::Stone));
+}
+
 TEST(a_ray_that_missed_places_nothing)
 {
     Ground g;
@@ -594,6 +635,17 @@ TEST(milk_empties_itself_and_leaves_the_world_alone)
     CHECK(!used.changed);
     CHECK_EQ(int(used.becomes), int(empty));
     CHECK_EQ(g.id(0, 64, 0), 0);
+}
+
+TEST(milk_aimed_at_the_sky_stays_milk)
+{
+    // `ItemBucket` returns the stack untouched when its ray finds nothing; the
+    // milk branch is inside the block-hit test.
+    Ground g;
+    const item::ItemId milk = bucketWith(-1);
+    const item::ItemUse used = item::useItem(g.w(), milk, 0.5, 70.0, 0.5, 0.0, 1.0, 0.0);
+    CHECK(!used.changed);
+    CHECK_EQ(int(used.becomes), int(milk));
 }
 
 TEST(an_item_that_is_not_a_bucket_does_nothing_and_keeps_its_place)

@@ -476,6 +476,11 @@ private:
     bool respawnPending_ = false;
     int spawnWaitTicks_ = 0;
     i64 lastEditTick_ = -1000;
+    // **A hit on an entity ends the held attack.** Set when the attack button
+    // lands on an entity, cleared when the button comes up: until then a held
+    // button neither digs the block that was behind the target nor swings or
+    // hits again. See `editBlocks`.
+    bool attackLatched_ = false;
     u32 inventorySerial_ = 1;
     i64 seed_ = 0;
 };

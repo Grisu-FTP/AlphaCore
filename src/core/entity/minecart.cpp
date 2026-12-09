@@ -378,6 +378,9 @@ bool MinecartSystem::mount(int index)
     }
     ridden_ = index;
     carts_[index].ridden = true;
+    // `mountEntity` clears the old rider's `ridingEntity` before taking the
+    // seat, so **a player getting in turns a mob out** where it sits.
+    carts_[index].mobRider = 0;
     return true;
 }
 
@@ -399,6 +402,35 @@ RiderSeat MinecartSystem::dismount()
     return off;
 }
 
+namespace {
+
+// `EntityMinecart.applyEntityCollision`'s push for anything that is not
+// another cart.
+void pushApart(Minecart& c, double otherX, double otherZ, double* otherMotionX,
+               double* otherMotionZ)
+{
+    double dx = otherX - c.x;
+    double dz = otherZ - c.z;
+    const double distance = std::sqrt(dx * dx + dz * dz);
+    if (distance < 0.01) {
+        return;
+    }
+    dx /= distance;
+    dz /= distance;
+    // `EntityMinecart`'s method: the same 0.1 shove the carts give each other, then
+    // `* (1 - entityCollisionReduction)` (0) and `* 0.5`. **It is not
+    // equal and opposite**: the cart takes `-d` and the other `d / 4`.
+    const double push = (distance < 1.0 ? 1.0 : 1.0 / distance) * 0.1 * 0.5;
+    dx *= push;
+    dz *= push;
+    *otherMotionX += dx / 4.0;
+    *otherMotionZ += dz / 4.0;
+    c.motionX -= dx;
+    c.motionZ -= dz;
+}
+
+}  // namespace
+
 void MinecartSystem::collideWithPlayer(const AABB& playerBox, double playerX, double playerZ,
                                        double* playerMotionX, double* playerMotionZ)
 {
@@ -412,25 +444,60 @@ void MinecartSystem::collideWithPlayer(const AABB& playerBox, double playerX, do
         if (c.ridden || !c.box.expand(0.2, 0.0, 0.2).intersects(playerBox)) {
             continue;
         }
-        double dx = playerX - c.x;
-        double dz = playerZ - c.z;
-        const double distance = std::sqrt(dx * dx + dz * dz);
-        if (distance < 0.01) {
+        pushApart(c, playerX, playerZ, playerMotionX, playerMotionZ);
+    }
+}
+
+bool MinecartSystem::collideWithMob(const AABB& reach, double x, double z, double* motionX,
+                                    double* motionZ, u32 mobHandle, bool canBoard)
+{
+    if (motionX == nullptr || motionZ == nullptr) {
+        return false;
+    }
+    bool boarded = false;
+    for (int i = 0; i < carts_.size(); ++i) {
+        Minecart& c = carts_[i];
+        // A cart another console drives is its to move; the one this mob
+        // sits in is `riddenByEntity` and the jar returns straight away.
+        if (!c.alive || (mobHandle != 0 && c.mobRider == mobHandle)
+            || !reach.intersects(c.box)) {
             continue;
         }
-        dx /= distance;
-        dz /= distance;
-        // `EntityMinecart`'s method: the same 0.1 shove the carts give each other, then
-        // `* (1 - entityCollisionReduction)` (0) and `* 0.5`. **It is not
-        // equal and opposite**: the cart takes `-d` and the player `d / 4`.
-        const double push = (distance < 1.0 ? 1.0 : 1.0 / distance) * 0.1 * 0.5;
-        dx *= push;
-        dz *= push;
-        *playerMotionX += dx / 4.0;
-        *playerMotionZ += dz / 4.0;
-        c.motionX -= dx;
-        c.motionZ -= dz;
+        // A cart another console drives still pushes the mob (the jar's
+        // server does, whoever rides); only the cart's own half is dropped.
+        if (c.remote) {
+            const double keepX = c.motionX;
+            const double keepZ = c.motionZ;
+            pushApart(c, x, z, motionX, motionZ);
+            c.motionX = keepX;
+            c.motionZ = keepZ;
+            continue;
+        }
+        // `entity instanceof EntityLiving && !(entity instanceof EntityPlayer)
+        // && type == 0 && motionX² + motionZ² > 0.01 && riddenByEntity == null
+        // && entity.ridingEntity == null` -- then `entity.mountEntity(this)`,
+        // and the push still follows.
+        if (canBoard && !boarded && mobHandle != 0 && c.type == MinecartType::Rideable
+            && c.motionX * c.motionX + c.motionZ * c.motionZ > 0.01 && !c.occupied()) {
+            c.mobRider = mobHandle;
+            boarded = true;
+        }
+        pushApart(c, x, z, motionX, motionZ);
     }
+    return boarded;
+}
+
+bool MinecartSystem::carrying(u32 mobHandle) const
+{
+    if (mobHandle == 0) {
+        return false;
+    }
+    for (int i = 0; i < carts_.size(); ++i) {
+        if (carts_[i].alive && carts_[i].mobRider == mobHandle) {
+            return true;
+        }
+    }
+    return false;
 }
 
 RiderSeat MinecartSystem::seat() const
@@ -834,7 +901,7 @@ void MinecartSystem::tick(const tick::TickWorld& world, const VehicleRider& ride
 
             double moveX = c.motionX;
             double moveZ = c.motionZ;
-            if (c.ridden) {
+            if (c.occupied()) {
                 moveX *= kMinecartRiddenMove;
                 moveZ *= kMinecartRiddenMove;
             }
@@ -868,7 +935,14 @@ void MinecartSystem::tick(const tick::TickWorld& world, const VehicleRider& ride
                 c.x = (box.minX + box.maxX) / 2.0;
                 c.y = box.minY + kMinecartYOffset;
                 c.z = (box.minZ + box.maxZ) / 2.0;
-                c.onGround = true;
+                // **Not on the ground**, which is `moveEntity`'s own answer for
+                // a move with no y in it: `onGround` is "asked to go down and
+                // was stopped", and a flat move never asks. It is what the
+                // off-rail branch reads on the tick a cart runs off the end of
+                // its track, so a cart on rails counting as grounded halved its
+                // speed the moment it left them; in the jar the halving waits
+                // until it has dropped and landed.
+                c.onGround = false;
                 if (moveX != mx) c.motionX = 0.0;
                 if (moveZ != mz) c.motionZ = 0.0;
             }
@@ -882,7 +956,7 @@ void MinecartSystem::tick(const tick::TickWorld& world, const VehicleRider& ride
                 c.setPosition(c.x, c.y + double(link[1][1]), c.z);
             }
 
-            if (c.ridden) {
+            if (c.occupied()) {
                 // **An occupied cart barely slows at all** -- 0.997 against the
                 // empty cart's 0.96, which is the difference between coasting
                 // across a map and stopping in a few blocks.

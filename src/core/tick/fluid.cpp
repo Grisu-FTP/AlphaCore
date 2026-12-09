@@ -2,6 +2,7 @@
 
 #include "core/block/registry.hpp"
 #include "core/entity/particle.hpp"
+#include "core/tick/drop.hpp"
 #include "core/tick/fire.hpp"
 #include "core/tick/tick_world.hpp"
 
@@ -169,14 +170,29 @@ void optimalFlowDirections(const TickWorld& world, i32 x, int y, i32 z, BlockId 
     for (int d = 0; d < 4; ++d) out[d] = (cost[d] == lowest);
 }
 
-// `BlockFlowing`'s method -- flowIntoBlock. Whatever was there is destroyed; a1.1.2
-// drops it as an item and, for lava, plays the quench. Neither exists yet.
+// `BlockFlowing`'s method -- flowIntoBlock. Whatever was there is destroyed,
+// and **what happens to it depends on the fluid, not on the block**: lava
+// plays its quench (`triggerLavaMixEffects`, the same hiss and steam as
+// hardening) and leaves nothing, water hands the block to
+// `dropBlockAsItem` with the metadata it had. Both only when the cell was not
+// air. So a torch, a flower, wheat seeds, a rail or redstone in water's way
+// end up on the ground, and in lava's way burn with a fizz.
+//
+// The drop runs before the cell is overwritten, as the jar orders it, so its
+// draws come off the world's random ahead of anything the write sets off.
+void fizz(TickWorld& world, i32 x, int y, i32 z);
+
 void flowIntoBlock(TickWorld& world, i32 x, int y, i32 z, int level, BlockId self)
 {
     if (!canFlowInto(world, x, y, z, self)) return;
-    // the drop-as-item routine for water, `triggerLavaMixEffects` for lava --
-    // an item entity and a sound, and this port has neither. The block is
-    // destroyed either way, which is the part the world sees.
+    const BlockId there = world.blockAt(x, y, z);
+    if (there != kAir) {
+        if (isLavaMaterial(self)) {
+            fizz(world, x, y, z);
+        } else {
+            dropBlockAsItem(world, x, y, z, there, world.dataAt(x, y, z));
+        }
+    }
     world.setBlockAndDataWithNotify(x, y, z, self, u8(level));
 }
 

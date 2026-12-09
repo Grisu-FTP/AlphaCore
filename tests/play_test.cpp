@@ -9,6 +9,7 @@
 #include "core/util/clock.hpp"
 #include "framework.hpp"
 
+#include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <string>
@@ -265,4 +266,72 @@ TEST(a_boat_on_a_wooden_plate_presses_it)
     CHECK(y.entities.boats().place(y.scene.w(), 0, 63, 0));
     y.run(40);
     CHECK_EQ(int(y.scene.w().dataAt(0, 64, 0)), 1);
+}
+
+// ---- mobs and vehicles -------------------------------------------------
+//
+// `EntityLiving`'s tail calls `applyEntityCollision` on every boat and cart
+// beside a mob, as it does for a player.
+
+#include "core/entity/minecart.hpp"
+
+TEST(a_rolling_cart_picks_up_a_pig_and_carries_it_in_its_seat)
+{
+    PlateYard y;
+    for (i32 z = -6; z <= 6; ++z) {
+        y.scene.place(0, 64, z, block::BlockId(mcver::Block::Rail), 0);
+    }
+    CHECK(y.entities.minecarts().place(y.scene.w(), 0, 64, -5,
+                                       entity::MinecartType::Rideable));
+    CHECK(y.entities.mobs().spawn(y.scene.w(), entity::MobType::Pig, 0.5, 64.0, 0.5, 0.0f));
+    const u32 pig = y.entities.mobs().handleAt(0);
+    bool aboard = false;
+    for (int i = 0; i < 40 && !aboard; ++i) {
+        // Keep it rolling: the pig is only taken by a cart going faster than
+        // 0.1 a tick.
+        y.entities.minecarts().at(0).motionZ = 0.3;
+        y.run(1);
+        aboard = y.entities.minecarts().carrying(pig);
+    }
+    CHECK(aboard);
+    y.run(2);
+    const entity::Minecart& cart = y.entities.minecarts()[0];
+    const entity::Mob& rider = y.entities.mobs()[0];
+    CHECK(std::fabs(rider.body.x - cart.x) < 1e-9);
+    CHECK(std::fabs(rider.body.z - cart.z) < 1e-9);
+}
+
+TEST(a_pig_walking_into_a_boat_shoves_it)
+{
+    PlateYard y;
+    CHECK(y.entities.boats().place(y.scene.w(), 0, 63, 0));
+    const entity::Boat& boat = y.entities.boats()[0];
+    // Beside the boat on +x, inside the 0.2 the mob's box is grown by.
+    CHECK(y.entities.mobs().spawn(y.scene.w(), entity::MobType::Pig, boat.x + 1.0, 64.0,
+                                  boat.z, 0.0f));
+    y.run(1);
+    CHECK(y.entities.boats()[0].x < 0.5 || y.entities.boats()[0].motionX < 0.0);
+}
+
+TEST(a_boat_pushes_a_pig_off_it_even_when_another_console_steers_it)
+{
+    // `EntityLiving`'s tail is the only place a vehicle pushes a mob in
+    // a1.1.2 (a boat's own loop shoves only boats, a cart's only carts), and
+    // `Entity.applyEntityCollision` gives the mob the full 0.05. A boat a
+    // guest steers is the guest's to move, but the host's mob is still pushed.
+    for (int remote = 0; remote < 2; ++remote) {
+        PlateYard y;
+        CHECK(y.entities.boats().place(y.scene.w(), 0, 63, 0));
+        if (remote != 0) {
+            // How `driveElsewhere` hands it over: somebody else steers it.
+            CHECK(y.entities.boats().at(0).entityId == 0);
+            y.entities.boats().at(0).entityId = 42;
+            CHECK(y.entities.boats().driveElsewhere(42, 7));
+        }
+        CHECK(y.entities.mobs().spawn(y.scene.w(), entity::MobType::Pig, 0.5 + 1.3, 64.0, 0.5,
+                                      0.0f));
+        y.run(1);
+        CHECK(std::fabs(y.entities.mobs()[0].body.motionX - 0.05) < 1e-9);
+        CHECK_EQ(y.entities.boats()[0].motionX < 0.0, remote == 0);
+    }
 }

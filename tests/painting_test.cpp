@@ -215,18 +215,15 @@ TEST(the_four_directions_put_the_canvas_on_four_different_sides)
     // distinct facings, and each must stand the painting *outside* the block it
     // was hung on. A direction table that collapsed two of them would put two
     // paintings inside each other.
+    //
+    // One block standing alone, so each face has air in front of it: a
+    // painting whose canvas would be inside a block is refused.
     const int faces[4] = {2, 3, 4, 5};
     double cx[4], cz[4];
     int dirs[4];
     for (int i = 0; i < 4; ++i) {
         SceneWorld scene{0, 0};
-        for (i32 x = -1; x <= 1; ++x) {
-            for (i32 z = -1; z <= 1; ++z) {
-                for (int y = 63; y <= 65; ++y) {
-                    scene.place(x, y, z, bid(mcver::Block::Stone), 0);
-                }
-            }
-        }
+        scene.place(0, 64, 0, bid(mcver::Block::Stone), 0);
         PaintingSystem pool{99};
         CHECK(pool.place(scene.w(), 0, 64, 0, faces[i]));
         cx[i] = pool[0].x;
@@ -527,4 +524,38 @@ TEST(a_guests_painting_the_host_never_confirms_is_taken_down_without_an_item)
     wall.paintings.tick(wall.w());
     CHECK_EQ(wall.paintings.count(), 0);
     CHECK_EQ(int(caught.drops.size()), 0);
+}
+
+TEST(a_painting_is_refused_through_a_block_and_falls_when_one_is_put_in_front)
+{
+    // `onValidSurface` first asks `getCollidingBoundingBoxes` of the canvas's
+    // box: a block standing where the picture would hang refuses it, and one
+    // put there later knocks it down at the next check.
+    SceneWorld scene{0, 0};
+    for (i32 x = -3; x <= 3; ++x) {
+        for (int y = 62; y <= 66; ++y) {
+            scene.place(x, y, 0, bid(mcver::Block::Stone), 0);
+        }
+    }
+    // A one-wide niche: the cells either side of x = 0 in front of the wall
+    // are stone, so only a one-wide picture fits.
+    for (int y = 62; y <= 66; ++y) {
+        scene.place(-1, y, -1, bid(mcver::Block::Stone), 0);
+        scene.place(1, y, -1, bid(mcver::Block::Stone), 0);
+    }
+    for (int seed = 0; seed < 20; ++seed) {
+        PaintingSystem pool{seed};
+        CHECK(pool.place(scene.w(), 0, 64, 0, 2));
+        CHECK_EQ(pool[0].artwork().blocksWide(), 1);
+    }
+
+    PaintingSystem one{8};
+    CHECK(one.place(scene.w(), 0, 64, 0, 2));
+    CHECK_EQ(one.count(), 1);
+    // A block put down in front of it.
+    scene.place(0, 64, -1, bid(mcver::Block::Stone), 0);
+    for (int t = 0; t < entity::kPaintingCheckInterval + 1; ++t) {
+        one.tick(scene.w());
+    }
+    CHECK_EQ(one.count(), 0);
 }

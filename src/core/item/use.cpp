@@ -50,7 +50,7 @@ bool canBePlacedAt(const tick::TickWorld& world, BlockId placed, u8 metadata, i3
     }
 
     // `checkIfAABBIsClear`: every entity in the box that prevents spawning
-    // refuses it, and the player is the only one there is here. Without this a
+    // refuses it, the placer among them. Without this a
     // block placed at the feet pushes the body out of the world, and in
     // Creative -- where nothing stops you looking straight down -- that is one
     // press away at all times.
@@ -68,8 +68,15 @@ bool canBePlacedAt(const tick::TickWorld& world, BlockId placed, u8 metadata, i3
     // everywhere the original is not reading its own litter.
     AABB boxes[block::kMaxCollisionBoxes];
     const int count = block::collisionBoxes(placed, metadata, boxes, block::kMaxCollisionBoxes);
+    //
+    // **And every other entity that prevents spawning**: a mob, another
+    // player, a boat, a cart, falling sand or lit TNT in the cell refuses the
+    // block just as the placer does, so a block cannot be put inside any of
+    // them. The world answers that through its entity query (`Solid`); the
+    // placer's own box stays as well, for a world that has none.
     for (int i = 0; i < count; ++i) {
-        if (boxes[i].offset(double(x), double(y), double(z)).intersects(playerBox)) {
+        const AABB cell = boxes[i].offset(double(x), double(y), double(z));
+        if (cell.intersects(playerBox) || world.anyEntityIn(cell, tick::EntityFilter::Solid)) {
             return false;
         }
     }
@@ -209,13 +216,14 @@ bool useSign(tick::TickWorld& world, const entity::RayHit& hit, float yawDegrees
     return true;
 }
 
-// Whether the player's box overlaps a full cube at the cell -- the clearance
-// test for turning a single slab into a double one, where the cell is not air.
-bool cellBlockedByPlayer(i32 x, int y, i32 z, const AABB& playerBox)
+// Whether the player's box, or any entity that prevents spawning, overlaps a
+// full cube at the cell -- the clearance test for turning a single slab into a
+// double one, where the cell is not air.
+bool cellBlockedByPlayer(const tick::TickWorld& world, i32 x, int y, i32 z,
+                         const AABB& playerBox)
 {
-    return AABB{0.0, 0.0, 0.0, 1.0, 1.0, 1.0}
-        .offset(double(x), double(y), double(z))
-        .intersects(playerBox);
+    const AABB cell = AABB{0.0, 0.0, 0.0, 1.0, 1.0, 1.0}.offset(double(x), double(y), double(z));
+    return cell.intersects(playerBox) || world.anyEntityIn(cell, tick::EntityFilter::Solid);
 }
 
 // The Extra Setting `improvedSlabPlacement`, which replaces `ItemBlock`'s path for a
@@ -232,7 +240,7 @@ bool useSlabImproved(tick::TickWorld& world, BlockId placed, const entity::RayHi
     const int face = int(hit.face);
 
     const auto merge = [&](i32 x, int y, i32 z) {
-        if (cellBlockedByPlayer(x, y, z, playerBox)) {
+        if (cellBlockedByPlayer(world, x, y, z, playerBox)) {
             return false;
         }
         world.setBlockAndDataWithNotify(x, y, z, doubleSlab, 0);
@@ -701,13 +709,15 @@ ItemUse useBucket(tick::TickWorld& world, ItemId held, const ItemDef& heldDef, d
     const entity::RayHit hit = entity::rayTrace(world, eyeX, eyeY, eyeZ, dirX, dirY, dirZ,
                                                 kBucketReach, fill == 0);
 
-    // Milk is answered before the ray matters, exactly as the original does --
-    // its branch is inside the block-hit test but reads nothing from the hit.
-    if (fill < 0) {
-        return ItemUse{false, emptyBucketItem()};
-    }
+    // **Nothing struck, nothing done** -- for milk too. The milk branch is
+    // inside the original's block-hit test and reads nothing from the hit, so
+    // a milk bucket empties only when aimed at a block within reach, never at
+    // the sky.
     if (!hit.hit) {
         return ItemUse{false, held};
+    }
+    if (fill < 0) {
+        return ItemUse{false, emptyBucketItem()};
     }
 
     if (fill == 0) {

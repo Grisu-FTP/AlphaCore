@@ -989,6 +989,9 @@ public:
         return index >= 0 && index < mobs_.size() ? mobs_[index].handle : 0u;
     }
 
+    // The pool index of the live mob holding `handle`, or -1.
+    int indexOfHandle(u32 handle) const;
+
     // `EntityLiving`'s method -- **spawnExplosionParticle**, the twenty-puff cloud a mob makes
     // when it dies and when a mob spawner places it. Public because the block
     // spawner (core/entity/mob_spawner.hpp) calls it on a mob it has just added
@@ -1096,9 +1099,6 @@ private:
     // index when it is another mob (-1 for the player).
     void attackTarget(tick::TickWorld& world, int index, const MobSurroundings& around,
                       const MobPlayer& them, int themMob, float distance);
-
-    // The pool index of the live mob holding `handle`, or -1.
-    int indexOfHandle(u32 handle) const;
 
     // `EntitySlime.updatePlayerActionState` -- the slime's whole action state, which is
     // not `EntityCreature`'s at all:

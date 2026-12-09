@@ -3,7 +3,9 @@
 
 #include "core/entity/painting.hpp"
 
+#include "core/block/collision.hpp"
 #include "core/block/registry.hpp"
+#include "core/entity/sweep.hpp"
 #include "core/tick/tick_world.hpp"
 #include "core/util/math_helper.hpp"
 
@@ -42,6 +44,38 @@ u8 packedLightAt(const tick::TickWorld& world, double x, double y, double z)
 bool solidAt(const tick::TickWorld& world, i32 x, int y, i32 z)
 {
     return block::def(world.blockAt(x, y, z)).solid;
+}
+
+// **The first thing `onValidSurface` asks**: whether
+// `getCollidingBoundingBoxes(this, box)` is empty -- every block collision box
+// in the canvas's box (from one below, as every such sweep starts), then the
+// solid entities, a boat or a cart. So a picture cannot hang through a block
+// standing in front of its wall, a two-wide one cannot run on into the side
+// of a niche, and a block put down in front of a hanging painting knocks it
+// off at the next check. The box is the canvas's shrunk by 0.00625, which is
+// what keeps the wall behind and the paintings beside it out of the answer.
+bool boxIsClear(const tick::TickWorld& world, const AABB& box)
+{
+    const BlockRange range = sweepRange(box);
+    AABB boxes[block::kMaxCollisionBoxes];
+    for (i32 bx = range.x0; bx < range.x1; ++bx) {
+        for (i32 bz = range.z0; bz < range.z1; ++bz) {
+            for (int by = range.y0; by < range.y1; ++by) {
+                const block::BlockId id = world.blockAt(bx, by, bz);
+                if (id == block::kAir) {
+                    continue;
+                }
+                const int count = block::collisionBoxes(id, world.dataAt(bx, by, bz), boxes,
+                                                        block::kMaxCollisionBoxes);
+                for (int i = 0; i < count; ++i) {
+                    if (boxes[i].offset(double(bx), double(by), double(bz)).intersects(box)) {
+                        return false;
+                    }
+                }
+            }
+        }
+    }
+    return !world.anySolidBoxIn(box);
 }
 
 // The per-cell light, sampled where `RenderPainting` samples it: at the centre
@@ -152,6 +186,10 @@ void setPaintingDirection(Painting* painting, int direction)
 bool paintingFits(const tick::TickWorld& world, const Painting& painting,
                   const PaintingSystem* existing)
 {
+    if (!boxIsClear(world, painting.box)) {
+        return false;
+    }
+
     const PaintingArt& art = painting.artwork();
     const int wide = art.blocksWide();
     const int tall = art.blocksTall();

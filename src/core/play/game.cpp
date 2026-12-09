@@ -154,12 +154,17 @@ bool Game::anyEntityIn(void* ctx, const AABB& box, tick::EntityFilter filter)
     // observable difference between the two plates: a stack of dirt thrown on
     // to a wooden plate presses it and the same stack on a stone plate does
     // nothing.
-    if (filter != tick::EntityFilter::Everything) {
+    //
+    // **`Solid` goes on to the vehicles, sand and TNT and stops there**: those
+    // are the other classes that set `preventEntitySpawning`, which is what a
+    // block placement asks about.
+    if (filter != tick::EntityFilter::Everything && filter != tick::EntityFilter::Solid) {
         return false;
     }
+    const bool everything = filter == tick::EntityFilter::Everything;
     const Entities& all = game->entities_;
     const entity::ItemEntitySystem& drops = all.drops();
-    for (int i = 0; i < drops.count(); ++i) {
+    for (int i = 0; everything && i < drops.count(); ++i) {
         if (drops[i].box.intersects(box)) {
             return true;
         }
@@ -183,6 +188,27 @@ bool Game::anyEntityIn(void* ctx, const AABB& box, tick::EntityFilter filter)
     const entity::PrimedTntSystem& tnt = all.tnt();
     for (int i = 0; i < tnt.count(); ++i) {
         if (tnt[i].alive() && tnt[i].box.intersects(box)) return true;
+    }
+    if (!everything) {
+        // **The other players, as the session last placed them.** A guest's
+        // world has no guests of its own, so without these a guest could put a
+        // block inside the host or another guest -- which the host, asking
+        // the same question of its own copy, would then refuse.
+        const net::RemoteEntities* others = all.sessionPlayers();
+        const int count = others != nullptr ? others->playerCount() : 0;
+        const double half = double(entity::kPlayerWidth / 2.0f);
+        for (int i = 0; i < count; ++i) {
+            const net::RemotePlayer& other = others->player(i);
+            if (!other.used) {
+                continue;
+            }
+            const AABB body{other.x - half, other.y, other.z - half, other.x + half,
+                            other.y + double(entity::kPlayerHeight), other.z + half};
+            if (body.intersects(box)) {
+                return true;
+            }
+        }
+        return false;
     }
     const entity::ArrowSystem& arrows = all.arrows();
     for (int i = 0; i < arrows.count(); ++i) {
@@ -957,7 +983,16 @@ void Game::frame(const GameInput& input, float dt, i64 nowTick, float partial)
 void Game::editBlocks(const GameInput& input, i64 nowTick)
 {
     MC_SECTION("game.editBlocks");
-    const bool digRepeats = creative_ && input.attackHeld;
+    // **A hit on a mob is the whole of that press.** a1.1.2 re-fires its click
+    // every quarter second while the button is down and goes on to dig
+    // whatever the crosshair finds once the target is gone; here the press
+    // that landed on an entity is spent on it, and the button has to come up
+    // before it hits or digs again -- so holding the button through a fight
+    // never tunnels into the block behind the mob.
+    if (input.attackPressed || !input.attackHeld) {
+        attackLatched_ = false;
+    }
+    const bool digRepeats = creative_ && input.attackHeld && !attackLatched_;
     const bool pressed = input.attackPressed || input.usePressed;
     const bool repeating =
         (input.useHeld || digRepeats) && nowTick - lastEditTick_ >= kRepeatTicks;
@@ -971,7 +1006,7 @@ void Game::editBlocks(const GameInput& input, i64 nowTick)
         // quicker than the air swing of a single click; letting each swing
         // run to its end made it slower than the game's. The dig itself
         // accumulates in the tick loop and is none of this.
-        if (!creative_ && input.attackHeld && vitals_.alive()
+        if (!creative_ && input.attackHeld && !attackLatched_ && vitals_.alive()
             && nowTick - lastEditTick_ >= kRepeatTicks) {
             lastEditTick_ = nowTick;
             hand_.swing();
@@ -1017,6 +1052,8 @@ void Game::editBlocks(const GameInput& input, i64 nowTick)
         // to break a boat, a cart or a painting, which is why none of the three
         // left anything on the ground before it existed.
         if (aimEntity_.found()) {
+            attackLatched_ = true;
+            breaker_.reset();
             attackAimedEntity(held, ex, ez);
             return;
         }
@@ -1343,10 +1380,15 @@ void Game::useHeldItem(item::ItemId held, double eyeX, double eyeY, double eyeZ,
     if (!creative_) {
         // a method of another original class -- **ItemFood**: one off the stack and the
         // health back, on every right click and whatever the health already is.
+        // Stew leaves its bowl in the hand (`item::foodLeaves`).
         const int heals = item::foodHeals(held);
         if (heals > 0) {
             spendHeld(1);
             vitals_.heal(heals);
+            const item::ItemId leaves = item::foodLeaves(held);
+            if (leaves != 0) {
+                replaceHeld(leaves);
+            }
             return;
         }
         // a method of another original class -- **the bow takes an arrow from anywhere in the inventory
@@ -1574,12 +1616,23 @@ void Game::tick(const GameInput& input, int ticks)
             // -- see the note on the repeat there.
             breaker_.update();
             bool digging = false;
-            if (vitals_.alive() && input.attackHeld && !creative_) {
+            if (!input.attackHeld) {
+                attackLatched_ = false;
+            }
+            if (vitals_.alive() && input.attackHeld && !creative_ && !attackLatched_) {
                 double ex, ey, ez, lx, ly, lz;
                 eye(&ex, &ey, &ez, 1.0f);
                 look(&lx, &ly, &lz);
                 const entity::RayHit aim = entity::rayTrace(*tick, ex, ey, ez, lx, ly, lz);
-                if (aim.hit) {
+                // **An entity in front of the block is `objectMouseOver`**, and
+                // `sendClickBlockToController` then resets the dig rather than
+                // adding to it: a mob between the crosshair and a block keeps
+                // that block whole.
+                const bool entityInWay =
+                    aim.hit
+                    && item::pickEntity(entities_.clickTargets(), ex, ey, ez, lx, ly, lz, aim)
+                           .found();
+                if (aim.hit && !entityInWay) {
                     // **The full set, particles included.** A block that gives
                     // under a held trigger sprays its own flecks and drops its
                     // own stack; a `BreakContext` with only a sound engine in it

@@ -204,6 +204,8 @@ public:
     // Gets off all three, and answers where the rider lands -- the vehicle's
     // roof, which is `mountEntity`'s own tail. Invalid when nothing was ridden.
     entity::RiderSeat dismount();
+    // Puts each mob that rides a cart back in its seat. See the implementation.
+    void seatCartRiders();
 
     // ---- the seams -------------------------------------------------------
 
@@ -223,6 +225,8 @@ public:
     // pool by the stream. A host's own items are its own and must never be
     // replaced by a copy of themselves.
     void setSession(net::RemoteEntities* players, bool guest);
+    // The session's other players, or null in single player.
+    const net::RemoteEntities* sessionPlayers() const { return players_; }
     // **A guest's own painting is a guess** until the host's answer replaces it;
     // see `entity::Painting::predicted`.
     void setPredictPaintings(bool predict) { paintings_.setPredictPlacements(predict); }
