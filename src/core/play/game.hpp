@@ -229,6 +229,24 @@ public:
     void teleportTo(double x, double feetY, double z) override;
     void faceTowards(float yawDegrees, float pitchDegrees) override;
 
+    // ---------------------------------------------------------------------
+    // The debug menu's commands. All three refuse (false) in a world played
+    // through a server, where the mobs, the clock and the player's position
+    // are the server's to decide; a host's world is its own, and its guests
+    // hear about each the ordinary way.
+
+    // One `type` at the player's feet, facing where the player faces. False
+    // also when the pool would not hold another.
+    bool debugSpawnMob(entity::MobType type);
+    // **The feet to (x, feetY, z)**, off any vehicle, with the fall forgotten.
+    // A column that has not streamed in yet holds the player where they are
+    // put until it has -- `respawn`'s wait, without its lift to the surface,
+    // because the height was asked for -- and then lifts them only out of
+    // ground they would otherwise be buried in. Spectator moves the camera.
+    bool debugTeleport(double x, double feetY, double z);
+    // The clock forward to the next `timeOfDay` -- see core/play/debug_commands.hpp.
+    bool debugSetTimeOfDay(i64 timeOfDay);
+
     const entity::PlayerBody& body() const override { return body_; }
     float yaw() const override { return yaw_; }
     float pitch() const override { return pitch_; }
@@ -479,6 +497,9 @@ private:
     net::RemotePlayer selfBody_;
     bool selfBodyReady_ = false;
     bool respawnPending_ = false;
+    // `debugTeleport`'s hold: the same wait on `spawnWaitTicks_`, ended with a
+    // lift out of the ground rather than to the top of the world.
+    bool teleportPending_ = false;
     int spawnWaitTicks_ = 0;
     i64 lastEditTick_ = -1000;
     // **A hit on an entity ends the held attack.** Set when the attack button

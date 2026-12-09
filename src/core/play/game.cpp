@@ -14,6 +14,7 @@
 #include "core/util/math_helper.hpp"
 #include "core/world/daylight.hpp"
 #include "core/world/level_data.hpp"
+#include "core/play/debug_commands.hpp"
 #include "core/play/host_play.hpp"
 #include "core/play/net_play.hpp"
 
@@ -374,6 +375,7 @@ void Game::teleportTo(double x, double feetY, double z)
     body_.fallDistance = 0.0f;
     body_.snapRenderPosition();
     respawnPending_ = false;
+    teleportPending_ = false;
     spawnWaitTicks_ = 0;
 }
 
@@ -381,6 +383,55 @@ void Game::faceTowards(float yawDegrees, float pitchDegrees)
 {
     yaw_ = std::fmod(yawDegrees, 360.0f);
     pitch_ = clampPitch(pitchDegrees);
+}
+
+bool Game::debugSpawnMob(entity::MobType type)
+{
+    tick::TickWorld* tick = world();
+    if (remote() || tick == nullptr) {
+        return false;
+    }
+    double x, y, z;
+    feet(&x, &y, &z);
+    const bool spawned = entities_.mobs().spawn(*tick, type, x, y, z, yaw_);
+    diag::logPrintf("game: debug spawn %s at %.1f %.1f %.1f: %s",
+                    entity::mobDef(type).saveId, x, y, z, spawned ? "ok" : "refused");
+    return spawned;
+}
+
+bool Game::debugTeleport(double x, double feetY, double z)
+{
+    if (remote() || world() == nullptr) {
+        return false;
+    }
+    diag::logPrintf("game: debug teleport to %.2f %.2f %.2f", x, feetY, z);
+    if (spectator_) {
+        flyX_ = x;
+        flyY_ = feetY + double(entity::kEyeHeight);
+        flyZ_ = z;
+        return true;
+    }
+    // Off the vehicle first: a rider's next tick puts them back in its seat,
+    // which would undo the teleport before it was drawn.
+    if (entities_.riding()) {
+        (void) entities_.dismount();
+    }
+    teleportTo(x, feetY, z);
+    flying_ = flying_ && creative_;
+    teleportPending_ = true;
+    return true;
+}
+
+bool Game::debugSetTimeOfDay(i64 timeOfDay)
+{
+    tick::TickWorld* tick = world();
+    if (remote() || tick == nullptr) {
+        return false;
+    }
+    const i64 next = debug::nextTimeOfDay(tick->time(), timeOfDay);
+    diag::logPrintf("game: debug time %lld -> %lld", (long long) tick->time(), (long long) next);
+    tick->setTime(next);
+    return true;
 }
 
 void Game::setRules(settings::Gamemode gamemode, settings::Difficulty difficulty)
@@ -530,6 +581,7 @@ void Game::respawn()
                   double(level.spawnZ) + 0.5);
     body_.snapRenderPosition();
     respawnPending_ = true;
+    teleportPending_ = false;
     spawnWaitTicks_ = 0;
     sneaking_ = false;
     yaw_ = -180.0f;
@@ -1617,13 +1669,20 @@ void Game::tick(const GameInput& input, int ticks)
             }
 
             bool spawnHolding = false;
-            if (respawnPending_) {
+            if (respawnPending_ || teleportPending_) {
                 if (++spawnWaitTicks_ < kSpawnWaitTicks
                     && !tick->chunkResident(body_.chunkX(), body_.chunkZ())) {
                     spawnHolding = true;
                 } else {
-                    liftIntoTheWorld();
+                    if (respawnPending_) {
+                        liftIntoTheWorld();
+                    } else if (body_.liftOutOfGround(*tick) > 0) {
+                        // Buried at the height that was typed: drawn where the
+                        // lift left them, not walked up to it.
+                        body_.snapRenderPosition();
+                    }
                     respawnPending_ = false;
+                    teleportPending_ = false;
                     spawnWaitTicks_ = 0;
                 }
             }
