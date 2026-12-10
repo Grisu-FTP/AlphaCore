@@ -27,6 +27,11 @@ float sensitivityGain(int percent)
     return f * f * f * 8.0f;
 }
 
+float mouseTurnDegrees(float counts, float gain)
+{
+    return counts * gain * kMouseDegreesPerCount;
+}
+
 void sensitivityLabel(int percent, char* out, usize size)
 {
     const int value = clampSensitivity(percent);

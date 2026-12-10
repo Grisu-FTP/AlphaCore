@@ -23,6 +23,10 @@
 
 namespace mc::settings {
 
+// `GameSettings::mouseMode`: off, or the hand whose sensor points. Written as
+// its number, 0 / 1 / 2.
+enum class MouseMode : u8 { Off = 0, Left = 1, Right = 2 };
+
 // **Where this port keeps the file.** Not core's to say: each port names its
 // own in src/platform/port/port.cpp -- "sdmc:/alpha/3ds.ini" on a 3DS,
 // "sdmc:/alpha/settings.ini" on a Switch, the same name under
@@ -87,6 +91,21 @@ struct GameSettings {
     // on a pad with two sticks the same question has one bit in it. Off is the
     // usual pairing: left walks, right looks.
     bool swapSticks = false;
+
+    // **Whether a pointing device steers the game, and which hand's**: the
+    // Switch 2's mouse mode, a Joy-Con 2 slid on a surface. Only the chosen
+    // side's sensor is read, so the Joy-Con in the other hand cannot move the
+    // pointer too; a USB mouse works with either. Its movement turns the view,
+    // as a1.1.2's mouse does, and points in the menus and windows. Off is the
+    // default and what a file without the key means (or an unknown value); a
+    // console with no such device keeps the value and ignores it.
+    MouseMode mouseMode = MouseMode::Off;
+
+    // **How fast the mouse turns the view**, in the same 0..200 percent as
+    // `lookSensitivity` and through the same jar curve, but its own row: a
+    // stick's rate and a mouse's distance are not felt alike. -1 is "not
+    // chosen yet" and becomes `kDefaultSensitivity`.
+    int mouseSensitivity = -1;
 
     // **Whether the second screen is the main one.** A console with two
     // displays has to answer this and a 3DS does not, so this is the one

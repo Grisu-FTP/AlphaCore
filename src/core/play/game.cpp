@@ -9,6 +9,7 @@
 #include "core/item/tool_rules.hpp"
 #include "core/item/use.hpp"
 #include "core/render/player_model.hpp"
+#include "core/settings/sensitivity.hpp"
 #include "core/tick/behaviour.hpp"
 #include "core/tick/tick_world.hpp"
 #include "core/util/math_helper.hpp"
@@ -954,6 +955,11 @@ void Game::frame(const GameInput& input, float dt, i64 nowTick, float partial)
     const float turn = kLookDegreesPerSecond * lookGain_ * dt;
     yaw_ = std::fmod(yaw_ + input.lookX * turn, 360.0f);
     pitch_ = clampPitch(pitch_ - (invertLook_ ? -input.lookY : input.lookY) * turn);
+    if (input.mouseTurnX != 0.0f || input.mouseTurnY != 0.0f) {
+        yaw_ = std::fmod(yaw_ + settings::mouseTurnDegrees(input.mouseTurnX, mouseGain_), 360.0f);
+        const float up = invertLook_ ? -input.mouseTurnY : input.mouseTurnY;
+        pitch_ = clampPitch(pitch_ - settings::mouseTurnDegrees(up, mouseGain_));
+    }
     if (spectator_) {
         flySpectator(input, dt);
         aim_ = entity::RayHit{};

@@ -329,6 +329,58 @@ TEST(swap_sticks_round_trips_and_defaults_off)
     CHECK(!old.swapSticks);
 }
 
+// The Switch 2's mouse mode: off, or which hand's sensor points. Off unless
+// chosen, so a file from before the row plays on the sticks exactly as it did,
+// and a value this build does not know is off rather than a guess at a hand.
+TEST(mouse_mode_round_trips_each_hand_and_defaults_off)
+{
+    TempDir dir;
+    io::PosixFileSystem fs;
+    const std::string path = dir.at("settings.ini");
+
+    for (settings::MouseMode mode : {settings::MouseMode::Left, settings::MouseMode::Right,
+                                     settings::MouseMode::Off}) {
+        GameSettings written;
+        written.mouseMode = mode;
+        CHECK(settings::saveSettings(fs, path.c_str(), written));
+        GameSettings read;
+        CHECK(settings::loadSettings(fs, path.c_str(), &read));
+        CHECK(read.mouseMode == mode);
+    }
+
+    writeText(fs, path, "render_distance=8\n");
+    GameSettings old;
+    CHECK(settings::loadSettings(fs, path.c_str(), &old));
+    CHECK(old.mouseMode == settings::MouseMode::Off);
+
+    writeText(fs, path, "mouse_mode=7\n");
+    GameSettings odd;
+    CHECK(settings::loadSettings(fs, path.c_str(), &odd));
+    CHECK(odd.mouseMode == settings::MouseMode::Off);
+}
+
+// Its own sensitivity, apart from the stick's: "not chosen yet" until set.
+TEST(mouse_sensitivity_round_trips_apart_from_the_sticks)
+{
+    TempDir dir;
+    io::PosixFileSystem fs;
+    const std::string path = dir.at("settings.ini");
+
+    GameSettings written;
+    written.lookSensitivity = 60;
+    written.mouseSensitivity = 145;
+    CHECK(settings::saveSettings(fs, path.c_str(), written));
+    GameSettings read;
+    CHECK(settings::loadSettings(fs, path.c_str(), &read));
+    CHECK_EQ(read.lookSensitivity, 60);
+    CHECK_EQ(read.mouseSensitivity, 145);
+
+    writeText(fs, path, "render_distance=8\n");
+    GameSettings old;
+    CHECK(settings::loadSettings(fs, path.c_str(), &old));
+    CHECK_EQ(old.mouseSensitivity, -1);
+}
+
 // **The one setting in this file with no 3DS counterpart**: a console with two
 // displays has to say which of them is the main one. Off is the arrangement the
 // game is designed around, so a file from before the row -- and a file 3DAlpha

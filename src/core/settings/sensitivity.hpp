@@ -44,6 +44,17 @@ int clampSensitivity(int percent);
 // slider existed.
 float sensitivityGain(int percent);
 
+// **How far one count of a mouse turns the view, in degrees, at 100%.** The
+// jar's `Entity.turn` adds `dx * 0.15` to the yaw and takes `dy * 0.15` off the
+// pitch, after `EntityRenderer` has scaled the delta by the gain above. A
+// stick is a rate (degrees a second); a mouse is a distance, so it has its own
+// constant rather than a share of the stick's.
+inline constexpr float kMouseDegreesPerCount = 0.15f;
+
+// What `counts` of mouse movement turn the view by at the slider's `gain`
+// (`sensitivityGain`): the jar's product, in the order it takes it.
+float mouseTurnDegrees(float counts, float gain);
+
 // a1.1.2's own text for the row's value: `*yawn*`, `HYPERSPEED!!!`, or the
 // percentage. The buffer is the caller's because this runs on a console with no
 // spare heap in a menu frame.

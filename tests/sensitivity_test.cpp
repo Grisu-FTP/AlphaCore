@@ -117,3 +117,13 @@ TEST(a_sensitivity_step_moves_the_row_and_reaches_both_ends_and_the_default)
     CHECK_EQ(kMaxSensitivity % kSensitivityStep, 0);
     CHECK_EQ(kDefaultSensitivity % kSensitivityStep, 0);
 }
+
+// **A mouse turns by distance, not by rate**: the jar's 0.15 degrees a count,
+// times the slider's gain. At 100% that is the jar's own turn, unscaled.
+TEST(a_mouse_count_turns_the_view_the_jars_fifteen_hundredths_of_a_degree)
+{
+    CHECK(near(mouseTurnDegrees(1.0f, sensitivityGain(kDefaultSensitivity)), 0.15f));
+    CHECK(near(mouseTurnDegrees(-20.0f, 1.0f), -3.0f));
+    CHECK(near(mouseTurnDegrees(10.0f, sensitivityGain(kMaxSensitivity)), 10.0f * 4.096f * 0.15f));
+    CHECK(mouseTurnDegrees(0.0f, sensitivityGain(kMaxSensitivity)) == 0.0f);
+}

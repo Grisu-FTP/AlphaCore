@@ -79,6 +79,22 @@ bool loadSettings(io::FileSystem& fs, const char* path, GameSettings* out)
             }
             continue;
         }
+        if (key == "mouse_mode") {
+            int mode = 0;
+            if (parseInt(value, &mode)) {
+                out->mouseMode = mode == 1   ? MouseMode::Left
+                                 : mode == 2 ? MouseMode::Right
+                                             : MouseMode::Off;
+            }
+            continue;
+        }
+        if (key == "mouse_sensitivity") {
+            int percent = 0;
+            if (parseInt(value, &percent)) {
+                out->mouseSensitivity = percent;
+            }
+            continue;
+        }
         if (key == "swap_screens") {
             int on = 0;
             if (parseInt(value, &on)) {
@@ -245,6 +261,10 @@ bool saveSettings(io::FileSystem& fs, const char* path, const GameSettings& sett
     std::snprintf(line, sizeof(line), "invert_look=%d\n", settings.invertLook ? 1 : 0);
     text += line;
     std::snprintf(line, sizeof(line), "swap_sticks=%d\n", settings.swapSticks ? 1 : 0);
+    text += line;
+    std::snprintf(line, sizeof(line), "mouse_mode=%d\n", int(settings.mouseMode));
+    text += line;
+    std::snprintf(line, sizeof(line), "mouse_sensitivity=%d\n", settings.mouseSensitivity);
     text += line;
     std::snprintf(line, sizeof(line), "swap_screens=%d\n", settings.swapScreens ? 1 : 0);
     text += line;

@@ -49,6 +49,13 @@ struct GameInput {
     float moveY = 0.0f;      // stick forward is +1
     float lookX = 0.0f;
     float lookY = 0.0f;
+    // **A mouse's movement this frame, in its counts**, +X right and +Y up.
+    // Unlike `lookX`/`lookY`, a rate the frame's time scales, this is a
+    // distance: it turns the view by `settings::mouseTurnDegrees` (at
+    // `setMouseLook`'s gain) once,
+    // whatever the frame took. Zero without a mouse.
+    float mouseTurnX = 0.0f;
+    float mouseTurnY = 0.0f;
     bool jump = false;           // held
     // **The same button, on the frame it went down.** Creative's flight is
     // toggled by a double-tapped jump -- the gesture the game this is modelled
@@ -117,6 +124,9 @@ public:
 
     // Look speed as core/settings/sensitivity's gain, and a1.1.2's invert.
     void setLook(float gain, bool invert);
+    // The mouse's own gain (`GameInput::mouseTurnX/Y`), the same curve's.
+    // Invert is `setLook`'s, shared by both.
+    void setMouseLook(float gain) { mouseGain_ = gain; }
     // The Graphics screen's View bobbing toggle.
     void setViewBobbing(bool on) { viewBobbing_ = on; }
 
@@ -478,6 +488,7 @@ private:
     float lastJumpTap_ = -1.0f;
     int difficulty_ = 2;
     float lookGain_ = 1.0f;
+    float mouseGain_ = 1.0f;
 
     // **`EntityPlayer.cameraYaw`/`cameraPitch` and the previous tick's
     // `distanceWalkedModified`**, the three numbers `setupViewBobbing` reads.
