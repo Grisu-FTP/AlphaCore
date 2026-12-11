@@ -38,10 +38,8 @@ public:
     // and an internet session is found through the server's directory instead,
     // which learns the count from the joins it brokered.
     //
-    // **On this console nothing ever implements it.** The Wii U has no local
-    // wireless mode a title can drive -- no UDS, no beacon to rewrite -- so the
-    // internet link is the only implementation there is. It is kept because the
-    // interface is 3DAlpha's and the two should stay swappable.
+    // Implemented by the 3DS's UDS link and the Switch's LDN one. The Wii U has
+    // no local wireless mode a title can drive, so nothing there does.
     virtual void advertise(int players) { (void)players; }
 
     // **Carry the link forward one frame**, before anything reads it. Local
