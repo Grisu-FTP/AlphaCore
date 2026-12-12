@@ -1,6 +1,8 @@
 #include "core/gui/paint.hpp"
 
 #include <cmath>
+#include <cstdlib>
+#include <utility>
 
 namespace mc::gui {
 
@@ -27,6 +29,26 @@ bool clipRun(int* start, int* length, int limit)
     return *length > 0;
 }
 
+// One axis of a rectangle: how many pixels along it, and how far apart they are.
+struct Axis {
+    int count;
+    int stride;
+    // For a pattern: where in the tile the axis starts, and the step between
+    // two of the tile's texels along it.
+    int phase = 0;
+    int texel = 0;
+};
+
+// Puts the axis whose pixels are neighbours in memory on the inside. The
+// console's framebuffer runs up its columns, so going along a row there touches
+// a new cache line with every pixel.
+void nearestInside(Axis* outer, Axis* inner)
+{
+    if (std::abs(outer->stride) < std::abs(inner->stride)) {
+        std::swap(*outer, *inner);
+    }
+}
+
 }  // namespace
 
 void fillRect(const Surface& surface, int x, int y, int w, int h, Pixel colour)
@@ -37,14 +59,18 @@ void fillRect(const Surface& surface, int x, int y, int w, int h, Pixel colour)
     if (!clipRun(&x, &w, surface.width) || !clipRun(&y, &h, surface.height)) {
         return;
     }
-    Pixel* row = surface.pixels + x * surface.strideX + y * surface.strideY;
-    for (int iy = 0; iy < h; ++iy) {
-        Pixel* out = row;
-        for (int ix = 0; ix < w; ++ix) {
+    Axis outer{h, surface.strideY};
+    Axis inner{w, surface.strideX};
+    nearestInside(&outer, &inner);
+
+    Pixel* line = surface.pixels + x * surface.strideX + y * surface.strideY;
+    for (int i = 0; i < outer.count; ++i) {
+        Pixel* out = line;
+        for (int j = 0; j < inner.count; ++j) {
             *out = colour;
-            out += surface.strideX;
+            out += inner.stride;
         }
-        row += surface.strideY;
+        line += outer.stride;
     }
 }
 
@@ -97,18 +123,33 @@ void tilePattern(const Surface& surface, int x, int y, int w, int h, const Pixel
         return;
     }
     // The phase follows the surface rather than the rectangle, so a rectangle
-    // drawn in two halves is still one continuous pattern.
-    Pixel* row = surface.pixels + x * surface.strideX + y * surface.strideY;
-    for (int iy = 0; iy < h; ++iy) {
-        const int ty = ((y + iy) % tileEdge + tileEdge) % tileEdge;
-        const Pixel* source = tile + ty * tileEdge;
-        Pixel* out = row;
-        for (int ix = 0; ix < w; ++ix) {
-            const int tx = ((x + ix) % tileEdge + tileEdge) % tileEdge;
-            *out = source[tx];
-            out += surface.strideX;
+    // drawn in two halves is still one continuous pattern. It is divided out once
+    // per axis -- clipping has left neither start negative -- and counted round
+    // the tile from there.
+    Axis outer{h, surface.strideY, y % tileEdge, tileEdge};
+    Axis inner{w, surface.strideX, x % tileEdge, 1};
+    nearestInside(&outer, &inner);
+
+    Pixel* line = surface.pixels + x * surface.strideX + y * surface.strideY;
+    int row = outer.phase;
+    for (int i = 0; i < outer.count; ++i) {
+        const Pixel* first = tile + row * outer.texel;
+        const Pixel* source = first + inner.phase * inner.texel;
+        int left = tileEdge - inner.phase;
+        Pixel* out = line;
+        for (int j = 0; j < inner.count; ++j) {
+            *out = *source;
+            out += inner.stride;
+            source += inner.texel;
+            if (--left == 0) {
+                source = first;
+                left = tileEdge;
+            }
         }
-        row += surface.strideY;
+        line += outer.stride;
+        if (++row == tileEdge) {
+            row = 0;
+        }
     }
 }
 

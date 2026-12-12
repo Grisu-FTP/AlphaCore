@@ -144,7 +144,10 @@ float cropGrowthRate(const TickWorld& world, i32 x, int y, i32 z, BlockId self)
 // a method of another original class -- BlockGrass.updateTick.
 void grassTick(TickWorld& world, i32 x, int y, i32 z, JavaRandom& rand)
 {
-    if (world.lightValue(x, y + 1, z) < 4 && solidOrLiquid(world.blockAt(x, y + 1, z))) {
+    // Read once for both questions below: nothing is written between them.
+    const int light = world.lightValue(x, y + 1, z);
+
+    if (light < 4 && solidOrLiquid(world.blockAt(x, y + 1, z))) {
         // Dies on a one-in-four roll rather than immediately, which is what
         // makes a covered lawn go patchy instead of vanishing in one tick.
         if (rand.nextInt(4) != 0) return;
@@ -152,7 +155,7 @@ void grassTick(TickWorld& world, i32 x, int y, i32 z, JavaRandom& rand)
         return;
     }
 
-    if (world.lightValue(x, y + 1, z) < 9) return;
+    if (light < 9) return;
 
     // Spread. Note the asymmetry, which is the original's: the target is
     // picked from a 3x5x3 box centred one block *below* this one, so grass

@@ -4,6 +4,23 @@
 #include <cstring>
 
 namespace mc::world {
+namespace {
+
+// Whether a plane holds one nibble throughout. **The plane is compared with
+// itself four bytes further on**, which is all equal exactly when its bytes
+// repeat every four, so the first four say the rest. Both sides are then word
+// aligned and memcmp goes a word at a time, where a loop over the bytes -- or
+// over words put together from them with shifts, which GCC does not turn into
+// one load on the ARM11 -- goes one at a time.
+bool isOneNibble(const u8* bytes)
+{
+    const u8 first = bytes[0];
+    return first == nibblePair(first) && bytes[1] == first && bytes[2] == first
+           && bytes[3] == first
+           && std::memcmp(bytes, bytes + 4, usize(NibbleArray::kBytes - 4)) == 0;
+}
+
+}  // namespace
 
 u8* NibbleArray::materialise()
 {
@@ -47,14 +64,8 @@ bool NibbleArray::assign(ConstByteSpan packed)
         return false;
     }
 
-    const u8 first = packed[0];
-    bool uniform = (u8(first >> 4) == u8(first & 0x0F));
-    for (usize i = 1; uniform && i < usize(kBytes); ++i) {
-        uniform = (packed[i] == first);
-    }
-
-    if (uniform) {
-        fill(u8(first & 0x0F));
+    if (isOneNibble(packed.data())) {
+        fill(packed[0]);
         return true;
     }
 
@@ -69,17 +80,11 @@ void NibbleArray::compact()
         return;
     }
 
-    const u8 first = data_[0];
-    if (u8(first >> 4) != u8(first & 0x0F)) {
-        return;
+    // The value is read out first: fill() releases the array it came from.
+    const u8 value = data_[0];
+    if (isOneNibble(data_.get())) {
+        fill(value);
     }
-    for (int i = 1; i < kBytes; ++i) {
-        if (data_[i] != first) {
-            return;
-        }
-    }
-
-    fill(u8(first & 0x0F));
 }
 
 void NibbleArray::writeTo(u8* dst) const

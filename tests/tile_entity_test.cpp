@@ -620,3 +620,42 @@ TEST(reconcile_gets_negative_columns_right)
     // judge, and is dropped rather than matched -- nothing puts one there.
     CHECK_EQ(world::reconcileTileEntities(column), 0);
 }
+
+// The save path makes room for the whole column before writing any of it. A
+// column of full chests is the one that would outgrow a short estimate, and a
+// vector that had to grow would have doubled.
+TEST(encoding_a_column_of_full_chests_never_grows_the_buffer)
+{
+    ChunkColumn chunk(3, -4);
+    for (int i = 0; i < 64; ++i) {
+        TileEntity chest;
+        chest.kind = TileEntityKind::Chest;
+        chest.id = "Chest";
+        chest.x = 48 + (i & 15);
+        chest.y = 40 + (i >> 4);
+        chest.z = -64;
+        for (int slot = 0; slot < world::kChestSlots; ++slot) {
+            item::ItemStack stack;
+            stack.slot = i8(slot);
+            stack.id = 1;
+            stack.count = 64;
+            chest.items.push_back(std::move(stack));
+        }
+        chunk.tileEntities.push_back(std::move(chest));
+    }
+    TileEntity sign;
+    sign.kind = TileEntityKind::Sign;
+    sign.id = "Sign";
+    sign.x = 48;
+    sign.y = 60;
+    sign.z = -64;
+    for (int line = 0; line < world::kTileSignLines; ++line) {
+        world::setTileSignLine(sign, line, "fifteen letters");
+    }
+    chunk.tileEntities.push_back(std::move(sign));
+
+    std::vector<u8> bytes;
+    CHECK(alpha::encodeChunk(chunk, &bytes));
+    CHECK(bytes.size() > 130000);
+    CHECK(bytes.capacity() < bytes.size() + bytes.size() / 4);
+}

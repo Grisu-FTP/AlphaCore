@@ -353,3 +353,123 @@ TEST(read_opaque_agrees_with_the_block_table_in_every_encoding)
         check(section);
     }
 }
+
+// `mayTickRandomly` is a flag kept as the palette changes, so every route by
+// which a palette changes is asked whether the flag still says what a scan of
+// the section would.
+TEST(the_random_tick_flag_follows_the_palette_through_every_change)
+{
+    constexpr BlockId kStone = BlockId(mcver::Block::Stone);
+    constexpr BlockId kGrass = BlockId(mcver::Block::Grass);
+
+    CHECK(!Section{}.mayTickRandomly());
+    CHECK(!Section{kStone}.mayTickRandomly());
+    CHECK(Section{kGrass}.mayTickRandomly());
+
+    // One block at a time, from uniform through both palettes.
+    Section section;
+    for (int i = 0; i < 40; ++i) {
+        section.setBlock(i, BlockId(100 + i));
+    }
+    CHECK(section.encoding() == SectionEncoding::Palette8);
+    bool ticks = false;
+    for (int i = 0; i < 40; ++i) {
+        ticks = ticks || block::ticksRandomly(BlockId(100 + i));
+    }
+    CHECK_EQ(section.mayTickRandomly(), ticks);
+
+    Section ground{kStone};
+    ground.setBlock(7, BlockId(0));
+    CHECK(ground.encoding() == SectionEncoding::Palette4);
+    CHECK(!ground.mayTickRandomly());
+    ground.setBlock(8, kGrass);
+    CHECK(ground.mayTickRandomly());
+    CHECK(ground.clone().mayTickRandomly());
+
+    // A uniform section of something that ticks carries it into its palette.
+    Section lawn{kGrass};
+    lawn.setBlock(0, kStone);
+    CHECK(lawn.mayTickRandomly());
+
+    // The palette still lists grass until something recomputes it.
+    ground.setBlock(8, kStone);
+    CHECK(ground.mayTickRandomly());
+    ground.compact();
+    CHECK(!ground.mayTickRandomly());
+
+    // And the load path, over a section that held something else before.
+    std::vector<u8> flat(Section::kVolume, u8(kStone));
+    flat[1] = 0;
+    CHECK(lawn.assignBlocks(ConstByteSpan(flat.data(), flat.size())));
+    CHECK(!lawn.mayTickRandomly());
+    flat[4095] = u8(kGrass);
+    CHECK(lawn.assignBlocks(ConstByteSpan(flat.data(), flat.size())));
+    CHECK(lawn.mayTickRandomly());
+}
+
+// A four-bit palette is decoded a byte at a time, so a run that starts or stops
+// halfway through one is the case that can go wrong.
+TEST(a_run_of_blocks_reads_the_same_from_any_start_and_length)
+{
+    Lcg random{9};
+    Section section;
+    for (int i = 0; i < Section::kVolume; ++i) {
+        section.setBlock(i, BlockId(random.next() % 16u));
+    }
+    CHECK(section.encoding() == SectionEncoding::Palette4);
+
+    constexpr BlockId kUntouched = 999;
+    for (int start = 0; start < 5; ++start) {
+        for (int count = 0; count < 20; ++count) {
+            for (const int from : {start, Section::kVolume - count - start}) {
+                BlockId run[24];
+                for (BlockId& cell : run) {
+                    cell = kUntouched;
+                }
+                section.readBlocks(from, count, run);
+                for (int i = 0; i < 24; ++i) {
+                    CHECK_EQ(run[i], i < count ? section.block(from + i) : kUntouched);
+                }
+            }
+        }
+    }
+
+    std::vector<u8> flat(Section::kVolume);
+    section.writeBlocks(flat.data());
+    for (int i = 0; i < Section::kVolume; ++i) {
+        CHECK_EQ(BlockId(flat[usize(i)]), section.block(i));
+    }
+}
+
+// The comparison goes several bytes at a time; one nibble out of place has to be
+// found wherever in them it is.
+TEST(a_plane_with_one_odd_nibble_is_never_taken_for_uniform)
+{
+    for (const int cell : {0, 1, 2, 3, 5, 6, 7, 8, 9, 2048, 4087, 4088, 4093, 4094, 4095}) {
+        std::vector<u8> packed(usize(NibbleArray::kBytes), u8(0x77));
+        nibbleSet(packed.data(), cell, 6);
+
+        NibbleArray loaded;
+        CHECK(loaded.assign(ConstByteSpan(packed.data(), packed.size())));
+        CHECK(!loaded.isUniform());
+        CHECK_EQ(loaded.get(cell), u8(6));
+        loaded.compact();
+        CHECK(!loaded.isUniform());
+        loaded.set(cell, 7);
+        loaded.compact();
+        CHECK(loaded.isUniform());
+        CHECK_EQ(loaded.uniformValue(), u8(7));
+    }
+
+    // Bytes that repeat, but hold two values each; and words that repeat, but
+    // hold four.
+    std::vector<u8> striped(usize(NibbleArray::kBytes), u8(0x21));
+    NibbleArray plane;
+    CHECK(plane.assign(ConstByteSpan(striped.data(), striped.size())));
+    CHECK(!plane.isUniform());
+    for (usize i = 0; i < striped.size(); ++i) {
+        striped[i] = u8(0x11 * (i & 3));
+    }
+    CHECK(plane.assign(ConstByteSpan(striped.data(), striped.size())));
+    CHECK(!plane.isUniform());
+}

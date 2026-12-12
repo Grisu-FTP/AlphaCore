@@ -113,7 +113,7 @@ public:
     double yOffset() const { return yOffset_; }
     double zOffset() const { return zOffset_; }
 
-    const i32* permutation() const { return permutation_; }
+    const u8* permutation() const { return permutation_; }
 
     // `NoiseGeneratorPerlin.grad`. Perlin's own gradient selector: the low four bits of the
     // hash pick one of twelve edge vectors, expressed as sign choices over two
@@ -181,7 +181,10 @@ private:
     void fill(double* out, double x, double y, double z, int xSize, int ySize, int zSize,
               double xScale, double yScale, double zScale, double amplitude, Wanted wanted) const;
 
-    i32 permutation_[512] = {};
+    // Bytes, because the values are 0..255 and the size is the point: a stack of
+    // sixteen of these is read octave after octave, and as ints it was twice the
+    // ARM11's 16 KB data cache where as bytes it is half of it.
+    u8 permutation_[512] = {};
     double xOffset_ = 0.0;
     double yOffset_ = 0.0;
     double zOffset_ = 0.0;
@@ -228,16 +231,16 @@ private:
     // living on a worker thread does no allocation per chunk; see
     // docs/architecture.md on the chunk worker.
     //
-    // **Never put one of these on a stack.** A PerlinNoise is 2,072 bytes and an
-    // OctaveNoise is 33,160 -- four times the 3DS build's 8 KB
-    // -Werror=stack-usage ceiling, and the whole of a 3DSX's 32 KB main-thread
+    // **Never put one of these on a stack.** A PerlinNoise is 536 bytes and an
+    // OctaveNoise is 8,584 -- over the 3DS build's 8 KB
+    // -Werror=stack-usage ceiling, and a quarter of a 3DSX's 32 KB main-thread
     // stack. The build will refuse it, which is the point of that flag; this
     // note is here because the project has already lost a hardware launch to a
     // 36 KB local (see docs/status.md on the first launch). The eight generators
-    // the chunk provider holds come to roughly 265 KB and belong on the heap,
+    // the chunk provider holds come to roughly 69 KB and belong on the heap,
     // once, for the lifetime of the world.
     //
-    // Sizing every instance for sixteen octaves wastes about 95 KB across those
+    // Sizing every instance for sixteen octaves wastes about 25 KB across those
     // eight, since the real counts are 16, 16, 8, 4, 4, 10, 16 and 8. Measured
     // and accepted: it buys a fixed layout with no indirection, against a 40 MB
     // heap.

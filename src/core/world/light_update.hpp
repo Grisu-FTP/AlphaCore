@@ -210,6 +210,13 @@ private:
     static constexpr usize kLitSectionCapacity = 64;
     LitSection litSections_[kLitSectionCapacity];
     usize litSectionCount_ = 0;
+    // Where the section of the last settled cell sits in the list above.
+    // Neighbouring cells settle one after another, so it is nearly always the
+    // next cell's section too and the scan is skipped. Only ever trusted below
+    // `litSectionCount_` and after comparing the entry, so emptying the list
+    // forgets it: a drain must report a section again however recently the last
+    // one did.
+    usize lastLit_ = 0;
     void flushLitSections();
 
     Stats stats_;

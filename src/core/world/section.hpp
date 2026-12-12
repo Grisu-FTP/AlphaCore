@@ -20,6 +20,7 @@
 // block. Changing this order would cost a transpose on every chunk load.
 
 #include "core/block/block_def.hpp"
+#include "core/block/registry.hpp"
 #include "core/util/span.hpp"
 #include "core/util/types.hpp"
 #include "core/world/nibble_array.hpp"
@@ -92,7 +93,8 @@ public:
 
     // Whether any block id present here ticks randomly.
     //
-    // **Answered from the palette, without touching the index array**, which is
+    // **Answered from one flag, kept as the palette changes** (`paletteTicks_`),
+    // so neither the palette nor the index array is touched, which is
     // the whole point: the random tick reads 80 positions per chunk per tick
     // and a1.1.2 ticks a 19x19 square, so at render distance 8 that is 28,880
     // reads a tick and 577,600 a second -- the largest single cost in the tick,
@@ -104,8 +106,19 @@ public:
     //
     // Conservative for Direct16 -- it answers true rather than scanning 4,096
     // entries -- which costs nothing in practice, because a section with more
-    // than 256 distinct ids does not occur in an Alpha world.
-    bool mayTickRandomly() const;
+    // than 256 distinct ids does not occur in an Alpha world. Conservative the
+    // same way for an id the palette still lists but no cell uses any more:
+    // setBlock only grows the palette, and compact() is what drops it.
+    bool mayTickRandomly() const
+    {
+        switch (encoding_) {
+        case SectionEncoding::Uniform:  return block::ticksRandomly(uniform_);
+        case SectionEncoding::Palette4:
+        case SectionEncoding::Palette8: return paletteTicks_;
+        case SectionEncoding::Direct16: return true;
+        }
+        return true;
+    }
 
     // Whether any block id present here builds a tile entity -- the same
     // palette-only question as above, asked by the save path rather than the
@@ -186,6 +199,10 @@ private:
     void adoptFlat(const BlockId* flat, const BlockId* distinct, usize distinctCount);
 
     SectionEncoding encoding_ = SectionEncoding::Uniform;
+    // Whether any id in `palette_` ticks randomly. Moves with the palette:
+    // setPalette, setBlock's push_back and clone are the only places that write
+    // either.
+    bool paletteTicks_ = false;
     BlockId uniform_ = kAirBlock;
     std::vector<BlockId> palette_;
     std::unique_ptr<u8[]> indices_;      // Palette4: kVolume/2, Palette8: kVolume

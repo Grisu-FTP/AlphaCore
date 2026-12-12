@@ -83,6 +83,11 @@ private:
     static constexpr i32 kEmpty = -1;
     static constexpr i32 kDead = -2;
 
+    // A ring position at most one lap too far, brought back. The capacity is
+    // whatever the caller asked for and not a power of two, so `%` here is a
+    // real division, and the ARM11 has no instruction for one.
+    usize wrap(usize at) const { return at >= usize(capacity_) ? at - usize(capacity_) : at; }
+
     int probeFor(i32 chunkX, i32 chunkZ) const;
     void rehash();
 

@@ -278,3 +278,10 @@ TEST(every_known_block_has_a_material_and_unknown_ids_do_not)
     // is deliberately solid: a visible wrong block is a bug report.
     CHECK(!block::def(block::BlockId(200)).known);
 }
+
+TEST(the_packed_opaque_table_agrees_with_the_block_table)
+{
+    for (int id = 0; id < mcver::kBlockTableSize + 300; ++id) {
+        CHECK_EQ(block::isOpaque(block::BlockId(id)), block::def(block::BlockId(id)).opaque);
+    }
+}

@@ -503,9 +503,9 @@ void TickWorld::randomTickChunk(world::ChunkColumn& column)
         anyLive = anyLive || live[sy];
     }
 
+    stats_.randomTicks += kRandomTicksPerChunk;
     for (int i = 0; i < kRandomTicksPerChunk; ++i) {
         const i32 r = nextLcg();
-        ++stats_.randomTicks;
         if (!anyLive) continue;
 
         const int lx = r & 15;

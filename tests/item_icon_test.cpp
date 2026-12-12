@@ -21,6 +21,7 @@
 #include "core/texture/atlas_image.hpp"
 #include "framework.hpp"
 
+#include <algorithm>
 #include <cstring>
 #include <vector>
 
@@ -883,4 +884,54 @@ TEST(every_icon_at_every_size_is_pixel_stable)
     gui::setIconCubeHalfWidth(gui::kIconCubeEvenColumns);
     CHECK(iconHash() == 0xcba331e4132d3f71ull);
     gui::setIconCubeHalfWidth(gui::kIconCubeIsometric);
+}
+
+// The scale is counted along rather than divided out, so it is held to the
+// division it stands in for, at every size from a pixel to well past a slot.
+TEST(a_flat_icon_reads_the_texel_the_division_would)
+{
+    // Every texel of tile 0 its own colour, in channels rgb565 keeps.
+    std::vector<u8> sheet(usize(kEdge) * kEdge * 4, 255);
+    const auto colour = [](int tu, int tv) { return gui::rgb565(tu * 8, 0, tv * 8); };
+    for (int tv = 0; tv < kTilePixels; ++tv) {
+        for (int tu = 0; tu < kTilePixels; ++tu) {
+            u8* texel = sheet.data() + (usize(tv) * kEdge + usize(tu)) * 4;
+            texel[0] = u8(tu * 8);
+            texel[1] = 0;
+            texel[2] = u8(tv * 8);
+        }
+    }
+
+    constexpr int kMost = 100;
+    std::vector<gui::Pixel> pixels(usize(kMost) * kMost);
+    const Surface surface{pixels.data(), 1, kMost, kMost, kMost};
+    for (int size = 1; size <= kMost; ++size) {
+        gui::drawSheetTile(surface, 0, 0, size, sheet.data(), 0);
+        bool same = true;
+        for (int py = 0; py < size; ++py) {
+            for (int px = 0; px < size; ++px) {
+                same = same
+                       && pixels[usize(py) * kMost + usize(px)]
+                              == colour(px * kTilePixels / size, py * kTilePixels / size);
+            }
+        }
+        CHECK(same);
+
+        // The bottom rows alone, which start part way down the tile.
+        const int height = size / 2 + 1;
+        const int visible = height / 2 + 1;
+        std::fill(pixels.begin(), pixels.end(), gui::Pixel(0xFFFF));
+        gui::drawTerrainTileBottom(surface, 0, 0, size, height, sheet.data(), 0, visible);
+        same = true;
+        for (int py = 0; py < height; ++py) {
+            for (int px = 0; px < size; ++px) {
+                const gui::Pixel want =
+                    py < height - visible
+                        ? gui::Pixel(0xFFFF)
+                        : colour(px * kTilePixels / size, py * kTilePixels / height);
+                same = same && pixels[usize(py) * kMost + usize(px)] == want;
+            }
+        }
+        CHECK(same);
+    }
 }

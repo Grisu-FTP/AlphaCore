@@ -321,3 +321,58 @@ TEST(decompress_appends_rather_than_replacing)
     const std::vector<u8> expected{1, 2, 3, 4, 5, 6};
     CHECK(out == expected);
 }
+
+// The gzip trailer is only a guess at the output's size. Whatever it says, the
+// answer has to be the one a decoder that never looked at it would give.
+TEST(a_gzip_trailer_that_lies_changes_nothing)
+{
+    const std::vector<u8> doc = sampleDocument();
+    std::vector<u8> good;
+    CHECK(zip::compress(span(doc), good, zip::Wrapper::Gzip));
+
+    // The room is taken once and at the right size.
+    std::vector<u8> restored;
+    CHECK(zip::decompress(span(good), restored, zip::Wrapper::Gzip));
+    CHECK(restored == doc);
+    CHECK_EQ(restored.capacity(), doc.size());
+
+    // Bytes after the stream, which are not its trailer: too small a claim, too
+    // large a one, none at all, and one past any ceiling. The stream before
+    // them is whole and always was accepted.
+    const u8 tails[][4] = {{1, 0, 0, 0}, {0x00, 0x20, 0, 0}, {0, 0, 0, 0}, {255, 255, 255, 255}};
+    for (const auto& tail : tails) {
+        std::vector<u8> trailed = good;
+        trailed.insert(trailed.end(), tail, tail + 4);
+        std::vector<u8> out{9, 9};
+        CHECK(zip::decompress(span(trailed), out, zip::Wrapper::Gzip));
+        CHECK_EQ(out.size(), doc.size() + 2);
+        CHECK(out[0] == 9 && out[1] == 9);
+        CHECK(std::vector<u8>(out.begin() + 2, out.end()) == doc);
+    }
+
+    // The trailer itself damaged is a damaged file, and what was in the buffer
+    // before stays.
+    for (const u8 low : {u8(0), u8(1), u8(0xFF)}) {
+        std::vector<u8> bad = good;
+        bad[bad.size() - 4] = u8(bad[bad.size() - 4] ^ 0x55);
+        bad[bad.size() - 3] = low;
+        std::vector<u8> out{9, 9};
+        CHECK(!zip::decompress(span(bad), out, zip::Wrapper::Gzip));
+        CHECK(out == (std::vector<u8>{9, 9}));
+    }
+
+    // A chunk-sized body whose trailing bytes claim a fraction of it: the first
+    // call runs out of room part way and the rest has to join on exactly.
+    std::vector<u8> large(200 * 1024);
+    u32 state = 77;
+    for (u8& byte : large) {
+        state = state * 1103515245u + 12345u;
+        byte = u8((state >> 16) & 15);
+    }
+    std::vector<u8> packed;
+    CHECK(zip::compress(span(large), packed, zip::Wrapper::Gzip));
+    packed.insert(packed.end(), {0x39, 0x30, 0, 0});  // 12,345
+    restored.clear();
+    CHECK(zip::decompress(span(packed), restored, zip::Wrapper::Gzip));
+    CHECK(restored == large);
+}

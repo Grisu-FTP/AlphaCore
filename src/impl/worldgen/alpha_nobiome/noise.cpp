@@ -11,7 +11,7 @@ PerlinNoise::PerlinNoise(JavaRandom& random)
     zOffset_ = random.nextDouble() * 256.0;
 
     for (i32 i = 0; i < 256; ++i) {
-        permutation_[i] = i;
+        permutation_[i] = u8(i);
     }
 
     // Fisher-Yates, with the original's own bound. Note `nextInt(256 - i) + i`
@@ -21,7 +21,7 @@ PerlinNoise::PerlinNoise(JavaRandom& random)
     // read again by a later swap. Reordering that changes the table.
     for (i32 i = 0; i < 256; ++i) {
         const i32 j = random.nextInt(256 - i) + i;
-        const i32 swap = permutation_[i];
+        const u8 swap = permutation_[i];
         permutation_[i] = permutation_[j];
         permutation_[j] = swap;
         permutation_[i + 256] = permutation_[i];
@@ -40,10 +40,12 @@ void PerlinNoise::fill(double* out, double x, double y, double z, int xSize, int
     // so the first sample always computes. See the header for why this is
     // observable behaviour rather than an optimisation we could drop.
     i32 lastYCell = -1;
+    // The two Y blends of a slab, as where they start and how far they go:
+    // `lerp(t, a, b)` is `a + t * (b - a)`, and only `t` moves inside a slab.
     double n1 = 0.0;
-    double n2 = 0.0;
+    double n2Less1 = 0.0;
     double n3 = 0.0;
-    double n4 = 0.0;
+    double n4Less3 = 0.0;
 
     // **The Y coordinate depends on yi alone**, so it is worked out once per
     // call instead of once per (x, z) column -- the same expression on the same
@@ -135,16 +137,18 @@ void PerlinNoise::fill(double* out, double x, double y, double z, int xSize, int
                     // gradient(.., fx, fy, fz) and gradient(.., fx - 1, fy, fz).
                     n1 = lerp(fadeX, cornerGradient(permutation_[aa], corners, 0),
                               cornerGradient(permutation_[ba], corners, 1));
-                    n2 = lerp(fadeX, cornerGradient(permutation_[ab], corners, 2),
-                              cornerGradient(permutation_[bb], corners, 3));
+                    const double n2 = lerp(fadeX, cornerGradient(permutation_[ab], corners, 2),
+                                           cornerGradient(permutation_[bb], corners, 3));
                     n3 = lerp(fadeX, cornerGradient(permutation_[aa + 1], corners, 4),
                               cornerGradient(permutation_[ba + 1], corners, 5));
-                    n4 = lerp(fadeX, cornerGradient(permutation_[ab + 1], corners, 6),
-                              cornerGradient(permutation_[bb + 1], corners, 7));
+                    const double n4 = lerp(fadeX, cornerGradient(permutation_[ab + 1], corners, 6),
+                                           cornerGradient(permutation_[bb + 1], corners, 7));
+                    n2Less1 = n2 - n1;
+                    n4Less3 = n4 - n3;
                 }
 
-                const double t1 = lerp(fadeY, n1, n2);
-                const double t2 = lerp(fadeY, n3, n4);
+                const double t1 = n1 + fadeY * n2Less1;
+                const double t2 = n3 + fadeY * n4Less3;
                 out[index++] += lerp(fadeZ, t1, t2) * inverseAmplitude;
             }
         }

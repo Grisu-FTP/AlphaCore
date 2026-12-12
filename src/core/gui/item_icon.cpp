@@ -19,6 +19,33 @@ constexpr int kSheetEdge = texture::kAtlasEdge;
 // bottom screen has no alpha to blend into.
 constexpr u8 kAlphaCutoff = 128;
 
+// `(pixel * kTilePixels) / size`, for pixels taken one after another: which texel
+// a nearest-neighbour scale reads, counted along instead of divided out. Only the
+// first is a division.
+class TexelStep {
+public:
+    TexelStep(int pixel, int size)
+        : size_(size), texel_((pixel * kTilePixels) / size), rest_((pixel * kTilePixels) % size)
+    {
+    }
+
+    int texel() const { return texel_; }
+
+    void next()
+    {
+        rest_ += kTilePixels;
+        while (rest_ >= size_) {
+            rest_ -= size_;
+            ++texel_;
+        }
+    }
+
+private:
+    int size_;
+    int texel_;
+    int rest_;
+};
+
 // One texel of a tile, in tile-local coordinates. Answers false for a texel
 // that is not there to draw -- outside the sheet, or transparent.
 bool sampleTile(const u8* sheet, int tile, int tu, int tv, u8* r, u8* g, u8* b)
@@ -163,13 +190,15 @@ void drawFlat(const Surface& surface, int x, int y, int size, const u8* sheet, i
     if (sheet == nullptr && liveTile == nullptr) {
         return;
     }
-    for (int py = 0; py < size; ++py) {
+    TexelStep down(0, size);
+    for (int py = 0; py < size; ++py, down.next()) {
         // Nearest neighbour, because a slot is sixteen or twenty pixels and an
         // averaged one at that size is mush. The world's atlas has already been
         // filtered down from whatever the pack shipped.
-        const int tv = (py * kTilePixels) / size;
-        for (int px = 0; px < size; ++px) {
-            const int tu = (px * kTilePixels) / size;
+        const int tv = down.texel();
+        TexelStep across(0, size);
+        for (int px = 0; px < size; ++px, across.next()) {
+            const int tu = across.texel();
             u8 r, g, b;
             const bool got = liveTile != nullptr
                                  ? sampleLooseTile(liveTile, tu, tv, &r, &g, &b)
@@ -188,8 +217,8 @@ void drawFlat(const Surface& surface, int x, int y, int size, const u8* sheet, i
 // One visible face of one box, as a parallelogram.
 //
 // It is inverse-mapped: a destination pixel is asked which point of the face it
-// is, and a point outside 0..1 in either direction is not on it. That is one
-// divide set up once and two multiplies per pixel, which at sixteen pixels
+// is, and a point outside 0..1 in either direction is not on it. That is a divide
+// per row and per column and a few multiplies per pixel, which at sixteen pixels
 // square is nothing and needs no clipping code.
 void drawFace(const Surface& surface, int x, int y, int size, const u8* sheet,
               const block::BlockDef& def, const AABB& box, const IconFace& face)
@@ -260,12 +289,22 @@ void drawFace(const Surface& surface, int x, int y, int size, const u8* sheet,
     pxHi = pxHi > size ? size : pxHi;
     pyHi = pyHi > size ? size : pyHi;
 
+    // Pixel centres, so a face's edge falls between two pixels rather than on one
+    // and the three faces tile without a seam. The columns are the same for every
+    // row, so they are worked out once; past the table, which no slot is, a column
+    // divides for itself as they all used to.
+    const auto fromOrigin = [&](int pxi) { return (float(pxi) + 0.5f) / edge - origin.x; };
+    constexpr int kTabled = 64;
+    float columns[kTabled];
+    const int tabled = pxHi < kTabled ? pxHi : kTabled;
+    for (int pxi = pxLo; pxi < tabled; ++pxi) {
+        columns[pxi] = fromOrigin(pxi);
+    }
+
     for (int py = pyLo; py < pyHi; ++py) {
+        const float dy = (float(py) + 0.5f) / edge - origin.y;
         for (int pxi = pxLo; pxi < pxHi; ++pxi) {
-            // Pixel centres, so a face's edge falls between two pixels
-            // rather than on one and the three faces tile without a seam.
-            const float dx = (float(pxi) + 0.5f) / edge - origin.x;
-            const float dy = (float(py) + 0.5f) / edge - origin.y;
+            const float dx = pxi < kTabled ? columns[pxi] : fromOrigin(pxi);
             const float a = (dx * vy - dy * vx) * inv;
             const float b = (dy * ux - dx * uy) * inv;
             if (a < 0.0f || a >= 1.0f || b < 0.0f || b >= 1.0f) {
@@ -422,10 +461,12 @@ void drawTerrainTileBottom(const Surface& surface, int x, int y, int width, int 
     if (visible > height) {
         visible = height;
     }
-    for (int py = height - visible; py < height; ++py) {
-        const int tv = (py * kTilePixels) / height;
-        for (int pxi = 0; pxi < width; ++pxi) {
-            const int tu = (pxi * kTilePixels) / width;
+    TexelStep down(height - visible, height);
+    for (int py = height - visible; py < height; ++py, down.next()) {
+        const int tv = down.texel();
+        TexelStep across(0, width);
+        for (int pxi = 0; pxi < width; ++pxi, across.next()) {
+            const int tu = across.texel();
             u8 r, g, b;
             if (!sampleTile(sheet, tile, tu, tv, &r, &g, &b)) {
                 continue;

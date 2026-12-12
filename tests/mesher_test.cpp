@@ -846,6 +846,49 @@ TEST(a_slab_hides_the_side_it_shares_with_a_slab_and_keeps_its_top)
     CHECK_EQ(undersides, 2);
 }
 
+// The mesher drops a cube with six opaque neighbours without asking each face,
+// and a double slab is the cube that rule would be wrong for: it is opaque and
+// fills its cell, and the slab's side rule draws the top before it looks up.
+TEST(a_buried_cube_draws_nothing_unless_it_is_a_double_slab)
+{
+    const auto buriedQuads = [](u16 id) {
+        ChunkColumn column;
+        for (int x = 4; x <= 6; ++x) {
+            for (int y = 4; y <= 6; ++y) {
+                for (int z = 4; z <= 6; ++z) {
+                    column.setBlock(x, y, z, kStone);
+                }
+            }
+        }
+        const usize stone = meshOf(column, 0).quadCount();
+        column.setBlock(5, 5, 5, id);
+        const MeshBuilder m = meshOf(column, 0);
+        // A block that is not opaque uncovers the six stone faces round it.
+        const usize uncovered = block::isOpaque(id) ? 0 : 6;
+        return int(m.quadCount()) - int(stone) - int(uncovered);
+    };
+
+    CHECK_EQ(buriedQuads(kStone), 0);
+    CHECK_EQ(buriedQuads(kGrass), 0);
+    CHECK_EQ(buriedQuads(kGlass), 0);
+    CHECK_EQ(buriedQuads(u16(mcver::Block::Leaves)), 0);
+    CHECK_EQ(buriedQuads(u16(mcver::Block::DoubleSlab)), 1);
+
+    // One side open is enough to draw that side, whichever it is.
+    for (int face = 0; face < mesh::kFaceCount; ++face) {
+        ChunkColumn column;
+        column.setBlock(5, 5, 5, kStone);
+        for (int other = 0; other < mesh::kFaceCount; ++other) {
+            if (other != face) {
+                const mesh::FaceOffset& o = mesh::kFaceOffset[other];
+                column.setBlock(5 + o.dx, 5 + o.dy, 5 + o.dz, kStone);
+            }
+        }
+        // Five arms of five faces each, and the one the missing arm left open.
+        CHECK_EQ(meshOf(column, 0).quadCount(), usize(26));
+    }
+}
+
 // **Every sheet is two-sided, and since the opaque detail pass is culled that
 // is now load-bearing rather than merely true.**
 //

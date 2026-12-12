@@ -18,6 +18,7 @@ Section Section::clone() const
     copy.encoding_ = encoding_;
     copy.uniform_ = uniform_;
     copy.palette_ = palette_;
+    copy.paletteTicks_ = paletteTicks_;
 
     switch (encoding_) {
     case SectionEncoding::Uniform:
@@ -51,6 +52,10 @@ void Section::setPalette(const BlockId* first, usize count)
     // the only form that actually releases the buffer.
     palette_ = count > 0 ? std::vector<BlockId>(first, first + count)
                          : std::vector<BlockId>();
+    paletteTicks_ = false;
+    for (BlockId id : palette_) {
+        paletteTicks_ = paletteTicks_ || block::ticksRandomly(id);
+    }
 }
 
 int Section::findInPalette(BlockId id) const
@@ -135,6 +140,7 @@ void Section::setBlock(int i, BlockId id)
         }
         slot = int(palette_.size());
         palette_.push_back(id);
+        paletteTicks_ = paletteTicks_ || block::ticksRandomly(id);
     }
 
     setIndex(i, slot);
@@ -252,10 +258,17 @@ void Section::writeBlocks(u8* dst) const
         std::memset(dst, u8(uniform_), kVolume);
         return;
     case SectionEncoding::Palette4: {
+        // Sixteen entries whatever the palette holds, so that a byte of the
+        // index array is two table reads and nothing else.
+        u8 entry[kPalette4Max] = {};
+        for (usize i = 0; i < palette_.size(); ++i) {
+            entry[i] = u8(palette_[i]);
+        }
         const u8* packed = indices_.get();
-        const BlockId* palette = palette_.data();
-        for (int i = 0; i < kVolume; ++i) {
-            dst[i] = u8(palette[nibbleGet(packed, i)]);
+        for (int i = 0; i < kVolume; i += 2) {
+            const u8 pair = packed[i >> 1];
+            dst[i] = entry[pair & 15];
+            dst[i + 1] = entry[pair >> 4];
         }
         return;
     }
@@ -330,9 +343,23 @@ void Section::readBlocks(int start, int count, BlockId* dst) const
         }
         return;
     case SectionEncoding::Palette4: {
+        // A byte at a time, which is two cells, with a half byte at either end
+        // when the run starts or stops on an odd cell. The palette itself is
+        // the lookup table here: copying it out first would cost as much as the
+        // sixteen cells the mesher asks for.
         const u8* packed = indices_.get();
         const BlockId* palette = palette_.data();
-        for (int i = 0; i < count; ++i) {
+        int i = 0;
+        if ((start & 1) != 0 && count > 0) {
+            dst[0] = palette[nibbleGet(packed, start)];
+            i = 1;
+        }
+        for (; i + 1 < count; i += 2) {
+            const u8 pair = packed[(start + i) >> 1];
+            dst[i] = palette[pair & 15];
+            dst[i + 1] = palette[pair >> 4];
+        }
+        if (i < count) {
             dst[i] = palette[nibbleGet(packed, start + i)];
         }
         return;
@@ -472,25 +499,6 @@ void Section::compact()
     }
 
     adoptFlat(flat.get(), distinct, overflow ? kPalette8Max + 1 : distinctCount);
-}
-
-bool Section::mayTickRandomly() const
-{
-    switch (encoding_) {
-    case SectionEncoding::Uniform:
-        return block::ticksRandomly(uniform_);
-    case SectionEncoding::Palette4:
-    case SectionEncoding::Palette8:
-        for (BlockId id : palette_) {
-            if (block::ticksRandomly(id)) {
-                return true;
-            }
-        }
-        return false;
-    case SectionEncoding::Direct16:
-        return true;
-    }
-    return true;
 }
 
 bool Section::mayHoldTileEntity() const

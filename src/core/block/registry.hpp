@@ -75,8 +75,29 @@ inline BlockId modelOf(BlockId id)
     return id < mcver::kBlockTableSize ? mcver::kModelBlock[id] : kAir;
 }
 
+// `def(id).opaque`, one byte per id, for the same reason as the table above: the
+// mesher asks it of up to six neighbours of every block, and a BlockDef row is a
+// multiply and a cache line of its own for one bool.
+struct OpaqueTable {
+    bool opaque[mcver::kBlockTableSize];
+};
+
+constexpr OpaqueTable buildOpaqueTable()
+{
+    OpaqueTable table{};
+    for (int id = 0; id < mcver::kBlockTableSize; ++id) {
+        table.opaque[id] = mcver::kBlocks[id].opaque;
+    }
+    return table;
+}
+
+inline constexpr OpaqueTable kOpaque = buildOpaqueTable();
+
 // The mesher's inner test: does a face touching this block need drawing?
-inline bool isOpaque(BlockId id) { return def(id).opaque; }
+inline bool isOpaque(BlockId id)
+{
+    return id < mcver::kBlockTableSize ? kOpaque.opaque[id] : mcver::kUnknownBlock.opaque;
+}
 
 inline RenderType renderOf(BlockId id) { return def(id).render; }
 

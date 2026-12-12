@@ -364,6 +364,37 @@ void encodeTileEntity(nbt::Writer& w, const TileEntity& tile)
     tile.preserved.writeTo(w);
 }
 
+usize preservedBytes(const nbt::PreservedTags& preserved)
+{
+    usize bytes = 0;
+    for (const nbt::PreservedTag& tag : preserved.tags()) {
+        bytes += 3 + tag.name.size() + tag.payload.size();  // type, name length
+    }
+    return bytes;
+}
+
+// Room for everything encodeChunk writes, so the output is allocated once. The
+// arrays are most of it and exact; the tile entities are rounded up. Only a
+// reservation: a column this is short for grows the buffer as it always did.
+usize encodedBytes(const ChunkColumn& chunk)
+{
+    constexpr usize kTagsAndNames = 256;
+    constexpr usize kTileBytes = 128;   // the tags of any one kind, less a sign's text
+    constexpr usize kStackBytes = 48;   // Slot, id, Count, Damage and the TAG_End
+
+    usize bytes = kBlocksBytes + 3 * kNibbleBytes + kHeightMapBytes + kTagsAndNames;
+    for (const world::ChunkEntityRecord& record : chunk.entities) {
+        bytes += record.nbt.size();
+    }
+    for (const TileEntity& tile : chunk.tileEntities) {
+        bytes += kTileBytes + tile.items.size() * kStackBytes + preservedBytes(tile.preserved);
+        if (tile.kind == TileEntityKind::Sign) {
+            bytes += sizeof(tile.lines);
+        }
+    }
+    return bytes + preservedBytes(chunk.preserved) + preservedBytes(chunk.preservedRoot);
+}
+
 bool decodeLevel(nbt::Reader& r, ChunkColumn* chunk, u8* scratch)
 {
     Seen seen;
@@ -520,6 +551,7 @@ bool encodeChunk(const ChunkColumn& chunk, std::vector<u8>* out)
         scatterNibbles(scratch.data(), sy, skyLight.data());
     }
 
+    out->reserve(out->size() + encodedBytes(chunk));
     nbt::Writer w(*out);
     w.beginRoot();
     w.beginCompound("Level");

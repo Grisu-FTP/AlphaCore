@@ -93,4 +93,15 @@ inline bool sideVisible(BlockId self, const BlockDef& selfDef, BlockId neighbour
     return !other.opaque;
 }
 
+// Whether a block with this rule draws nothing at all once every neighbour is an
+// opaque cube, which lets the mesher drop it without asking face by face.
+//
+// **Not true of all four.** `Slab` and `OwnMaterial` answer the top face before
+// they look at the neighbour, so a double slab buried in stone still draws its
+// top -- and a double slab is an opaque full cube, on the mesher's fast path.
+constexpr bool hiddenWhenEnclosed(SideRule rule)
+{
+    return rule == SideRule::None || rule == SideRule::OwnKind;
+}
+
 }  // namespace mc::block

@@ -119,24 +119,35 @@ void LightUpdater::push(Queue* queue, i32 x, int y, i32 z, u8 level)
 
 void LightUpdater::noteSectionLit(i32 x, int y, i32 z)
 {
-    const auto note = [&](i32 chunkX, i32 chunkZ, int sectionY) {
-        if (sectionY < 0 || sectionY * Section::kSize >= kHeight) return;
+    const auto isAt = [&](usize i, i32 chunkX, i32 chunkZ, int sectionY) {
+        const LitSection& s = litSections_[i];
+        return s.chunkX == chunkX && s.chunkZ == chunkZ && s.sectionY == sectionY;
+    };
+    // Returns where the section sits in the list; the count for one outside the
+    // world, which is nowhere.
+    const auto note = [&](i32 chunkX, i32 chunkZ, int sectionY) -> usize {
+        if (sectionY < 0 || sectionY * Section::kSize >= kHeight) return litSectionCount_;
         for (usize i = 0; i < litSectionCount_; ++i) {
-            const LitSection& s = litSections_[i];
-            if (s.chunkX == chunkX && s.chunkZ == chunkZ && s.sectionY == sectionY) return;
+            if (isAt(i, chunkX, chunkZ, sectionY)) return i;
         }
         if (litSectionCount_ == kLitSectionCapacity) {
             // Full: report what is held and start again. Reporting twice is a
             // wasted remesh, which is far cheaper than not reporting at all.
             flushLitSections();
         }
-        litSections_[litSectionCount_++] = LitSection{chunkX, chunkZ, i16(sectionY)};
+        litSections_[litSectionCount_] = LitSection{chunkX, chunkZ, i16(sectionY)};
+        return litSectionCount_++;
     };
 
     const i32 chunkX = x >> 4;
     const i32 chunkZ = z >> 4;
     const int sectionY = y / Section::kSize;
-    note(chunkX, chunkZ, sectionY);
+    // Only the cell's own section is remembered. The neighbours noted below
+    // would take its place at every section edge, and the next cell is far more
+    // likely to be on this side of it.
+    if (lastLit_ >= litSectionCount_ || !isAt(lastLit_, chunkX, chunkZ, sectionY)) {
+        lastLit_ = note(chunkX, chunkZ, sectionY);
+    }
 
     // **A cell on a section's edge is also read by the neighbour's faces.** The
     // mesher lights a face from the cell it looks into, which for the outermost
@@ -236,6 +247,11 @@ void LightUpdater::blockChanged(i32 x, int y, i32 z)
     // the stored value against what the height map now says, over the whole
     // column, catches every one of those in 128 cheap reads and needs no record
     // of what the height map used to be.
+    //
+    // **Most of those reads are a section at a time.** A section with one sky
+    // value throughout has nothing to find when it lies wholly on one side of
+    // the height map and holds what that side expects: 15 above, anything but
+    // 15 below. That is the open sky over the terrain and the rock under it.
     ChunkColumn* column = columnAtBlock(x, z);
     if (column == nullptr) return;
     const int lx = localOf(x);
@@ -243,6 +259,16 @@ void LightUpdater::blockChanged(i32 x, int y, i32 z)
     const int height = int(column->heightMap[usize(lz * 16 + lx)]);
 
     for (int cy = 0; cy < kHeight; ++cy) {
+        if (cy % Section::kSize == 0) {
+            const NibbleArray& sky = column->section(cy / Section::kSize).skyLight();
+            const bool allAbove = cy >= height;
+            const bool allBelow = cy + Section::kSize <= height;
+            if (sky.isUniform()
+                && (sky.uniformValue() == 15 ? allAbove : allBelow)) {
+                cy += Section::kSize - 1;
+                continue;
+            }
+        }
         const u8 stored = column->skyLight(lx, cy, lz);
         if (cy >= height) {
             // Sees the sky and is not 15: newly exposed.
@@ -393,6 +419,7 @@ void LightUpdater::reset()
         add_[k].clear();
     }
     litSectionCount_ = 0;
+    lastLit_ = 0;
     invalidateColumnCache();
 }
 

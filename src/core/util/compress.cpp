@@ -23,6 +23,33 @@ int windowBits(Wrapper wrapper)
 // that a truncated stream does not commit megabytes before failing.
 constexpr usize kOutputBlock = 64 * 1024;
 
+// How large an output a gzip trailer is believed about. A chunk column is 80 KB
+// plus its entities, so this covers every one of them; a stream that claims more
+// grows in blocks like any other, because a corrupt trailer must not be able to
+// commit megabytes of a console's heap before a single byte is decoded.
+constexpr usize kMaxHintedOutput = 512 * 1024;
+
+// Deflate cannot expand further than this, so a claim past it is a lie.
+constexpr usize kMaxDeflateRatio = 1032;
+
+// The size the last four bytes of a gzip stream say it inflates to, or 0 when
+// there is no answer worth acting on. **Only ever a guess at how much room to
+// make**: bytes after the stream, a second member or a damaged file all put
+// something else there, and `decompress` carries on correctly from a wrong one.
+usize gzipSizeHint(ConstByteSpan in, usize maxOutput)
+{
+    constexpr usize kHeaderAndTrailer = 18;
+    if (in.size() < kHeaderAndTrailer) {
+        return 0;
+    }
+    const u8* tail = in.data() + in.size() - 4;
+    const u32 size = u32(tail[0]) | (u32(tail[1]) << 8) | (u32(tail[2]) << 16)
+                     | (u32(tail[3]) << 24);
+    const bool credible = size <= maxOutput && size <= kMaxHintedOutput
+                          && size / kMaxDeflateRatio <= in.size();
+    return credible ? usize(size) : 0;
+}
+
 }  // namespace
 
 bool decompress(ConstByteSpan in, std::vector<u8>& out, Wrapper wrapper, usize maxOutput)
@@ -41,6 +68,27 @@ bool decompress(ConstByteSpan in, std::vector<u8>& out, Wrapper wrapper, usize m
 
     const usize startSize = out.size();
     int status = Z_OK;
+
+    // **The whole stream in one call, when the trailer says how big it is.** The
+    // output is then allocated once at its final size, and Z_FINISH tells zlib
+    // it will not be asked to go on, so it never allocates or fills its 32 KB
+    // window. When the size was wrong the loop below takes over from here:
+    // Z_BUF_ERROR is not fatal, and zlib keeps the window in that case.
+    if (const usize hint = wrapper == Wrapper::Gzip ? gzipSizeHint(in, maxOutput) : 0) {
+        out.resize(startSize + hint);
+        stream.next_out = out.data() + startSize;
+        stream.avail_out = static_cast<uInt>(hint);
+
+        status = inflate(&stream, Z_FINISH);
+        out.resize(out.size() - stream.avail_out);
+
+        const bool needsRoom = status == Z_BUF_ERROR && stream.avail_out == 0;
+        if (status != Z_STREAM_END && !needsRoom) {
+            inflateEnd(&stream);
+            out.resize(startSize);
+            return false;
+        }
+    }
 
     while (status != Z_STREAM_END) {
         if (out.size() - startSize >= maxOutput) {

@@ -153,6 +153,50 @@ TEST(a_tiled_pattern_keeps_its_phase_across_separate_calls)
     }
 }
 
+// Both fills go along whichever axis is contiguous in memory, so the two canvases
+// take different paths to what has to be the same picture: the pixel at (x, y) is
+// asked for by coordinate, over rectangles that hang off every edge.
+TEST(a_fill_and_a_pattern_are_the_same_picture_in_either_layout)
+{
+    constexpr int kWidth = 23;
+    constexpr int kHeight = 14;
+    for (const int edge : {1, 3, 4, 16, 31}) {
+        std::vector<Pixel> tile(usize(edge * edge));
+        for (usize i = 0; i < tile.size(); ++i) {
+            tile[i] = Pixel(i + 1);
+        }
+        for (const int x : {-9, -1, 0, 5, 22, 23}) {
+            for (const int y : {-7, 0, 3, 13, 14}) {
+                for (const int w : {0, 1, 8, 40}) {
+                    for (const int h : {-2, 1, 5, 40}) {
+                        Canvas row(kWidth, kHeight);
+                        ColumnCanvas column(kWidth, kHeight);
+                        Canvas rowFill(kWidth, kHeight);
+                        ColumnCanvas columnFill(kWidth, kHeight);
+                        tilePattern(row.surface(), x, y, w, h, tile.data(), edge);
+                        tilePattern(column.surface(), x, y, w, h, tile.data(), edge);
+                        fillRect(rowFill.surface(), x, y, w, h, kInk);
+                        fillRect(columnFill.surface(), x, y, w, h, kInk);
+
+                        bool same = true;
+                        for (int py = 0; py < kHeight; ++py) {
+                            for (int px = 0; px < kWidth; ++px) {
+                                const bool inside = px >= x && px < x + w && py >= y && py < y + h;
+                                const Pixel want =
+                                    inside ? tile[usize((py % edge) * edge + px % edge)] : Pixel(0);
+                                const Pixel ink = inside ? kInk : Pixel(0);
+                                same = same && row.at(px, py) == want && column.at(px, py) == want
+                                       && rowFill.at(px, py) == ink && columnFill.at(px, py) == ink;
+                            }
+                        }
+                        CHECK(same);
+                    }
+                }
+            }
+        }
+    }
+}
+
 TEST(an_arrow_is_outlined_and_never_wider_than_the_length_it_was_given)
 {
     const Pixel fill = rgb565(255, 255, 255);

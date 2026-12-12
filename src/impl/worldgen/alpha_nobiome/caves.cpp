@@ -21,6 +21,114 @@ constexpr u8 kLava = u8(mcver::Block::FlowingLava);
 constexpr float kPi = 3.1415927f;
 constexpr float kHalfPi = 1.5707964f;
 
+// The part of the column one node can touch, already clamped to it.
+struct Box {
+    i32 x0, x1;
+    i32 y0, y1;
+    i32 z0, z1;
+};
+
+// One node's worth of digging: every block of `box` inside the ellipsoid round
+// (x, y, z).
+//
+// **The three distances are worked out per axis and not per block**: each is a
+// division, and the ARM11 cannot start another while one is running. What is
+// tabled is the square, and `nxy2` holds the sum of the first two because
+// `nx * nx + ny * ny + nz * nz` adds them first -- the sum of the *last* two
+// would round differently and move a cave wall somewhere in the world.
+//
+// Rows and columns that are out on one axis alone are dropped whole. That is
+// exact as well: the other squares are not negative, and adding one to a number
+// that is already 1.0 cannot round to less.
+//
+// A function of its own so that the tables are not in the frame of carveNode,
+// which calls itself.
+void carveEllipsoid(u8* blocks, const Box& box, i32 blockX, i32 blockZ, double x, double y,
+                    double z, double horizRadius, double vertRadius)
+{
+    // carveNode clamps the height to 1..120 and the sides to 0..16.
+    double ny2[120];
+    double nxy2[120];
+    double nz2[16];
+
+    // The heights that can be inside, which are one unbroken run because `ny`
+    // only grows with `by`.
+    i32 top = box.y0 - 1;
+    i32 bottom = box.y0;
+    for (i32 by = box.y1 - 1; by >= box.y0; --by) {
+        const double ny = (double(by) + 0.5 - y) / vertRadius;
+
+        // The -0.7 floor makes the ellipsoid flat-bottomed, which is why cave
+        // floors are walkable rather than round.
+        if (!(ny > -0.7)) {
+            break;
+        }
+        ny2[by] = ny * ny;
+        if (ny2[by] < 1.0) {
+            if (top < box.y0) {
+                top = by;
+            }
+            bottom = by;
+        }
+    }
+    if (top < box.y0) {
+        return;
+    }
+
+    for (i32 bz = box.z0; bz < box.z1; ++bz) {
+        const double nz = (double(bz + blockZ) + 0.5 - z) / horizRadius;
+        nz2[bz] = nz * nz;
+    }
+
+    for (i32 bx = box.x0; bx < box.x1; ++bx) {
+        const double nx = (double(bx + blockX) + 0.5 - x) / horizRadius;
+        const double nx2 = nx * nx;
+        if (nx2 >= 1.0) {
+            continue;
+        }
+        for (i32 by = bottom; by <= top; ++by) {
+            nxy2[by] = nx2 + ny2[by];
+        }
+
+        for (i32 bz = box.z0; bz < box.z1; ++bz) {
+            const double side = nz2[bz];
+            if (side >= 1.0) {
+                continue;
+            }
+
+            // **The index leads the height by one**, so every block written
+            // sits one above the height its ellipsoid test was computed for.
+            // That is what the original does -- it starts the index at the top
+            // of the box and the loop one below, and steps both at the tail --
+            // and "fixing" it moves every cave surface down a block.
+            i32 index = (bx * 16 + bz) * 128 + top + 1;
+            bool hitGrass = false;
+
+            for (i32 by = top; by >= bottom; --by, --index) {
+                if (!(nxy2[by] + side < 1.0)) {
+                    continue;
+                }
+                const u8 id = blocks[usize(index)];
+                if (id == kGrass) {
+                    hitGrass = true;
+                }
+                if (id == kStone || id == kDirt || id == kGrass) {
+                    if (by < 10) {
+                        blocks[usize(index)] = kLava;
+                    } else {
+                        blocks[usize(index)] = kAir;
+                        // Carving out from under a grass block leaves the dirt
+                        // beneath it exposed, so it becomes grass in turn.
+                        if (hitGrass && blocks[usize(index - 1)] == kDirt) {
+                            blocks[usize(index - 1)] = kGrass;
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
 }  // namespace
 
 void CaveGenerator::generate(i64 worldSeed, i32 chunkX, i32 chunkZ, u8* blocks)
@@ -208,48 +316,8 @@ void CaveGenerator::carveNode(i32 originX, i32 originZ, u8* blocks, double x, do
             continue;
         }
 
-        for (i32 bx = x0; bx < x1; ++bx) {
-            const double nx = (double(bx + originX * 16) + 0.5 - x) / horizRadius;
-            for (i32 bz = z0; bz < z1; ++bz) {
-                const double nz = (double(bz + originZ * 16) + 0.5 - z) / horizRadius;
-
-                // **The index leads the height by one.** It starts at y1 while
-                // the loop starts at y1 - 1, and both step down together, so
-                // every block written sits one above the height its ellipsoid
-                // test was computed for. That is what the original does -- the
-                // decrement is at the tail of the loop, not the head -- and
-                // "fixing" it moves every cave surface down a block.
-                i32 index = (bx * 16 + bz) * 128 + y1;
-                bool hitGrass = false;
-
-                for (i32 by = y1 - 1; by >= y0; --by) {
-                    const double ny = (double(by) + 0.5 - y) / vertRadius;
-
-                    // The -0.7 floor makes the ellipsoid flat-bottomed, which
-                    // is why cave floors are walkable rather than round.
-                    if (ny > -0.7 && nx * nx + ny * ny + nz * nz < 1.0) {
-                        const u8 id = blocks[usize(index)];
-                        if (id == kGrass) {
-                            hitGrass = true;
-                        }
-                        if (id == kStone || id == kDirt || id == kGrass) {
-                            if (by < 10) {
-                                blocks[usize(index)] = kLava;
-                            } else {
-                                blocks[usize(index)] = kAir;
-                                // Carving out from under a grass block leaves
-                                // the dirt beneath it exposed, so it becomes
-                                // grass in turn.
-                                if (hitGrass && blocks[usize(index - 1)] == kDirt) {
-                                    blocks[usize(index - 1)] = kGrass;
-                                }
-                            }
-                        }
-                    }
-                    --index;
-                }
-            }
-        }
+        carveEllipsoid(blocks, Box{x0, x1, y0, y1, z0, z1}, originX * 16, originZ * 16, x, y, z,
+                       horizRadius, vertRadius);
 
         if (isRoom) {
             return;

@@ -469,6 +469,70 @@ TEST(a_relight_that_settles_to_the_same_values_reports_no_section)
     checkCentreMatches(scratch, engine);
 }
 
+// The updater remembers the last section it noted so that it need not look for it
+// in the list, and the list is emptied by every drain. A section that changes
+// again in the next one has to be reported again, or its mesh keeps the old
+// light.
+TEST(a_section_relit_in_two_drains_running_is_reported_in_both)
+{
+    Scratch scratch;
+    scratch.floorOf(bid(mcver::Block::Stone), 60);
+    scratch.setBlockFlat(8, 24, 8, bid(mcver::Block::Air));
+    LightEngine engine;
+    scratch.buildInner(engine);
+    LightUpdater updater(LightAccess{&scratch, columnHook, litHook});
+
+    // One cell hollowed out of the middle of a section, so exactly one section
+    // can change however often the light in it does.
+    for (int i = 0; i < 6; ++i) {
+        gLitSections = 0;
+        applyEdit(scratch, updater, 8, 24, 8,
+                  i % 2 == 0 ? bid(mcver::Block::Torch) : bid(mcver::Block::Air));
+        CHECK_EQ(gLitSections, 1);
+    }
+
+    // And after a reset, which forgets what was noted along with the rest.
+    updater.blockChanged(8, 24, 8);
+    updater.reset();
+    gLitSections = 0;
+    applyEdit(scratch, updater, 8, 24, 8, bid(mcver::Block::Torch));
+    CHECK_EQ(gLitSections, 1);
+    checkCentreMatches(scratch, engine);
+}
+
+// The column's sky is checked a section at a time where a section has one value
+// throughout, and whether that value is right depends on which side of the
+// height map the section is. A roof moves the height map across whole uniform
+// sections, both ways.
+TEST(a_roof_far_above_the_ground_relights_the_uniform_sections_between)
+{
+    Scratch scratch;
+    scratch.floorOf(bid(mcver::Block::Stone), 20);
+    LightEngine engine;
+    scratch.buildInner(engine);
+    // Built a cell at a time, so the planes are arrays until they are asked to
+    // be anything less -- which is how a loaded column already is.
+    for (auto& column : scratch.columns) {
+        if (column != nullptr) column->compact();
+    }
+    const ChunkColumn* centre = scratch.columnFor(0, 0);
+    CHECK(centre->section(5).skyLight().isUniform());
+    CHECK(centre->section(0).skyLight().isUniform() || centre->section(0).skyLight().get(0) == 14);
+
+    LightUpdater updater(LightAccess{&scratch, columnHook, litHook});
+    // On a section's lowest cell, its highest, and the top of the world.
+    for (const int y : {96, 111, 127}) {
+        applyEdit(scratch, updater, 5, y, 5, bid(mcver::Block::Stone));
+        checkCentreMatches(scratch, engine);
+        for (auto& column : scratch.columns) {
+            if (column != nullptr) column->compact();
+        }
+        applyEdit(scratch, updater, 5, y, 5, bid(mcver::Block::Air));
+        checkCentreMatches(scratch, engine);
+    }
+    CHECK(gLitSections > 0);
+}
+
 // The same for the flowing/still flip a fluid actually performs: two block ids
 // that light identically, written alternately, must not keep waking the mesher.
 TEST(flipping_a_fluid_between_its_two_forms_reports_no_section)

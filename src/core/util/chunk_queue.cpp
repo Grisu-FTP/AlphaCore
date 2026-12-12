@@ -74,7 +74,7 @@ void ChunkQueue::rehash()
 
     const usize mask = index_.size() - 1;
     for (usize i = 0; i < count_; ++i) {
-        const usize at = (head_ + i) % usize(capacity_);
+        const usize at = wrap(head_ + i);
         usize slot = usize(hashChunk(ring_[at].x, ring_[at].z)) & mask;
         while (index_[slot] != kEmpty) {
             slot = (slot + 1) & mask;
@@ -106,7 +106,7 @@ bool ChunkQueue::push(i32 chunkX, i32 chunkZ)
     // is what lets the table hold positions rather than coordinates: an entry
     // is written into a fixed slot of the ring and stays there until it is
     // popped, so nothing in the table goes stale while the queue is walked.
-    const usize at = (head_ + count_) % usize(capacity_);
+    const usize at = wrap(head_ + count_);
     ring_[at].x = chunkX;
     ring_[at].z = chunkZ;
 
@@ -142,7 +142,7 @@ bool ChunkQueue::pop(i32* chunkX, i32* chunkZ)
         ++tombstones_;
     }
 
-    head_ = (head_ + 1) % usize(capacity_);
+    head_ = wrap(head_ + 1);
     --count_;
     return true;
 }

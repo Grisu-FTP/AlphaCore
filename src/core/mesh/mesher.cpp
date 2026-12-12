@@ -530,6 +530,18 @@ void addBoundedCube(const MeshScratch& scratch, int x, int y, int z, const u16 t
     addBox(x, y, z, bounds, tiles, light, true, mask, out);
 }
 
+// Whether all six neighbours are opaque cubes. Up and down first: they are the
+// next cells in memory, and the one above is what is open over most ground.
+inline bool isEnclosed(const MeshScratch& scratch, int x, int y, int z)
+{
+    return block::isOpaque(scratch.block(x, y + 1, z))
+           && block::isOpaque(scratch.block(x, y - 1, z))
+           && block::isOpaque(scratch.block(x, y, z + 1))
+           && block::isOpaque(scratch.block(x, y, z - 1))
+           && block::isOpaque(scratch.block(x + 1, y, z))
+           && block::isOpaque(scratch.block(x - 1, y, z));
+}
+
 // Everything the cube stream cannot draw: the nine render types with their own
 // emitters, the ten shapes.cpp added, and the standard blocks whose bounds are
 // smaller than their cell.
@@ -631,6 +643,12 @@ void meshSection(const MeshScratch& scratch, MeshBuilder& out)
                 // by the generator into the row this loop has already loaded.
                 if (!def.unitCube) {
                     emitNonCube(scratch, x, y, z, id, def, out);
+                    continue;
+                }
+
+                // Most of the ground is blocks with nothing open beside them,
+                // and the loop below would find that out one face at a time.
+                if (block::hiddenWhenEnclosed(def.sideRule) && isEnclosed(scratch, x, y, z)) {
                     continue;
                 }
 
