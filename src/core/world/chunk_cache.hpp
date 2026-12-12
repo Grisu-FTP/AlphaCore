@@ -260,6 +260,15 @@ public:
         i16 attackTime = 0;
         i16 air = 300;
         i16 fire = 0;
+
+        // **`Motion`, `OnGround` and `FallDistance`**, which go with the position:
+        // a saved player is opened exactly as saved, so a fall somebody was in
+        // the middle of on another machine would be taken again at every load if
+        // it were left behind here.
+        bool hasMotion = false;
+        double motion[3] = {0.0, 0.0, 0.0};
+        bool onGround = false;
+        float fallDistance = 0.0f;
     };
 
     explicit ChunkCache(io::FileSystem& fs) : storage_(fs) {}

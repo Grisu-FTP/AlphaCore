@@ -78,7 +78,7 @@ ChunkState cellAt(const std::vector<ChunkState>& grid, int radius, int dx, int d
 // colour is the part that can be wrong without anything else noticing: a square
 // that filled a ring early, or one that never filled at all, would be a screen
 // that lies about when the world is ready.
-TEST(the_progress_square_fills_out_to_the_render_distance_and_no_further)
+TEST(the_progress_square_fills_out_to_the_simulated_area_past_the_render_distance)
 {
     TempDir temp;
     CHECK(temp.path[0] != '\0');
@@ -103,11 +103,10 @@ TEST(the_progress_square_fills_out_to_the_render_distance_and_no_further)
     streamer.setGenerateMissing(true);
     CHECK(streamer.open(dir.c_str(), 2, kNow));
 
-    // One ring wider than the render distance, which is what the generation
-    // wait relies on: requiring the ring at the render distance to be drawable
-    // is what makes the ring beyond it get generated.
-    // (For a simulated world it is the tick area's 9 rings plus that one: 10.)
+    // The tick area's nine rings plus one, though only two are drawn. It is also
+    // what a new world is made to before the player is let in.
     CHECK_EQ(streamer.loadRadius(), 10);
+    CHECK_EQ(streamer.pregenRadius(), 10);
 
     // **Before a single frame, nothing has been asked about.** The square is
     // black, which is the state that says "not even started" rather than "there
@@ -137,8 +136,7 @@ TEST(the_progress_square_fills_out_to_the_render_distance_and_no_further)
     }
     CHECK(frames < 20000);
 
-    // Every column inside the render distance is drawable, which is the
-    // condition the console's generation screen waits on.
+    // Every column inside the render distance is drawable.
     const WorldStreamer::ProgressCount inside = streamer.progressWithin(0, 0, 2);
     CHECK_EQ(inside.done, 25);
     CHECK_EQ(inside.total, 25);
@@ -149,22 +147,24 @@ TEST(the_progress_square_fills_out_to_the_render_distance_and_no_further)
         CHECK(state == ChunkState::Done);
     }
 
-    // **The ring beyond it is loaded and not drawable, and that is the reason
-    // the wait counts at the render distance rather than at the load radius.**
-    // Those columns exist -- they had to, for the ring inside them to be meshed
-    // -- but the renderer's field is only as wide as the render distance, so
-    // they can never be published and a square drawn out to them would have a
-    // border that never turned green.
-    std::vector<ChunkState> wider(usize(7 * 7));
-    streamer.progressGrid(0, 0, 3, wider.data());
-    CHECK(cellAt(wider, 3, 0, -3) == ChunkState::Ready);
-    CHECK(cellAt(wider, 3, 3, 3) == ChunkState::Ready);
-    CHECK(cellAt(wider, 3, 0, 0) == ChunkState::Done);
-
-    const WorldStreamer::ProgressCount ring = streamer.progressWithin(0, 0, 3);
-    CHECK_EQ(ring.done, 25);
-    CHECK_EQ(ring.total, 49);
-    CHECK(!ring.finished());
+    // **Past the render distance a column is done once it is held.** The
+    // renderer's field is only as wide as the view, so those columns are never
+    // published, and a count that asked for that would never finish.
+    const int pregen = streamer.pregenRadius();
+    for (; frames < 40000; ++frames) {
+        if (streamer.progressWithin(0, 0, pregen).finished()) {
+            break;
+        }
+        renderer.beginFrame(u32(frames), openFrustum(), 0, 4, 0);
+        streamer.update(renderer, 0, 0, budget);
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    }
+    const WorldStreamer::ProgressCount whole = streamer.progressWithin(0, 0, pregen);
+    CHECK_EQ(whole.done, 21 * 21);
+    CHECK_EQ(whole.total, 21 * 21);
+    CHECK(renderer.hasColumn(2, 2));
+    CHECK(!renderer.hasColumn(10, 10));
+    CHECK_EQ(streamer.stats().columnsResident, 21 * 21);
 
     // **Row-major from the north-west corner**, which is the one thing about
     // this call a drawing bug and an indexing bug look identical from. The
@@ -185,6 +185,32 @@ TEST(the_progress_square_fills_out_to_the_render_distance_and_no_further)
     CHECK(cellAt(offset, 10, -10, -10) == cellAt(offset, 10, -10, 10));
 
     streamer.close(kNow);
+}
+
+// How far a new world is made is the simulated area's business, not the view's.
+TEST(a_new_world_is_made_to_the_same_radius_at_every_render_distance)
+{
+    TempDir temp;
+    CHECK(temp.path[0] != '\0');
+    const std::string dir = temp.world("Pregen");
+
+    {
+        io::PosixFileSystem fs;
+        mcver::Storage storage(fs);
+        CHECK(storage.create(dir.c_str(), 5LL, kNow) == world::OpenResult::Ok);
+        CHECK(storage.close(kNow));
+    }
+
+    CHECK_EQ(WorldStreamer::kPregenRadius, tick::TickWorld::kChunkTickRadius + 1);
+    for (const int distance : {2, 8, 9, 10, 12, 24}) {
+        WorldStreamer streamer;
+        CHECK(streamer.open(dir.c_str(), distance, kNow));
+        CHECK_EQ(streamer.pregenRadius(), WorldStreamer::kPregenRadius);
+        // Every ring waited for is held, and one that is drawn has the ring
+        // around it that its edges are meshed against.
+        CHECK(streamer.loadRadius() >= streamer.pregenRadius() + (distance >= 10 ? 1 : 0));
+        streamer.close(kNow);
+    }
 }
 
 // The world is being made *now*, and the square has to say so while it is

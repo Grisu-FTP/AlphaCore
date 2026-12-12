@@ -24,8 +24,9 @@ bool near(float a, float b, float tolerance = 1.0e-4f)
 TEST(the_vignette_follows_the_dark_a_hundredth_a_frame)
 {
     gui::VignetteLevel level;
-    CHECK(near(level.step(0.0f), 0.01f));
-    CHECK(near(level.step(0.0f), 0.0199f));
+    // Out of the dark first: `prevVignetteBrightness` starts at 1.
+    CHECK(near(level.step(1.0f), 0.99f));
+    CHECK(near(level.step(1.0f), 0.9801f));
     for (int i = 0; i < 2000; ++i) {
         level.step(0.25f);
     }
@@ -35,9 +36,9 @@ TEST(the_vignette_follows_the_dark_a_hundredth_a_frame)
         level.step(3.0f);
     }
     CHECK(level.level() >= 0.0f && level.level() < 1.0e-3f);
-    level.step(0.0f);
+    CHECK(near(level.step(0.0f), 0.01f, 1.0e-3f));
     level.reset();
-    CHECK(level.level() == 0.0f);
+    CHECK(level.level() == 1.0f);
 }
 
 TEST(a_picked_up_stack_pops_and_settles)

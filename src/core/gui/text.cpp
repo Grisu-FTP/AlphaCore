@@ -14,7 +14,7 @@ u8 scale(u8 texel, u32 channel)
 }
 
 int drawGlyphs(const Surface& surface, int x, int y, const texture::FontImage& font,
-               std::string_view text, u32 rgb, bool shadowPass)
+               std::string_view text, u32 rgb, bool shadowPass, int size)
 {
     u32 colour = shadowPass ? texture::shadowColour(rgb) : rgb;
     int pen = x;
@@ -42,16 +42,13 @@ int drawGlyphs(const Surface& surface, int x, int y, const texture::FontImage& f
                 if (font.rgba[texel + 3] < 128) {
                     continue;
                 }
-                Pixel* out = surface.at(pen + col, y + row);
-                if (out == nullptr) {
-                    continue;
-                }
-                *out = rgb565(scale(font.rgba[texel], colour >> 16),
-                              scale(font.rgba[texel + 1], colour >> 8),
-                              scale(font.rgba[texel + 2], colour));
+                const Pixel ink = rgb565(scale(font.rgba[texel], colour >> 16),
+                                         scale(font.rgba[texel + 1], colour >> 8),
+                                         scale(font.rgba[texel + 2], colour));
+                fillRect(surface, pen + col * size, y + row * size, size, size, ink);
             }
         }
-        pen += font.widths[glyph];
+        pen += font.widths[glyph] * size;
     }
     return pen;
 }
@@ -59,15 +56,15 @@ int drawGlyphs(const Surface& surface, int x, int y, const texture::FontImage& f
 }  // namespace
 
 int drawText(const Surface& surface, int x, int y, const texture::FontImage& font,
-             std::string_view text, u32 rgb, bool shadow)
+             std::string_view text, u32 rgb, bool shadow, int size)
 {
     if (font.empty()) {
         return x;
     }
     if (shadow) {
-        drawGlyphs(surface, x + 1, y + 1, font, text, rgb, true);
+        drawGlyphs(surface, x + size, y + size, font, text, rgb, true, size);
     }
-    return drawGlyphs(surface, x, y, font, text, rgb, false);
+    return drawGlyphs(surface, x, y, font, text, rgb, false, size);
 }
 
 void fontFromBitmap(const u8* table, int first, int count, texture::FontImage* out)

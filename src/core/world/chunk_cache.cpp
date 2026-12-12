@@ -672,6 +672,13 @@ void ChunkCache::applyPlayerState(const PlayerState& player)
         level.player.air = player.air;
         level.player.fire = player.fire;
     }
+    if (player.hasMotion) {
+        level.player.motion[0] = player.motion[0];
+        level.player.motion[1] = player.motion[1];
+        level.player.motion[2] = player.motion[2];
+        level.player.onGround = player.onGround;
+        level.player.fallDistance = player.fallDistance;
+    }
     // A world a server made has no Player compound, and now somebody has stood
     // in it. Writing one is what the original client does the first time you
     // play such a world; what must not happen is inventing one for a world

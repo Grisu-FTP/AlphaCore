@@ -39,7 +39,8 @@ namespace mc::gui {
 //     is reading it. The one state that is a *now*.
 //   * `Ready`     -- block data is in memory, but the column has no geometry:
 //     it is waiting on its eight neighbours before it can be meshed.
-//   * `Done`      -- published to the renderer. It can be drawn.
+//   * `Done`      -- published to the renderer, so it can be drawn. Past the
+//     render distance, where nothing is drawn, held in memory is enough.
 //
 // `Absent` is deliberately not a state of its own. A finite world's edge is a
 // column that will never arrive, and drawing it as a sixth colour would mean
@@ -91,10 +92,10 @@ void progressBar(const Surface& surface, int x, int y, int w, int h, u32 done, u
 
 // Where a square of `edge` x `edge` chunks lands inside a box.
 //
-// **The scaling is the whole point.** The render distance is a live setting and
-// the square is drawn at the distance the world is actually being made to, so
-// at distance 2 it is seven fat cells and at distance 12 it is twenty-seven
-// small ones -- and neither may spill off a 320 x 240 screen. The pitch is
+// **The scaling is the whole point.** A new world's square is a fixed 21 cells
+// across, but a server's is drawn at the render distance, which is a live
+// setting: five fat cells at distance 2, twenty-five small ones at distance
+// 12 -- and neither may spill off a 320 x 240 screen. The pitch is
 // therefore derived from the box rather than fixed, floored at one pixel, and
 // the result is centred in whatever is left over.
 struct GridLayout {

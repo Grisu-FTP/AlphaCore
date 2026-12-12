@@ -21,14 +21,14 @@
 
 namespace mc::gui {
 
-// Draws `text` with its top-left corner at (x, y), one GUI pixel to a screen
+// Draws `text` with its top-left corner at (x, y), `size` screen pixels to a font
 // pixel, in `rgb` (0x00RRGGBB) until a colour code changes it. With `shadow`, a
-// copy a quarter as bright goes one pixel down and right first. A texel is
+// copy a quarter as bright goes one font pixel down and right first. A texel is
 // drawn when its alpha is at least half, multiplied by the colour -- the bottom
 // screen is RGB565 and has nothing to blend with. Returns the x the next glyph
 // would start at. Draws nothing, and returns `x`, for an empty font.
 int drawText(const Surface& surface, int x, int y, const texture::FontImage& font,
-             std::string_view text, u32 rgb, bool shadow);
+             std::string_view text, u32 rgb, bool shadow, int size = 1);
 
 // Builds a font out of an 8x8, one-bit-per-pixel table: `count` glyphs for the
 // character codes starting at `first`, eight bytes each, top row first, bit 7

@@ -86,7 +86,14 @@ void Entities::end(render::WorldStreamer& streamer)
         world->setParticleSink(nullptr, nullptr);
     }
     sinkWorld_ = nullptr;
-    streamer.setColumnSinks(nullptr, nullptr, nullptr, nullptr);
+    // **The column sinks stay until the world has closed**, which takes them away
+    // itself: closing is what writes the columns, and a sign's words reach their
+    // column through `columnSaving`. Let go here, whatever was written or placed
+    // since the last autosave was saved as the file already had it. A server's
+    // world saves nothing, and its caller may drop this before it closes.
+    if (streamer.remote()) {
+        streamer.setColumnSinks(nullptr, nullptr, nullptr, nullptr);
+    }
 }
 
 // A refusal is not a lost block: `fallingTick` falls through to the instant
@@ -179,6 +186,7 @@ EntityStats Entities::stats()
     out.peakSearches = mobs_.peakSearchesPerTick();
     out.spawned = monsterSpawns_.spawned;
     out.chunksTried = monsterSpawns_.chunksTried;
+    out.floors = monsterSpawns_.positions - monsterSpawns_.noFloor;
     out.cages = cages_.count();
     out.cagesFired = cageCounters_.fired;
     out.cagesSpawned = cageCounters_.spawned;

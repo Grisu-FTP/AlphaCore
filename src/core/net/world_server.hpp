@@ -7,7 +7,7 @@
 // complete protocol-2 *client* -- core/net/packets.hpp encodes and parses the
 // table, core/net/chunk_payload.hpp makes and reads Map Chunks,
 // `WorldStreamer::openRemote` runs a world nobody generates, and
-// platform/ctr/net_play.hpp joins the two. All of that was written to talk to
+// core/play/net_play.hpp joins the two. All of that was written to talk to
 // server 0.2.1 over TCP and none of it cares what carried the bytes. So a host
 // that speaks the same packets gets the entire guest side for nothing, and the
 // one thing that had to be built is this: the half that decides *what to say*.

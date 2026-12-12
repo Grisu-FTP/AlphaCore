@@ -228,7 +228,7 @@ int runOnline(int argc, char** argv)
 
     mc::net::UdpSocket socket;
     // INADDR_ANY, which is what it means on a PC. A console passes its own
-    // address instead -- see platform/ctr/online.cpp.
+    // address instead -- see platform/ctr/network.cpp.
     if (!socket.open(server, 0, &error)) {
         std::printf("%s\n", error.c_str());
         return 1;

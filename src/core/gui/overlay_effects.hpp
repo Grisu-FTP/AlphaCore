@@ -19,11 +19,12 @@ public:
     // sheet drawn with ZERO, ONE_MINUS_SRC_COLOR.
     float step(float eyeBrightness);
     float level() const { return level_; }
-    // A new world starts bright, as the field does.
-    void reset() { level_ = 0.0f; }
+    // **A new world opens out of the dark**: `prevVignetteBrightness` starts at 1, so
+    // the edges clear over the first second or two.
+    void reset() { level_ = 1.0f; }
 
 private:
-    float level_ = 0.0f;
+    float level_ = 1.0f;
 };
 
 // **The pickup pop**, `GuiIngame.renderInventorySlot`: for five ticks after a

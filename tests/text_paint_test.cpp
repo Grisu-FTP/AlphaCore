@@ -59,6 +59,20 @@ TEST(bottom_screen_text_draws_each_glyph_and_its_shadow_one_pixel_down_right)
     CHECK_EQ(canvas.at(2, 4), gui::Pixel(0));
 }
 
+TEST(bottom_screen_text_at_twice_the_size_doubles_the_glyph_its_advance_and_its_shadow)
+{
+    Canvas canvas(16, 16);
+    const texture::FontImage font = oneDotFont();
+    const int pen = gui::drawText(canvas.surface, 2, 3, font, "A", 0xFFFFFF, true, 2);
+
+    CHECK_EQ(pen, 8);
+    CHECK_EQ(canvas.at(2, 3), gui::rgb565(0xFFFFFF));
+    CHECK_EQ(canvas.at(3, 4), gui::rgb565(0xFFFFFF));
+    CHECK_EQ(canvas.at(4, 5), gui::rgb565(texture::shadowColour(0xFFFFFF)));
+    CHECK_EQ(canvas.at(5, 6), gui::rgb565(texture::shadowColour(0xFFFFFF)));
+    CHECK_EQ(canvas.at(4, 3), gui::Pixel(0));
+}
+
 TEST(bottom_screen_text_takes_the_colour_of_a_colour_code)
 {
     Canvas canvas(16, 16);

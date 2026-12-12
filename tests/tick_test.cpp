@@ -2024,3 +2024,50 @@ TEST(a_sapling_at_the_edge_of_the_loaded_ground_asks_for_it_and_then_grows)
     for (int i = 0; i < 40; ++i) t.w().tick(&centre, 1, 0);
     CHECK_EQ((long long) t.get(30, 61, 0), (long long) bid(mcver::Block::Log));
 }
+
+// **Which writes cost the renderer what.** New trees write tens of thousands of decay
+// distances into their leaves; one of those must not remesh, relight or re-flood a
+// section, and a block that starts or stops blocking the view must do the last.
+TEST(only_a_write_that_can_be_seen_or_seen_through_says_so)
+{
+    struct Counts {
+        world::ChunkColumn column{0, 0};
+        int changed = 0, unseen = 0, opacity = 0;
+    } counts;
+    tick::TickAccess access;
+    access.ctx = &counts;
+    access.column = [](void* ctx, i32 cx, i32 cz) -> world::ChunkColumn* {
+        return cx == 0 && cz == 0 ? &static_cast<Counts*>(ctx)->column : nullptr;
+    };
+    access.changed = [](void* ctx, i32, int, i32) { ++static_cast<Counts*>(ctx)->changed; };
+    access.unseenChanged = [](void* ctx, i32, int, i32) { ++static_cast<Counts*>(ctx)->unseen; };
+    access.opacityChanged = [](void* ctx, i32, int, i32) { ++static_cast<Counts*>(ctx)->opacity; };
+    TickWorld world(access, 1LL);
+
+    world.setBlockRaw(8, 64, 8, bid(mcver::Block::Leaves));
+    CHECK_EQ(counts.changed, 1);
+    CHECK_EQ(counts.opacity, 0);  // leaves are see-through, like the air before them
+    world.setDataRaw(8, 64, 8, 7);
+    CHECK_EQ(counts.changed, 1);
+    CHECK_EQ(counts.unseen, 1);
+    CHECK_EQ(int(world.dataAt(8, 64, 8)), 7);
+    // The shortcut stands on this: a leaf looks the same whatever its metadata is.
+    for (int metadata = 1; metadata < 16; ++metadata) {
+        CHECK(block::worldFaces(bid(mcver::Block::Leaves), u8(metadata))
+              == block::worldFaces(bid(mcver::Block::Leaves), 0));
+    }
+
+    world.setBlockRaw(8, 64, 8, bid(mcver::Block::Stone));
+    CHECK_EQ(counts.opacity, 1);
+    world.setBlockRaw(8, 64, 8, bid(mcver::Block::Dirt));
+    CHECK_EQ(counts.opacity, 1);  // one opaque block for another
+    world.setBlockRaw(8, 64, 8, block::kAir);
+    CHECK_EQ(counts.opacity, 2);
+
+    // Any other metadata is drawn: a fluid's level, a torch's wall.
+    world.setBlockAndDataRaw(8, 64, 8, bid(mcver::Block::FlowingWater), 1);
+    const int before = counts.changed;
+    world.setDataRaw(8, 64, 8, 3);
+    CHECK_EQ(counts.changed, before + 1);
+    CHECK_EQ(counts.unseen, 1);
+}

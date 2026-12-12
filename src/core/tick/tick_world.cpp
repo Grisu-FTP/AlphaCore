@@ -272,6 +272,9 @@ bool TickWorld::writeBlock(i32 x, int y, i32 z, block::BlockId id, u8 data, bool
     refreshHeight(*c, lx, y, lz);
     ++stats_.blocksChanged;
     if (access_.changed != nullptr) access_.changed(access_.ctx, x, y, z);
+    if (access_.opacityChanged != nullptr && block::isOpaque(old) != block::isOpaque(id)) {
+        access_.opacityChanged(access_.ctx, x, y, z);
+    }
 
     if (id != block::kAir) blockAdded(*this, x, y, z, id);
     return true;
@@ -289,7 +292,13 @@ bool TickWorld::setDataRaw(i32 x, int y, i32 z, u8 data)
         access_.beforeWrite(access_.ctx, x, y, z, c->block(lx, y, lz), c->blockData(lx, y, lz));
     }
     c->setBlockData(lx, y, lz, data);
-    if (access_.changed != nullptr) access_.changed(access_.ctx, x, y, z);
+    const bool unseen = access_.unseenChanged != nullptr
+                        && block::def(c->block(lx, y, lz)).tick == block::TickBehaviour::Leaves;
+    if (unseen) {
+        access_.unseenChanged(access_.ctx, x, y, z);
+    } else if (access_.changed != nullptr) {
+        access_.changed(access_.ctx, x, y, z);
+    }
     return true;
 }
 

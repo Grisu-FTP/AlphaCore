@@ -19,7 +19,7 @@
 // `PacketChannel::Event`s a server connection hands back.
 //
 // Nothing in here knows about UDS, and nothing in here knows about the world;
-// it is the join between core/net/session.hpp and platform/ctr/net_play.hpp.
+// it is the join between core/net/session.hpp and core/play/net_play.hpp.
 
 #include "core/net/packet_channel.hpp"
 #include "core/util/types.hpp"

@@ -70,7 +70,7 @@ private:
 //
 // **It blocks**, for as long as a name lookup takes, which on a console with a
 // slow router is seconds. No frame loop may call it; the callers that need a
-// name put this on a worker. See platform/ctr/online.hpp.
+// name put this on a worker. See core/play/online.hpp.
 bool resolveHostAddress(const char* host, u32* address, std::string* error);
 
 }  // namespace mc::net

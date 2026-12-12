@@ -28,7 +28,7 @@
 //
 // **The jobs block.** `Upload::run` and `Download::run` read the card, deflate
 // or inflate, and wait on a socket, start to finish, on whatever thread calls
-// them -- on the console a worker (platform/ctr/online_share.hpp), in the tests
+// them -- on the console a worker (core/play/online_share.hpp), in the tests
 // and the host harness the caller's own. Everything the screen needs crosses
 // back through atomics, and the one thing the screen can do to a job is ask it
 // to stop.

@@ -5,6 +5,7 @@
 #include "core/entity/block_contact.hpp"
 #include "core/entity/fire_entry.hpp"
 #include "core/entity/persistence.hpp"
+#include "core/entity/water_entry.hpp"
 #include "core/item/registry.hpp"
 #include "core/item/tool_rules.hpp"
 #include "core/item/use.hpp"
@@ -12,6 +13,7 @@
 #include "core/settings/sensitivity.hpp"
 #include "core/tick/behaviour.hpp"
 #include "core/tick/tick_world.hpp"
+#include "core/util/coord_text.hpp"
 #include "core/util/math_helper.hpp"
 #include "core/world/daylight.hpp"
 #include "core/world/level_data.hpp"
@@ -29,8 +31,9 @@ namespace mc::play {
 namespace {
 
 // How long a respawn waits for the spawn column before standing the player up
-// anyway -- 3DAlpha's `kSpawnWaitTicks`.
-constexpr int kSpawnWaitTicks = 100;
+// anyway: ten seconds. An Old 3DS generating the ground there needs most of them,
+// and a console whose column is in does not wait at all.
+constexpr int kSpawnWaitTicks = 200;
 
 // Holding a hand button repeats its action every this many ticks, as the 3DS
 // build's `editBlocks` does (a1.1.2 repeats a held right mouse button at 4).
@@ -275,6 +278,11 @@ void Game::begin()
     if (player.present) {
         vitals_.load(player);
         inventory_.load(player.inventory);
+        body_.motionX = player.motion[0];
+        body_.motionY = player.motion[1];
+        body_.motionZ = player.motion[2];
+        body_.onGround = player.onGround;
+        body_.fallDistance = player.fallDistance;
     }
     // **A remote player has no health this console is allowed to take away.**
     // Protocol 2 carries no health packet in either direction -- see
@@ -293,12 +301,15 @@ void Game::begin()
     // **Flight is off at world entry, every time.** See `flying_`.
     flying_ = false;
     lastJumpTap_ = -1.0f;
-    // A player who has never stood here, or one standing where the ground has
-    // since risen, is lifted out of it once the column arrives. **A remote one
+    // **A player who has never stood here is lifted out of the ground once the
+    // column arrives; a saved one only waits for it.** a1.1.2 builds the player,
+    // lifts it, and then reads `Pos`, `Rotation` and `Motion` over the top, so a
+    // saved player stands and looks exactly where they were saved. **A remote one
     // waits for the server instead**: a method of another original class is what places them, and
     // lifting them out of terrain that has not arrived yet would put them
     // somewhere the server then has to drag them back from.
     respawnPending_ = !remote();
+    spawnLiftOwed_ = !player.present;
     spawnWaitTicks_ = 0;
     inventoryEdited();
 
@@ -438,6 +449,8 @@ bool Game::debugSetTimeOfDay(i64 timeOfDay)
 void Game::setRules(settings::Gamemode gamemode, settings::Difficulty difficulty)
 {
     creative_ = gamemode == settings::Gamemode::Creative;
+    // A break half done in the old mode is not carried into the new one.
+    breaker_.reset();
     // **Leaving Creative has to put the player back on the ground**, because
     // the pause menu can change the mode without leaving the world and the
     // toggle that would switch flight off is Creative's own. A player left
@@ -483,9 +496,15 @@ void Game::setRules(settings::Gamemode gamemode, settings::Difficulty difficulty
         body_.snapRenderPosition();
         // Falling out of flight is not a fall: a1.1.2 counts fall damage from
         // `fallDistance`, and a camera that has been 60 blocks up all along has
-        // not been falling.
+        // not been falling. Nor does it crouch, or fly on with the speed the body
+        // had when it took off.
         body_.fallDistance = 0.0f;
+        body_.motionX = 0.0;
+        body_.motionY = 0.0;
+        body_.motionZ = 0.0;
         body_.onGround = false;
+        sneaking_ = false;
+        sprint_.cancel();
         // Health, air and fire are left exactly as they were: Spectator does
         // not tick vitals, so they are still the ones the body had when it
         // took off.
@@ -543,18 +562,29 @@ void Game::saveToLevel()
     // The eye, not the feet: level.dat's Pos is Entity.posY, which is the eye.
     if (spectator_) {
         streamer_.setPlayerState(flyX_, flyY_, flyZ_, yaw_, pitch_, time);
+        // At rest, because the position above is a camera's: a fall belonging to
+        // wherever the body was left would be taken from there instead.
+        streamer_.setPlayerMotion(0.0, 0.0, 0.0, false, 0.0f);
         return;
     }
     streamer_.setPlayerState(body_.x, body_.eyeY(), body_.z, yaw_, pitch_, time);
+    streamer_.setPlayerMotion(body_.motionX, body_.motionY, body_.motionZ, body_.onGround,
+                              body_.fallDistance);
     streamer_.setPlayerVitals(vitals_.health, vitals_.hurtTime, vitals_.deathTime,
                               vitals_.attackTime, vitals_.air, vitals_.fire);
-    std::vector<item::ItemStack> stacks;
-    inventory_.save(&stacks);
-    streamer_.setPlayerInventory(stacks);
+    // **The inventory only when it changed.** The streamer copies up to forty
+    // stacks and the NBT each one preserved, and this runs every tick.
+    if (savedInventorySerial_ != inventorySerial_) {
+        savedInventorySerial_ = inventorySerial_;
+        std::vector<item::ItemStack> stacks;
+        inventory_.save(&stacks);
+        streamer_.setPlayerInventory(stacks);
+    }
 }
 
 entity::PlayerContext Game::context()
 {
+    healthBefore_ = int(vitals_.health);
     entity::PlayerContext ctx{*world(), body_, inventory_};
     ctx.drops = &entities_.drops();
     ctx.difficulty = difficulty_;
@@ -566,6 +596,8 @@ void Game::recordHarm(const entity::Harm& harm)
 {
     if (harm.landed) {
         inventoryEdited();  // armour wears
+        ++hitsTaken_;
+        damageTaken_ += healthBefore_ - int(vitals_.health);
     }
     if (harm.died) {
         diag::logPrintf("game: died");
@@ -576,12 +608,15 @@ void Game::respawn()
 {
     vitals_.respawn();
     breaker_.reset();
+    // Out of the seat they died in, which would otherwise pull them back to it.
+    (void) entities_.dismount();
     const world::LevelData& level = streamer_.level();
     body_ = entity::PlayerBody{};
     body_.setFeet(double(level.spawnX) + 0.5, double(level.spawnY) + 1.0,
                   double(level.spawnZ) + 0.5);
     body_.snapRenderPosition();
     respawnPending_ = true;
+    spawnLiftOwed_ = true;
     teleportPending_ = false;
     spawnWaitTicks_ = 0;
     sneaking_ = false;
@@ -618,36 +653,41 @@ void Game::liftIntoTheWorld()
 // saying no -- so taking it off the hand first would destroy it.
 void Game::dropHeldItem()
 {
-    tick::TickWorld* tick = world();
-    if (tick == nullptr) {
+    item::ItemStack one = inventory_.main[inventory_.selected];
+    if (one.empty()) {
         return;
     }
-    const item::ItemStack& stack = inventory_.main[inventory_.selected];
-    if (stack.empty()) {
-        return;
-    }
-    // The eye, which is what `Entity` stores as its position and what
-    // `dropPlayerItem` measures the throw from.
-    if (entities_.drops().dropFromPlayer(*tick, body_.x, body_.eyeY(), body_.z, yaw_, pitch_,
-                              item::ItemId(stack.id), 1, stack.damage)) {
+    one.count = 1;
+    if (throwStack(one)) {
         spendHeld(1);
     }
 }
 
-void Game::spill(const item::ItemStack* stacks, int count)
+bool Game::throwStack(const item::ItemStack& stack)
 {
     tick::TickWorld* tick = world();
-    if (tick == nullptr) {
-        return;
+    if (tick == nullptr || stack.empty()) {
+        return false;
     }
+    entity::ItemEntitySystem& drops = entities_.drops();
+    const u32 refusedBefore = drops.refused();
+    // The eye, which is what `Entity` stores as its position and what
+    // `dropPlayerItem` measures the throw from.
+    if (drops.dropFromPlayer(*tick, body_.x, body_.eyeY(), body_.z, yaw_, pitch_,
+                             item::ItemId(stack.id), int(stack.count), stack.damage)) {
+        return true;
+    }
+    if (drops.refused() != refusedBefore) {
+        refused_ = item::LimitedEntity::DroppedItem;
+    }
+    return false;
+}
+
+void Game::spill(const item::ItemStack* stacks, int count)
+{
     for (int i = 0; i < count; ++i) {
-        const item::ItemStack& stack = stacks[i];
-        if (stack.empty()) {
-            continue;
-        }
         // The whole stack, not one of it: closing a screen is not a throw.
-        entities_.drops().dropFromPlayer(*tick, body_.x, body_.eyeY(), body_.z, yaw_, pitch_,
-                              item::ItemId(stack.id), int(stack.count), stack.damage);
+        (void) throwStack(stacks[i]);
     }
     inventoryEdited();
 }
@@ -896,10 +936,14 @@ float Game::eyeBrightness() const
     if (tick == nullptr) {
         return 1.0f;
     }
-    const double probeY = body_.box.minY + (body_.box.maxY - body_.box.minY) * 0.66;
-    return world::lightBrightness(tick->lightValue(MathHelper::floorDouble(body_.x),
+    // Spectator has no body, so it is the camera's own cell.
+    const double probeX = spectator_ ? flyX_ : body_.x;
+    const double probeY =
+        spectator_ ? flyY_ : body_.box.minY + (body_.box.maxY - body_.box.minY) * 0.66;
+    const double probeZ = spectator_ ? flyZ_ : body_.z;
+    return world::lightBrightness(tick->lightValue(MathHelper::floorDouble(probeX),
                                                    int(MathHelper::floorDouble(probeY)),
-                                                   MathHelper::floorDouble(body_.z)));
+                                                   MathHelper::floorDouble(probeZ)));
 }
 
 int Game::insideBlockTile() const
@@ -945,6 +989,15 @@ void Game::frame(const GameInput& input, float dt, i64 nowTick, float partial)
         } else {
             lastJumpTap_ = sinceStart_;
         }
+    }
+
+    // Crouching cancels it rather than holding it back, so standing up again does not
+    // resume a run asked for a minute ago.
+    if (input.sprintGesture && creative_ && !flying_ && !sneaking_ && !dead()) {
+        sprinting_ = sprint_.update(input.moveY, sinceStart_);
+    } else {
+        sprint_.cancel();
+        sprinting_ = false;
     }
 
     if (dead() && !spectator_) {
@@ -1229,7 +1282,8 @@ void Game::editBlocks(const GameInput& input, i64 nowTick)
         } else if (host_ != nullptr) {
             host_->swing();
         }
-        diag::logPrintf("game: used item %d on %d %d %d", int(held), placeAim.x, placeAim.y, placeAim.z);
+        diag::logPrintf("game: used item %d on %d %d %d", int(held), int(placeAim.x), placeAim.y,
+                        int(placeAim.z));
         // **Creative spends nothing; Survival spends what the item's own class
         // does.** `itemTook` is what tells a placement from a door opening --
         // only the first costs the stack -- and the cost itself is the item
@@ -1598,12 +1652,16 @@ void Game::hurtPlayer(void* ctx, int amount, entity::DamageSource source, double
 // Left stick flies along the view's heading, B climbs, the right stick click dives, Y held flies faster.
 void Game::flySpectator(const GameInput& input, float dt)
 {
-    const float kSpeed = input.fast ? 30.0f : 10.0f;
+    const float kSpeed = input.fast ? flyFastSpeed_ : flySpeed_;
     const float sy = std::sin(yaw_ * kDeg), cy = std::cos(yaw_ * kDeg);
     // Forward is (-sin yaw, cos yaw); right is (-cos yaw, -sin yaw).
     flyX_ += double((-sy * input.moveY - cy * input.moveX) * kSpeed * dt);
     flyZ_ += double((cy * input.moveY - sy * input.moveX) * kSpeed * dt);
     flyY_ += double(((input.ascend ? 1.0f : 0.0f) - (input.descend ? 1.0f : 0.0f)) * kSpeed * dt);
+    // Not the world's height: a free camera may go above or below it. Only as far as
+    // a coordinate can be typed.
+    flyY_ = flyY_ < -kCameraYLimit ? -kCameraYLimit
+                                   : (flyY_ > kCameraYLimit ? kCameraYLimit : flyY_);
 }
 
 void Game::tick(const GameInput& input, int ticks)
@@ -1641,7 +1699,11 @@ void Game::tick(const GameInput& input, int ticks)
         bodyInput.forward = input.moveY;
         bodyInput.yawDegrees = yaw_;
         bodyInput.jump = input.jump;
+        // **A crouch is something done on your own feet**: there is none in a seat
+        // and none in the air, and the button that would end it is spoken for there.
+        sneaking_ = sneaking_ && !flying_ && !entities_.riding();
         bodyInput.sneak = sneaking_;
+        bodyInput.sprint = sprinting_;
         // **And then slowed, which is what this port was missing.** a1.1.2
         // scales the stick itself -- `MovementInputFromOptions` multiplies
         // `moveStrafe` and `moveForward` by 0.3 straight off the sneak key,
@@ -1681,13 +1743,16 @@ void Game::tick(const GameInput& input, int ticks)
                     spawnHolding = true;
                 } else {
                     if (respawnPending_) {
-                        liftIntoTheWorld();
+                        if (spawnLiftOwed_) {
+                            liftIntoTheWorld();
+                        }
                     } else if (body_.liftOutOfGround(*tick) > 0) {
                         // Buried at the height that was typed: drawn where the
                         // lift left them, not walked up to it.
                         body_.snapRenderPosition();
                     }
                     respawnPending_ = false;
+                    spawnLiftOwed_ = false;
                     teleportPending_ = false;
                     spawnWaitTicks_ = 0;
                 }
@@ -1697,7 +1762,19 @@ void Game::tick(const GameInput& input, int ticks)
             recordMessage_.tick();
             bool inWater = false;
             if (!spawnHolding) {
-                inWater = body_.updateWaterEntry(*tick).inWater;
+                // **`Entity.onEntityUpdate`'s splash**, at the feet and as loud as the
+                // motion the last tick left: a dive is loud and wading in is not. The
+                // spray comes off the surface of the cell the feet are in. In a boat
+                // as well, which makes its own besides.
+                const entity::WaterEntryResult wet = body_.updateWaterEntry(*tick);
+                inWater = wet.inWater;
+                if (wet.splash) {
+                    tick->playSoundAt(entity::kSplashSound, body_.x, body_.y, body_.z,
+                                      wet.volume, entity::splashPitch(pickupRand_));
+                    entity::waterEntryParticles(*tick, pickupRand_, body_.x, body_.box.minY,
+                                                body_.z, body_.width, body_.motionX,
+                                                body_.motionY, body_.motionZ);
+                }
                 entity::PlayerContext ctx = context();
                 recordHarm(vitals_.tick(ctx, inWater));
             }
@@ -1760,6 +1837,9 @@ void Game::tick(const GameInput& input, int ticks)
             }
 
             if (spawnHolding) {
+                // Held still, and the rest of the session is not: a host's guests
+                // go on walking on its screen.
+                finishPlayerTick(tick);
                 continue;
             }
             // **A guest standing where no column has arrived holds still**,
@@ -1781,6 +1861,13 @@ void Game::tick(const GameInput& input, int ticks)
             // stepped inside this loop and not beside the other pools. A rider
             // placed by one neither walks nor flies.
             if (tickVehicle(bodyInput)) {
+                // `EntityPlayer.updateRidden`: nobody walks in a seat, so the sway
+                // ends there instead of freezing where boarding caught it.
+                bobPrevWalked_ = body_.distanceWalked;
+                bobPrevAmp_ = bobAmp_;
+                bobAmp_ = 0.0f;
+                bobPrevTilt_ = bobTilt_;
+                bobTilt_ -= bobTilt_ * 0.8f;
                 tickSelfBody();
                 finishPlayerTick(tick);
                 continue;
@@ -1859,6 +1946,10 @@ void Game::tick(const GameInput& input, int ticks)
                 entity::Attacker from;
                 from.source = entity::DamageSource::World;
                 recordHarm(vitals_.attack(ctx, 1, from));
+            }
+            if (burn.fizz) {
+                tick->playSoundAt(entity::kFizzSound, body_.x, body_.y, body_.z, 0.7f,
+                                  entity::fizzPitch(pickupRand_));
             }
 
             finishPlayerTick(tick);

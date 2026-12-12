@@ -131,9 +131,12 @@ struct EntityStats {
     int peakSearches = 0;
     i32 spawned = 0;     // monsters the natural spawner placed
     i32 chunksTried = 0;
+    i32 floors = 0;      // ...and the candidate cells with a floor to stand on
     int cages = 0;
     i32 cagesFired = 0;
     i32 cagesSpawned = 0;
+    int hitsTaken = 0;   // what the player has taken this session; `Game`'s count
+    int damageTaken = 0;
 };
 
 class Entities {

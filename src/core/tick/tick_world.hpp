@@ -52,6 +52,18 @@ struct TickAccess {
     // it. Called once per changed block, after the write.
     void (*changed)(void* ctx, i32 x, int y, i32 z) = nullptr;
 
+    // Instead of `changed`, for a write that nothing draws and no light reads:
+    // the decay distance in a leaf's metadata. Saved and shared like any other,
+    // and there are tens of thousands of them while new trees settle. Null
+    // sends those to `changed` too.
+    void (*unseenChanged)(void* ctx, i32 x, int y, i32 z) = nullptr;
+
+    // Called after `changed`, and only when the cell went from opaque to
+    // see-through or back: the one kind of write that can alter what is visible
+    // through a section. Metadata never does, and neither does water moving
+    // into air -- and those are nearly every write a tick makes.
+    void (*opacityChanged)(void* ctx, i32 x, int y, i32 z) = nullptr;
+
     // Called just *before* a cell's block or metadata changes, with what it
     // held. Null in single player. A multiplayer world is `gs`, whose write
     // overrides record exactly this so an edit the server never confirms can be

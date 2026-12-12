@@ -120,6 +120,8 @@ bool WorldStreamer::open(const char* worldDir, int meshDistance, i64 nowMillis)
     tickAccess.ctx = this;
     tickAccess.column = &WorldStreamer::tickColumn;
     tickAccess.changed = &WorldStreamer::tickBlockChanged;
+    tickAccess.unseenChanged = &WorldStreamer::tickUnseenChanged;
+    tickAccess.opacityChanged = &WorldStreamer::tickOpacityChanged;
     tickAccess.demand = &WorldStreamer::tickDemand;
     tick_ = std::make_unique<tick::TickWorld>(tickAccess, level_.randomSeed);
     tick_->setTime(level_.time);
@@ -293,6 +295,17 @@ void WorldStreamer::tickBlockChanged(void* ctx, i32 x, int y, i32 z)
         }
     }
 
+    tickUnseenChanged(ctx, x, y, z);
+}
+
+// The half of a write that has nothing to do with how it looks: the save, the map
+// and whoever is being served this world.
+void WorldStreamer::tickUnseenChanged(void* ctx, i32 x, int y, i32 z)
+{
+    auto* self = static_cast<WorldStreamer*>(ctx);
+    const i32 cx = x >> 4;
+    const i32 cz = z >> 4;
+
     // **Ground held for somebody else, which the grid does not have.** One
     // lookup, and only when a served area exists at all -- see
     // `WorldStreamer::setServedAreas`.
@@ -316,10 +329,6 @@ void WorldStreamer::tickBlockChanged(void* ctx, i32 x, int y, i32 z)
         // reads this whenever it next looks rather than at the moment of the
         // write. See `blockChangeSerial`.
         cell->mapSerial = ++self->blockSerial_;
-        if (cell->maskDirty == 0) {
-            self->maskPending_.emplace_back(cx, cz);
-        }
-        cell->maskDirty = u8(cell->maskDirty | (1u << (y / world::Section::kSize)));
         // **...and the coordinate goes on the list, once.** A fluid rewrites
         // hundreds of blocks in this chunk in one tick and every one of them
         // arrives here; `ChunkQueue::push` answers the second and the
@@ -333,6 +342,24 @@ void WorldStreamer::tickBlockChanged(void* ctx, i32 x, int y, i32 z)
     // these that can be absent. See setBlockWatcher.
     if (self->blockWatcher_ != nullptr) {
         self->blockWatcher_(self->blockWatcherCtx_, x, y, z);
+    }
+}
+
+// **Not every write, and that is the point.** A recompute floods the section's 4,096
+// cells on the render thread. The trees of fresh terrain spend their first minutes
+// writing decay distances into their leaves, and fluids spend theirs settling; marking
+// a section for each of those made `refreshMasks` more than half of the streamer's
+// frame while flying over new ground, for masks that came out the same.
+void WorldStreamer::tickOpacityChanged(void* ctx, i32 x, int y, i32 z)
+{
+    auto* self = static_cast<WorldStreamer*>(ctx);
+    const i32 cx = x >> 4;
+    const i32 cz = z >> 4;
+    if (Cell* cell = self->find(cx, cz)) {
+        if (cell->maskDirty == 0) {
+            self->maskPending_.emplace_back(cx, cz);
+        }
+        cell->maskDirty = u8(cell->maskDirty | (1u << (y / world::Section::kSize)));
     }
 }
 
@@ -1637,6 +1664,7 @@ void WorldStreamer::close(i64 nowMillis, void* progressContext, SaveProgressFn p
         // before the grid it reads, for the reason given further down.
         entityPools_ = {};
         entitiesBound_ = false;
+        setColumnSinks(nullptr, nullptr, nullptr, nullptr);
         tick_.reset();
         light_.reset();
         cells_.clear();
@@ -1830,6 +1858,8 @@ void WorldStreamer::close(i64 nowMillis, void* progressContext, SaveProgressFn p
     tick_.reset();
     light_.reset();
     cells_.clear();
+    // After the last column is written, and before the stores they read can go.
+    setColumnSinks(nullptr, nullptr, nullptr, nullptr);
     finished_.clear();
     completed_.clear();
     slate_.clear();
@@ -1896,6 +1926,8 @@ bool WorldStreamer::openRemote(int meshDistance)
     tickAccess.ctx = this;
     tickAccess.column = &WorldStreamer::tickColumn;
     tickAccess.changed = &WorldStreamer::tickBlockChanged;
+    tickAccess.unseenChanged = &WorldStreamer::tickUnseenChanged;
+    tickAccess.opacityChanged = &WorldStreamer::tickOpacityChanged;
     tickAccess.beforeWrite = &WorldStreamer::recordEdit;
     // No seed reaches a client in protocol 2, and nothing random ticks here.
     tick_ = std::make_unique<tick::TickWorld>(tickAccess, 0);
@@ -3431,6 +3463,18 @@ void WorldStreamer::setPlayerVitals(i16 health, i16 hurtTime, i16 deathTime, i16
     player_.fire = fire;
 }
 
+void WorldStreamer::setPlayerMotion(double mx, double my, double mz, bool onGround,
+                                    float fallDistance)
+{
+    player_.valid = true;
+    player_.hasMotion = true;
+    player_.motion[0] = mx;
+    player_.motion[1] = my;
+    player_.motion[2] = mz;
+    player_.onGround = onGround;
+    player_.fallDistance = fallDistance;
+}
+
 void WorldStreamer::setPlayerInventory(const std::vector<item::ItemStack>& stacks)
 {
     player_.valid = true;
@@ -3704,11 +3748,16 @@ gui::ChunkState WorldStreamer::progressAt(i32 chunkX, i32 chunkZ,
             // something is owed here and it is not here yet.
             return gui::ChunkState::Owed;
         case CellState::Loaded:
-            // **Published is the honest end of the ramp.** A loaded column
-            // with a missing neighbour has no geometry and is not on the
-            // screen, so calling it done would fill the square a ring before
-            // the world the player is looking at filled in.
-            return cell.published ? gui::ChunkState::Done : gui::ChunkState::Ready;
+            // **Published is the honest end of the ramp, as far as the view
+            // goes.** A loaded column with a missing neighbour has no geometry
+            // and is not on the screen, so calling it done would fill the
+            // square before the world the player is looking at filled in.
+            // Past the render distance nothing is ever published, and being
+            // held -- ready to be ticked -- is all a column there is owed.
+            return cell.published || std::abs(chunkX - centreX_) > meshDistance_
+                           || std::abs(chunkZ - centreZ_) > meshDistance_
+                       ? gui::ChunkState::Done
+                       : gui::ChunkState::Ready;
         case CellState::Absent:
             // The edge of a finite world: nothing is owed here and nothing is
             // coming. See the note on ChunkState.

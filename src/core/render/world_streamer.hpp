@@ -380,6 +380,9 @@ public:
     void setPlayerVitals(i16 health, i16 hurtTime, i16 deathTime, i16 attackTime, i16 air,
                          i16 fire);
 
+    // How the player was moving, for the next save to write beside the position.
+    void setPlayerMotion(double mx, double my, double mz, bool onGround, float fallDistance);
+
     // What the player is carrying, for the next save to write.
     //
     // **Separate from setPlayerState, and called far less often.** That one is
@@ -1039,8 +1042,9 @@ public:
 
     // **How much of the square is finished**, counted the same way and over the
     // same cells. `total` is every cell in the square; `done` is the ones a
-    // player can see. Its own call because the bar wants the numbers without
-    // the picture -- the top screen has no framebuffer to draw a square into.
+    // player can see, or past the render distance the ones that are held. Its
+    // own call because the bar wants the numbers without the picture -- the top
+    // screen has no framebuffer to draw a square into.
     struct ProgressCount {
         int done = 0;
         int total = 0;
@@ -1048,11 +1052,27 @@ public:
     };
     ProgressCount progressWithin(i32 centreX, i32 centreZ, int radius) const;
 
+    // **How far out a new world is made before the player is let in**: the
+    // simulated area and the ring around it, whatever the render distance. The
+    // world ticks that far from the first tick, so a smaller square would leave
+    // the rest to be generated under the player's feet, and a wider view fills
+    // in while they play. Less only when the memory budget has narrowed what is
+    // held, because a column it will not admit would be waited for for ever.
+    static constexpr int kPregenRadius = tick::TickWorld::kChunkTickRadius + 1;
+    int pregenRadius() const
+    {
+        const int held = admitRadius();
+        // Inside the view the last ring held has no neighbours to mesh against,
+        // so it would never count as done.
+        const int reach = held <= meshDistance_ ? held - 1 : held;
+        return reach < kPregenRadius ? reach : kPregenRadius;
+    }
+
     // The radius columns are actually held out to: one ring wider than the
-    // render distance, because a section cannot be meshed until its eight
-    // neighbours are in memory. **It is the ceiling on anything that waits for
-    // the world to fill in** -- a cell further out than this is classified and
-    // never read, so waiting for it would never end.
+    // render distance or the simulated area, whichever is further (see
+    // `loadRadiusFor`). **It is the ceiling on anything that waits for the world
+    // to fill in** -- a cell further out than this is classified and never read,
+    // so waiting for it would never end.
     int loadRadius() const { return loadRadius_; }
 
     // **A ceiling in bytes on what the resident columns may cost**, and the
@@ -1796,7 +1816,7 @@ private:
     static int loadRadiusFor(int meshDistance, bool remote)
     {
         const int view = meshDistance + 1;
-        const int simulated = tick::TickWorld::kChunkTickRadius + 1;
+        const int simulated = kPregenRadius;
         return remote || view >= simulated ? view : simulated;
     }
 
@@ -1817,8 +1837,10 @@ private:
     static world::ChunkColumn* tickColumn(void* ctx, i32 chunkX, i32 chunkZ);
     static void tickDemand(void* ctx, i32 chunkX, i32 chunkZ, int radius);
     static void tickBlockChanged(void* ctx, i32 x, int y, i32 z);
+    static void tickUnseenChanged(void* ctx, i32 x, int y, i32 z);
+    static void tickOpacityChanged(void* ctx, i32 x, int y, i32 z);
 
-    // Recomputes the masks of the sections `tickBlockChanged` marked and hands
+    // Recomputes the masks of the sections `tickOpacityChanged` marked and hands
     // them to the renderer. Once per frame, so an explosion that changes
     // hundreds of blocks in a section pays for one flood fill.
     void refreshMasks(ChunkRenderer& renderer);

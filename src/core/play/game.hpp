@@ -26,6 +26,7 @@
 #include "core/entity/player_vitals.hpp"
 #include "core/entity/remote_walk.hpp"
 #include "core/entity/ray_trace.hpp"
+#include "core/entity/sprint_gesture.hpp"
 #include "core/item/block_breaking.hpp"
 #include "core/item/inventory.hpp"
 #include "core/render/chunk_renderer.hpp"
@@ -76,6 +77,11 @@ struct GameInput {
     bool ascend = false;         // spectator flight: up and down
     bool descend = false;
     bool fast = false;           // spectator flight: faster while held
+    // **A double tap of the stick forward sprints**, in Creative on foot and nowhere
+    // else: a1.1.2 has no sprint at all, so Survival keeps its one walk. Off unless
+    // the platform asks for it, and a frame with it off ends a sprint (a screen that
+    // has taken the stick). See core/entity/sprint_gesture.hpp.
+    bool sprintGesture = false;
 };
 
 // **A screen a block asked for**, held rather than opened. The right click
@@ -102,8 +108,13 @@ public:
     // Places the player from the level: the saved player if there is one,
     // the spawn point otherwise, and binds the drop pool to the world.
     void begin();
-    // Hands the player back to the level before the world is closed.
+    // Hands the player back to the level before the world is closed. **This object
+    // has to outlive that close**, which writes the entities out of the pools here.
     void end();
+    // Hands the level where the player is and what they carry, for whatever saves
+    // next. `tick` and `end` do it themselves; a platform that saves between two
+    // ticks (a pause menu) calls it first.
+    void saveToLevel();
 
     // Puts the player's eye at (x, y, z) facing yaw/pitch, as-is -- no lift out
     // of the ground. For the capture tool's repeatable views.
@@ -127,6 +138,13 @@ public:
     // The mouse's own gain (`GameInput::mouseTurnX/Y`), the same curve's.
     // Invert is `setLook`'s, shared by both.
     void setMouseLook(float gain) { mouseGain_ = gain; }
+    // Spectator's speed in blocks a second, and the one while `GameInput::fast` is
+    // held.
+    void setFlySpeed(float normal, float fast)
+    {
+        flySpeed_ = normal;
+        flyFastSpeed_ = fast;
+    }
     // The Graphics screen's View bobbing toggle.
     void setViewBobbing(bool on) { viewBobbing_ = on; }
 
@@ -193,7 +211,13 @@ public:
     // Refreshes the third-person body for this frame. After `tick`, before `scene`.
     void syncSelfBody(float partial);
     // The Info page's entity lines.
-    EntityStats entityStats() { return entities_.stats(); }
+    EntityStats entityStats()
+    {
+        EntityStats out = entities_.stats();
+        out.hitsTaken = hitsTaken_;
+        out.damageTaken = damageTaken_;
+        return out;
+    }
 
     // **A sign was just placed and wants a keyboard.** The store hands the index
     // back once and clears it, so this answers on the placement's frame and
@@ -315,6 +339,10 @@ public:
     // and whatever was left in the crafting grid. a1.1.2 throws both on the
     // ground (a method of another original class and `et`'s own override), so this does.
     void spill(const item::ItemStack* stacks, int count);
+    // Throws a whole stack the way the player faces. False when the pool would not
+    // hold another item -- `takeRefusal` then says so -- and the stack is still the
+    // caller's to keep: nothing here takes it out of anywhere.
+    bool throwStack(const item::ItemStack& stack);
     bool eyeInWater() const;
     // The same question with lava, which only the view asks -- see
     // core/world/view_fog.hpp.
@@ -388,7 +416,6 @@ private:
     // Every pool for every due tick, under one render bracket. See the
     // implementation for what the player half of it carries and why.
     void tickEntities(tick::TickWorld& tick, int ticks);
-    void saveToLevel();
 
     static void spawnDrop(void* ctx, double x, double y, double z, u16 item, int count);
     static void spawnStack(void* ctx, double x, double y, double z, u16 item, int count,
@@ -486,9 +513,15 @@ private:
     // is. 3DAlpha times it the same way.
     float sinceStart_ = 0.0f;
     float lastJumpTap_ = -1.0f;
+    // The sprint's double tap, read once a frame and applied to every tick the frame
+    // owes: the gesture is a clock's, the acceleration is a tick's.
+    entity::SprintGesture sprint_;
+    bool sprinting_ = false;
     int difficulty_ = 2;
     float lookGain_ = 1.0f;
     float mouseGain_ = 1.0f;
+    float flySpeed_ = 10.0f;
+    float flyFastSpeed_ = 30.0f;
 
     // **`EntityPlayer.cameraYaw`/`cameraPitch` and the previous tick's
     // `distanceWalkedModified`**, the three numbers `setupViewBobbing` reads.
@@ -508,17 +541,27 @@ private:
     net::RemotePlayer selfBody_;
     bool selfBodyReady_ = false;
     bool respawnPending_ = false;
+    // Whether that wait ends with the climb out of the ground: a new player's and a
+    // respawned one's does, a saved one's does not. See `begin`.
+    bool spawnLiftOwed_ = false;
     // `debugTeleport`'s hold: the same wait on `spawnWaitTicks_`, ended with a
     // lift out of the ground rather than to the top of the world.
     bool teleportPending_ = false;
     int spawnWaitTicks_ = 0;
     i64 lastEditTick_ = -1000;
+    // The Info page's running totals, and the health a hit started from: every one
+    // asks `context()` for its ground just before it lands.
+    int healthBefore_ = 0;
+    int hitsTaken_ = 0;
+    int damageTaken_ = 0;
     // **A hit on an entity ends the held attack.** Set when the attack button
     // lands on an entity, cleared when the button comes up: until then a held
     // button neither digs the block that was behind the target nor swings or
     // hits again. See `editBlocks`.
     bool attackLatched_ = false;
     u32 inventorySerial_ = 1;
+    // The inventory the level last took. See `saveToLevel`.
+    u32 savedInventorySerial_ = 0;
     i64 seed_ = 0;
 };
 
