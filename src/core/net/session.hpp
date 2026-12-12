@@ -161,6 +161,15 @@ public:
     // when nobody in the session can.
     bool requestTerrain(const u8* body, usize size);
 
+    // Where a guest's frames come from, which is how the link knows them. 0 when
+    // nobody has that id.
+    u16 nodeOf(u8 playerId) const;
+
+    // **Sends one guest away**, telling them why. At the end of the next
+    // `pump`'s reading rather than now, because the reason to do it usually
+    // turns up inside one: another guest's Hello.
+    void dismiss(u8 playerId, const std::string& reason);
+
     // Whether any guest is able to generate terrain for this world.
     bool anyGenerator() const;
 
@@ -194,6 +203,9 @@ private:
         // was dropped there would leave one player flying in a Survival world
         // with nothing to say so. Retried every pump until it goes.
         bool rulesOwed = false;
+        // `dismiss` was called, and why.
+        bool dismissed = false;
+        std::string dismissal;
         std::string name;
         u32 firstHeardMs = 0;
     };

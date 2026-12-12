@@ -123,7 +123,11 @@ public:
     // `Start World` was stood at 0, 1, 0, which is inside the bedrock. `pump`
     // sets the same pointer every frame afterwards; this only moves the first
     // one earlier. Cleared by `close`.
-    void bindWorld(render::WorldStreamer* world) { streamer_ = world; }
+    //
+    // **And the guests' saves are read here**, for the same reason: whoever was
+    // in the lobby is placed by `open`, out of them. From here to `close` the
+    // world asks this object for them whenever it saves.
+    void bindWorld(render::WorldStreamer* world);
 
     // **The skin this console is wearing**, for the guests -- see
     // core/net/player_skin.hpp. After `open`.
@@ -255,6 +259,12 @@ private:
     // the lobby already let in. Both roads through `open` end here.
     void startWorld(const net::link::GeneratorId& world);
 
+    // One guest into the world, on the save that is theirs.
+    void admit(u8 playerId, const std::string& name);
+
+    // `WorldStreamer::GuestSavesSource`.
+    static std::shared_ptr<const std::vector<u8>> guestSaves(void* context);
+
     void onPlayerJoined(u8 playerId, const std::string& name) override;
     void onPlayerLeft(u8 playerId, const std::string& reason) override;
     void onPose(const net::link::Pose& pose) override;
@@ -331,6 +341,9 @@ private:
     gui::ChatLog* chat_ = nullptr;
     const u8* fontWidths_ = nullptr;
     render::WorldStreamer* streamer_ = nullptr;
+    // The same world, for as long as the guests' saves are owed to it --
+    // `streamer_` is only there for the length of a `pump`.
+    render::WorldStreamer* savesWorld_ = nullptr;
     render::ChunkRenderer* chunks_ = nullptr;
     const item::Effects* effects_ = nullptr;
     entity::ItemEntitySystem* drops_ = nullptr;

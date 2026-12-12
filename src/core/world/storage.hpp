@@ -85,6 +85,12 @@ enum class OpenResult {
 
 const char* describeOpenResult(OpenResult result);
 
+// **Where a hosted world keeps its guests' saves**, in the world folder beside
+// `alpha.ini` and, like it, a plain file in both formats that no real client
+// reads. What is in it is core/net/guest_saves.hpp's business.
+inline constexpr char kGuestSavesName[] = "alpha-guests.dat";
+inline constexpr usize kMaxGuestSavesBytes = 4u << 20;
+
 // Called for each chunk found by a world scan. Returns false to stop early.
 using ChunkVisitor = bool (*)(void* context, i32 chunkX, i32 chunkZ);
 

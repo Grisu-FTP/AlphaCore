@@ -376,6 +376,30 @@ bool encodeClient(const ClientMsg& msg, std::vector<u8>* out)
     return true;
 }
 
+namespace {
+
+bool readGuest(Reader& r, GuestIdentity* out)
+{
+    if (!r.array(kSaveIdSize, out->console.bytes) || !r.boolean(&out->linked)) {
+        return false;
+    }
+    if (out->linked) {
+        if (!r.array(kSaveIdSize, out->account.bytes)
+            || !r.count(kMaxAccountConsoles, &out->consoleCount)) {
+            return false;
+        }
+        for (int i = 0; i < out->consoleCount; ++i) {
+            if (!r.array(kSaveIdSize, out->consoles[i].bytes)) {
+                return false;
+            }
+        }
+    }
+    out->known = true;
+    return true;
+}
+
+}  // namespace
+
 bool decodeServer(const u8* data, usize size, ServerMsg* out)
 {
     *out = ServerMsg();
@@ -448,7 +472,8 @@ bool decodeServer(const u8* data, usize size, ServerMsg* out)
         }
         break;
     }
-    case ServerKind::PunchNow: {
+    case ServerKind::PunchNow:
+    case ServerKind::PunchNowGuest: {
         out->kind = ServerKind::PunchNow;
         if (!r.u64v(&out->sessionId) || !r.string(kMaxName, &out->peerName)) {
             return false;
@@ -469,6 +494,9 @@ bool decodeServer(const u8* data, usize size, ServerMsg* out)
             }
         }
         if (!r.array(kTokenSize, out->punchToken) || !r.u16v(&out->windowMs)) {
+            return false;
+        }
+        if (ServerKind(kind) == ServerKind::PunchNowGuest && !readGuest(r, &out->guest)) {
             return false;
         }
         break;

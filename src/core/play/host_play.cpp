@@ -125,7 +125,7 @@ void HostPlay::startWorld(const net::link::GeneratorId& world)
     session_.players(&here);
     for (const net::link::Player& player : here) {
         if (player.playerId != net::link::kHostPlayerId) {
-            server_.addPlayer(player.playerId, player.name);
+            admit(player.playerId, player.name);
         }
     }
 }
@@ -211,8 +211,64 @@ render::WorldStreamer::TerrainSource HostPlay::terrainSource()
     return source;
 }
 
+void HostPlay::bindWorld(render::WorldStreamer* world)
+{
+    streamer_ = world;
+    savesWorld_ = nullptr;
+    // Never another world's guests, whatever this object did before.
+    server_.guestSaves() = net::GuestSaves{};
+    if (world == nullptr) {
+        return;
+    }
+    std::vector<u8> bytes;
+    switch (world->readGuestSaves(&bytes)) {
+    case render::WorldStreamer::GuestSavesRead::None:
+        break;
+    case render::WorldStreamer::GuestSavesRead::Read:
+        if (server_.guestSaves().decode(ConstByteSpan(bytes.data(), bytes.size()))) {
+            break;
+        }
+        std::printf("\x1b[33msession: the guests' saves are damaged; starting new ones"
+                    "\x1b[0m\n");
+        if (world->setAsideGuestSaves()) {
+            break;
+        }
+        return;
+    case render::WorldStreamer::GuestSavesRead::Failed:
+        // **Nothing is saved over a file that could not be read.** It may be
+        // fine, and the card may answer next time.
+        std::printf("\x1b[33msession: the guests' saves could not be read; this session's "
+                    "will not be kept\x1b[0m\n");
+        return;
+    }
+    savesWorld_ = world;
+    world->setGuestSavesSource(&HostPlay::guestSaves, this);
+}
+
+std::shared_ptr<const std::vector<u8>> HostPlay::guestSaves(void* context)
+{
+    net::WorldServer& server = static_cast<HostPlay*>(context)->server_;
+    server.rememberEverybody();
+    if (!server.guestSaves().changed()) {
+        return nullptr;
+    }
+    auto bytes = std::make_shared<std::vector<u8>>();
+    if (!server.guestSaves().encode(bytes.get())) {
+        return nullptr;
+    }
+    return bytes;
+}
+
 void HostPlay::close(const std::string& reason)
 {
+    // **Before anything can return early**: a link that died on its own leaves
+    // guests' saves behind like any other. A world that closed first has asked
+    // already and ignores this.
+    if (savesWorld_ != nullptr) {
+        savesWorld_->setGuestSaves(guestSaves(this));
+        savesWorld_->setGuestSavesSource(nullptr, nullptr);
+        savesWorld_ = nullptr;
+    }
     if (link_ == nullptr || !link_->active()) {
         return;
     }
@@ -428,9 +484,28 @@ void HostPlay::say(const std::string& text)
     }
 }
 
+void HostPlay::admit(u8 playerId, const std::string& name)
+{
+    if (!server_.isOpen()) {
+        return;  // a lobby: `startWorld` admits everybody in it
+    }
+    const net::GuestIdentity* known =
+        link_ != nullptr ? link_->guestIdentity(session_.nodeOf(playerId)) : nullptr;
+    const net::GuestIdentity who = known != nullptr ? *known : net::GuestIdentity{};
+    // **One save, one player at a time, and the newest console has it** -- a
+    // player who has picked up another console, or whose old one is still
+    // timing out. Out of the world first, so that what it was carrying is in
+    // the save before the new one is handed it.
+    while (const u8 elsewhere = server_.playerOnSaveOf(who)) {
+        server_.removePlayer(elsewhere);
+        session_.dismiss(elsewhere, "You joined this world from another console.");
+    }
+    server_.addPlayer(playerId, name, who);
+}
+
 void HostPlay::onPlayerJoined(u8 playerId, const std::string& name)
 {
-    server_.addPlayer(playerId, name);
+    admit(playerId, name);
     if (chat_ != nullptr) {
         chat_->add(fontWidths_, name + " joined the session");
     }

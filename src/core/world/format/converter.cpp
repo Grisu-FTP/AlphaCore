@@ -374,6 +374,20 @@ ConvertResult packWorld(io::FileSystem& fs, const std::string& world,
         if (!fs.readFile(join(world, entry.relative).c_str(), &bytes, kMaxStashedFileBytes)) {
             return ConvertResult::SourceUnreadable;
         }
+        if (entry.relative == kGuestSavesName) {
+            // **Carried, and deliberately not stashed.** A packed world that is
+            // hosted rewrites it, and a copy in the manifest would come back
+            // over the newer one when the world is unpacked.
+            const std::string carried = join(staging, entry.relative);
+            std::vector<u8> back;
+            if (!fs.writeFileAtomic(carried.c_str(), ConstByteSpan(bytes.data(), bytes.size()))
+                || !fs.readFile(carried.c_str(), &back, kMaxStashedFileBytes) || back != bytes) {
+                removeTree(fs, staging);
+                return ConvertResult::WriteFailed;
+            }
+            ++done;
+            continue;
+        }
         if (entry.relative == "level.dat") {
             recordUnknownVersions(&bytes);
         }
@@ -590,6 +604,11 @@ ConvertResult unpackWorld(io::FileSystem& fs, const std::string& world,
         ConstByteSpan stored;
         if (!manifest.file(entry.path, &stored) || util::crc32(stored) != entry.crc) {
             return ConvertResult::VerifyFailed;
+        }
+        // One an older build stashed. The loose file is the one that is played.
+        if (entry.path == kGuestSavesName && fs.exists(path.c_str())) {
+            ++done;
+            continue;
         }
         // A stashed file can sit in a directory of its own that nothing else
         // recreates.
@@ -818,6 +837,7 @@ void recoverConversions(io::FileSystem& fs, std::string_view savesDir)
                 for (const auto& child : inside.entries) {
                     if (!child.second && (child.first == kManifestName
                                           || child.first == kReadmeName
+                                          || child.first == kGuestSavesName
                                           || isReservedName(child.first))) {
                         continue;
                     }

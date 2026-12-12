@@ -1651,6 +1651,11 @@ void WorldStreamer::close(i64 nowMillis, void* progressContext, SaveProgressFn p
     blockWatcher_ = nullptr;
     blockWatcherCtx_ = nullptr;
     terrainSource_ = TerrainSource{};
+    // After one last question, for a host that outlives its world: on a 3DS
+    // the world is closed first and the session told afterwards.
+    collectGuestSaves();
+    guestSavesSource_ = nullptr;
+    guestSavesCtx_ = nullptr;
     serverViewRadius_ = kServerViewRadius;
 
     // **And the map, for exactly the same reason.** A survey answers on the I/O
@@ -3396,6 +3401,45 @@ void WorldStreamer::bindEntities(const entity::EntityPools& pools)
     }
 }
 
+WorldStreamer::GuestSavesRead WorldStreamer::readGuestSaves(std::vector<u8>* out)
+{
+    out->clear();
+    if (!open_ || remote_) {
+        return GuestSavesRead::None;
+    }
+    const std::string path = path_ + '/' + world::kGuestSavesName;
+    if (!fs_.exists(path.c_str())) {
+        return GuestSavesRead::None;
+    }
+    return fs_.readFile(path.c_str(), out, world::kMaxGuestSavesBytes) ? GuestSavesRead::Read
+                                                                       : GuestSavesRead::Failed;
+}
+
+bool WorldStreamer::setAsideGuestSaves()
+{
+    const std::string path = path_ + '/' + world::kGuestSavesName;
+    const std::string aside = path + ".bad";
+    // FAT will not rename over a file that is there.
+    if (fs_.exists(aside.c_str())) {
+        fs_.removeFile(aside.c_str());
+    }
+    return fs_.rename(path.c_str(), aside.c_str());
+}
+
+void WorldStreamer::setGuestSaves(std::shared_ptr<const std::vector<u8>> saves)
+{
+    if (open_ && !remote_ && saves != nullptr) {
+        player_.guestSaves = std::move(saves);
+    }
+}
+
+void WorldStreamer::collectGuestSaves()
+{
+    if (guestSavesSource_ != nullptr) {
+        setGuestSaves(guestSavesSource_(guestSavesCtx_));
+    }
+}
+
 void WorldStreamer::snapshotEntities()
 {
     if (!entitiesBound_) return;
@@ -3546,6 +3590,7 @@ void WorldStreamer::saveNow(i64 nowMillis)
         MC_SECTION("save.snapshotEntities");
         snapshotEntities();
     }
+    collectGuestSaves();
     saveSweepActive_ = true;
     saveSweepCursor_ = 0;
     saveSweepMillis_ = nowMillis;

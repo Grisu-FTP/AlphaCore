@@ -933,6 +933,38 @@ public:
         blockWatcherCtx_ = ctx;
     }
 
+    // ---- the guests' saves ----------------------------------------------
+    //
+    // The streamer carries them and does not look inside: the session knows
+    // what they are, and this is the only thing here that knows when the world
+    // is being saved and has a thread to do it on.
+
+    // What the world's `world::kGuestSavesName` holds. **Reads the card**, so
+    // this is for while a world is being opened.
+    enum class GuestSavesRead {
+        None,  // no guest has been here, which is most worlds
+        Read,
+        Failed,  // it is there and could not be read
+    };
+    GuestSavesRead readGuestSaves(std::vector<u8>* out);
+
+    // Moves a file nobody can make sense of out of the way, so that the next
+    // save does not write over it.
+    bool setAsideGuestSaves();
+
+    // **Asked at every save, before the card is written**: the new contents, or
+    // null when nothing has changed since the last answer. Main thread. Both
+    // are cleared by `close`.
+    using GuestSavesSource = std::shared_ptr<const std::vector<u8>> (*)(void* ctx);
+    void setGuestSavesSource(GuestSavesSource source, void* ctx)
+    {
+        guestSavesSource_ = source;
+        guestSavesCtx_ = ctx;
+    }
+
+    // The last word from a session that is ending before the world does.
+    void setGuestSaves(std::shared_ptr<const std::vector<u8>> saves);
+
     // **True when more columns changed than the list could hold**, so a reader
     // that must miss nothing has to fall back to looking at everything. Reading
     // it clears it: the answer to losing any number of coordinates is to
@@ -1746,6 +1778,11 @@ private:
     // See setBlockWatcher.
     BlockWatcher blockWatcher_ = nullptr;
     void* blockWatcherCtx_ = nullptr;
+
+    // See setGuestSavesSource.
+    void collectGuestSaves();
+    GuestSavesSource guestSavesSource_ = nullptr;
+    void* guestSavesCtx_ = nullptr;
 
     // How often countResidency() adds up per-column memory usage, which is the
     // expensive half of it; see countResidency().

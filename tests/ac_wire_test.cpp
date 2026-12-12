@@ -236,6 +236,24 @@ TEST(every_server_message_decodes_to_what_the_server_put_in_it)
     CHECK(msg.candidates[1].kind == CandidateKind::Reflexive);
     CHECK_EQ(int(msg.windowMs), 3000);
     CHECK_EQ(int(msg.punchToken[0]), 0x33);
+    CHECK(!msg.guest.known);
+
+    // What a host is sent: the same, and whose save the guest plays.
+    CHECK(decodes(test::kAcPunchNowGuest, sizeof(test::kAcPunchNowGuest), &msg));
+    CHECK(msg.kind == ServerKind::PunchNow);
+    CHECK_EQ(int(msg.windowMs), 3000);
+    CHECK(msg.guest.known);
+    CHECK(!msg.guest.linked);
+    CHECK_EQ(int(msg.guest.console.bytes[0]), 0x55);
+
+    CHECK(decodes(test::kAcPunchNowGuestLinked, sizeof(test::kAcPunchNowGuestLinked), &msg));
+    CHECK(msg.kind == ServerKind::PunchNow);
+    CHECK(msg.guest.known && msg.guest.linked);
+    CHECK_EQ(int(msg.guest.console.bytes[15]), 0x55);
+    CHECK_EQ(int(msg.guest.account.bytes[15]), 0x66);
+    CHECK_EQ(msg.guest.consoleCount, 2);
+    CHECK_EQ(int(msg.guest.consoles[0].bytes[0]), 0x77);
+    CHECK(msg.guest.consoles[1] == msg.guest.console);
 
     CHECK(decodes(test::kAcRelayAllocated, sizeof(test::kAcRelayAllocated), &msg));
     CHECK(msg.kind == ServerKind::RelayAllocated);
@@ -279,10 +297,13 @@ TEST(every_truncation_and_every_flipped_bit_is_refused_rather_than_read_past)
     // string length or list count to give it away.
     const u8* vectors[] = {test::kAcChallenge,      test::kAcAuthOkLinked,
                            test::kAcSessionList,    test::kAcPunchNow,
-                           test::kAcRelayAllocated, test::kAcPlaytimeAck};
+                           test::kAcRelayAllocated, test::kAcPlaytimeAck,
+                           test::kAcPunchNowGuest,  test::kAcPunchNowGuestLinked};
     const usize sizes[] = {sizeof(test::kAcChallenge),      sizeof(test::kAcAuthOkLinked),
                            sizeof(test::kAcSessionList),    sizeof(test::kAcPunchNow),
-                           sizeof(test::kAcRelayAllocated), sizeof(test::kAcPlaytimeAck)};
+                           sizeof(test::kAcRelayAllocated), sizeof(test::kAcPlaytimeAck),
+                           sizeof(test::kAcPunchNowGuest),
+                           sizeof(test::kAcPunchNowGuestLinked)};
 
     for (int v = 0; v < int(sizeof(vectors) / sizeof(vectors[0])); ++v) {
         ServerMsg msg;

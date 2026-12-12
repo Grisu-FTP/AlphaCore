@@ -339,6 +339,8 @@ void WorldServer::open(ServerWorld* world, SendFn send, void* ctx, const std::st
 
 void WorldServer::close()
 {
+    // Nobody said goodbye to these: the host is the one leaving.
+    rememberEverybody();
     oven_.stop();
     world_ = nullptr;
     localSink_ = nullptr;
@@ -384,42 +386,52 @@ int WorldServer::playerCount() const
     return n;
 }
 
-WorldServer::SavedPlayer* WorldServer::savedFor(const std::string& name)
-{
-    for (SavedPlayer& saved : saved_) {
-        if (saved.name == name) {
-            return &saved;
-        }
-    }
-    return nullptr;
-}
-
 void WorldServer::remember(const Player& player)
 {
-    if (player.name.empty()) {
-        return;
-    }
-    SavedPlayer* saved = savedFor(player.name);
-    if (saved == nullptr) {
-        saved_.push_back(SavedPlayer{});
-        saved = &saved_.back();
-        saved->name = player.name;
-    }
     // **Only a position they actually stood at.** Until the placement has gone
     // out and been echoed, the numbers here are the ones *we* chose for them,
     // and writing those back would pin somebody to the spawn point forever if
     // they joined and left again before the ground arrived.
     if (player.placed && !player.displaced) {
-        saved->x = player.x;
-        saved->feetY = player.feetY;
-        saved->z = player.z;
-        saved->yaw = player.yaw;
-        saved->pitch = player.pitch;
-        saved->placed = true;
+        guestSaves_.rememberPlace(player.saveKey, player.name, player.x, player.feetY, player.z,
+                                  player.yaw, player.pitch);
     }
 }
 
-void WorldServer::addPlayer(u8 playerId, const std::string& name)
+void WorldServer::rememberEverybody()
+{
+    for (int i = 1; i < kMaxPlayers; ++i) {
+        if (players_[i].used) {
+            remember(players_[i]);
+        }
+    }
+}
+
+u8 WorldServer::playerOnSaveOf(const GuestIdentity& who) const
+{
+    if (!who.known) {
+        return 0;
+    }
+    const GuestKey key = GuestSaves::keyFor(std::string(), who);
+    const int candidates =
+        who.linked && guestSaves_.find(key) == nullptr ? who.consoleCount : 0;
+    for (int i = 1; i < kMaxPlayers; ++i) {
+        if (!players_[i].used) {
+            continue;
+        }
+        const GuestKey& theirs = players_[i].saveKey;
+        bool same = theirs == key;
+        for (int c = 0; !same && c < candidates; ++c) {
+            same = theirs.kind == GuestKey::Kind::Console && theirs.id == who.consoles[c];
+        }
+        if (same) {
+            return players_[i].id;
+        }
+    }
+    return 0;
+}
+
+void WorldServer::addPlayer(u8 playerId, const std::string& name, const GuestIdentity& who)
 {
     if (world_ == nullptr || find(playerId) != nullptr) {
         return;
@@ -439,12 +451,14 @@ void WorldServer::addPlayer(u8 playerId, const std::string& name)
         player.entityId = playerId < kMaxPlayerEntityIds ? i32(playerId)
                                                          : nextEntityId_++;
         player.name = name;
+        player.saveKey = guestSaves_.enter(name, who);
 
         // **Where they were, or the spawn point.** This is `ServerConfiguration
         // Manager`'s answer: a player with a position on this server comes back
         // to it, and a player without one starts where the world does. See
-        // `SavedPlayer` for why the host is the one holding that.
-        if (const SavedPlayer* saved = savedFor(name)) {
+        // `guestSaves` for why the host is the one holding that.
+        const GuestSave* saved = guestSaves_.find(player.saveKey);
+        if (saved != nullptr && saved->placed) {
             player.x = saved->x;
             player.feetY = saved->feetY;
             player.z = saved->z;
@@ -636,7 +650,7 @@ void WorldServer::login(Player& player)
     // **What they were carrying when they last left.** The server's only push
     // of an inventory in this protocol is exactly this one, at login; after it
     // the client owns the pack again and pushes its own changes back.
-    if (const SavedPlayer* saved = savedFor(player.name)) {
+    if (const GuestSave* saved = guestSaves_.find(player.saveKey)) {
         if (saved->haveInventory) {
             write(player, makeInventory(kInventoryMain, saved->main.data(),
                                         int(saved->main.size())));
@@ -2642,21 +2656,10 @@ void WorldServer::onPacket(Player& player, const Packet& p)
             announce(makeWorn(player.entityId, player.worn), player.id);
         }
 
-        SavedPlayer* saved = savedFor(player.name);
-        if (saved == nullptr && !player.name.empty()) {
-            saved_.push_back(SavedPlayer{});
-            saved = &saved_.back();
-            saved->name = player.name;
-        }
-        if (saved == nullptr) {
-            break;
-        }
         if (type == kInventoryMain) {
-            saved->main = p.stacks;
-            saved->haveInventory = true;
+            guestSaves_.rememberMain(player.saveKey, player.name, p.stacks);
         } else if (type == kInventoryArmour) {
-            saved->armour = p.stacks;
-            saved->haveInventory = true;
+            guestSaves_.rememberArmour(player.saveKey, player.name, p.stacks);
         }
         // The crafting grid does not persist here, exactly as it does not
         // persist in the original.

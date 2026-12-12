@@ -523,6 +523,33 @@ TEST(an_abandoned_staging_directory_is_discarded_on_the_next_scan)
     CHECK(snapshot(fs, world) == before);
 }
 
+TEST(converting_carries_the_guests_saves_and_never_brings_back_older_ones)
+{
+    TempDir temp;
+    io::PosixFileSystem fs;
+    const std::string saves = temp.at("saves");
+    const std::string world = saves + "/World1";
+    const std::string guests = world + "/" + kGuestSavesName;
+    CHECK(fs.makeDirectories(saves.c_str()));
+    buildFolderWorld(fs, world);
+    writeText(fs, guests, "as packed");
+
+    ConvertOptions options;
+    CHECK(convertWorld(fs, world, WorldFormat::Packed, options) == ConvertResult::Ok);
+    CHECK(fs.exists(guests.c_str()));
+
+    // Hosted while it was packed, and then a power cut in an unpack.
+    writeText(fs, guests, "hosted since");
+    writeText(fs, world + "/" + kUnpackMarker, "");
+    recoverConversions(fs, saves);
+    CHECK(fs.exists(guests.c_str()));
+
+    CHECK(convertWorld(fs, world, WorldFormat::Folder, options) == ConvertResult::Ok);
+    std::vector<u8> bytes;
+    CHECK(fs.readFile(guests.c_str(), &bytes, 100));
+    CHECK_EQ(std::string(bytes.begin(), bytes.end()), std::string("hosted since"));
+}
+
 TEST(an_interrupted_unpack_rolls_back_to_the_packed_world)
 {
     TempDir temp;

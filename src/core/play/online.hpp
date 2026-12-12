@@ -156,6 +156,7 @@ public:
     void service(u32 nowMs) override;
     void notePlaying(u32 nowMs) override;
     u32 sendOverflows() const override;
+    const net::GuestIdentity* guestIdentity(u16 node) const override;
     bool send(u16 node, const u8* data, usize size) override;
     bool receive(u8* buffer, usize capacity, usize* size, u16* node) override;
 

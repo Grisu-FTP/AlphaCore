@@ -330,6 +330,11 @@ u32 Online::sendOverflows() const
     return connection_.overflows();
 }
 
+const net::GuestIdentity* Online::guestIdentity(u16 node) const
+{
+    return connection_.guestIdentity(node);
+}
+
 bool Online::send(u16 node, const u8* data, usize size)
 {
     return connection_.send(node, data, size);

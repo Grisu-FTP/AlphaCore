@@ -140,6 +140,12 @@ bool Connection::relayed(u16 node) const
     return peer != nullptr && peer->relayed;
 }
 
+const GuestIdentity* Connection::guestIdentity(u16 node) const
+{
+    const Peer* peer = peerForNode(node);
+    return peer != nullptr && peer->guest.known ? &peer->guest : nullptr;
+}
+
 void Connection::introduce(const ServerMsg& msg, u32 nowMs)
 {
     peerName_ = msg.peerName;
@@ -163,6 +169,7 @@ void Connection::introduce(const ServerMsg& msg, u32 nowMs)
     }
 
     peer->sessionId = msg.sessionId;
+    peer->guest = msg.guest;
     std::memcpy(peer->punchToken, msg.punchToken, kTokenSize);
     peer->candidateCount = 0;
     for (const Candidate& candidate : msg.candidates) {

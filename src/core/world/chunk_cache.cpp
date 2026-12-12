@@ -59,6 +59,7 @@ OpenResult ChunkCache::open(const char* worldDir, i64 nowMillis)
     inFlight_.clear();
     unreadable_.clear();
     housekeepingPending_ = false;
+    writtenGuestSaves_.reset();
     cleanBytes_ = 0;
     dirtyBytes_ = 0;
     dirtyCap_ = config_.dirtyCapBytes;
@@ -115,6 +116,7 @@ void ChunkCache::close(i64 nowMillis, const PlayerState& player)
     // level can be edited in place. storage_.close() rewrites level.dat, which
     // is what carries the position out.
     applyPlayerState(player);
+    writeGuestSaves(player);
     // close() commits in both backends, but saying so here keeps the ordering
     // explicit: everything durable before the level is written out.
     storage_.commit();
@@ -684,6 +686,20 @@ void ChunkCache::applyPlayerState(const PlayerState& player)
     // play such a world; what must not happen is inventing one for a world
     // nobody has entered, which is why `valid` gates the whole function.
     level.player.present = true;
+}
+
+// Under the storage lock, or with the thread joined: the folder is the storage's.
+void ChunkCache::writeGuestSaves(const PlayerState& player)
+{
+    if (player.guestSaves == nullptr || player.guestSaves == writtenGuestSaves_) {
+        return;
+    }
+    const std::string path = std::string(storage_.worldDir()) + '/' + kGuestSavesName;
+    // Not remembered when the card refuses it, so the next save tries again.
+    if (fs_.writeFileAtomic(path.c_str(), ConstByteSpan(player.guestSaves->data(),
+                                                        player.guestSaves->size()))) {
+        writtenGuestSaves_ = player.guestSaves;
+    }
 }
 
 void ChunkCache::requestHousekeeping(i64 nowMillis)
@@ -1306,6 +1322,7 @@ void ChunkCache::runJob(const Job& job)
             std::lock_guard<std::mutex> guard(storageLock_);
             applyPlayerState(player);
             storage_.saveLevel();
+            writeGuestSaves(player);
             // Makes every chunk written since the last one findable. Free for
             // the folder backend, three ordered writes for a packed region --
             // and doing it here rather than per chunk is what keeps packed

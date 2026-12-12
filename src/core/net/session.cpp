@@ -57,6 +57,7 @@ void HostSession::open(const std::string& worldName, const std::string& hostName
         guests_[i]->welcomed = false;
         guests_[i]->generates = false;
         guests_[i]->rulesOwed = false;
+        guests_[i]->dismissed = false;
         guests_[i]->name.clear();
         guests_[i]->peer.reset(nowMs);
     }
@@ -130,6 +131,7 @@ HostSession::Guest* HostSession::guestForNode(u16 node, u32 nowMs)
         }
         slot->node = node;
         slot->welcomed = false;
+        slot->dismissed = false;
         slot->name.clear();
         slot->firstHeardMs = nowMs;
         slot->peer.reset(nowMs);
@@ -163,7 +165,28 @@ void HostSession::drop(Guest& guest, const std::string& reason, u32 nowMs, Datag
     guest.node = 0;
     guest.welcomed = false;
     guest.rulesOwed = false;
+    guest.dismissed = false;
     guest.name.clear();
+}
+
+u16 HostSession::nodeOf(u8 playerId) const
+{
+    for (const auto& slot : guests_) {
+        if (slot && slot->welcomed && slot->playerId == playerId) {
+            return slot->node;
+        }
+    }
+    return 0;
+}
+
+void HostSession::dismiss(u8 playerId, const std::string& reason)
+{
+    for (auto& slot : guests_) {
+        if (slot && slot->welcomed && slot->playerId == playerId) {
+            slot->dismissed = true;
+            slot->dismissal = reason;
+        }
+    }
 }
 
 void HostSession::tellOthers(const Guest& about, Msg kind, const std::vector<u8>& body)
@@ -389,6 +412,10 @@ void HostSession::pump(u32 nowMs, Datagrams& datagrams)
     for (auto& slot : guests_) {
         Guest& guest = *slot;
         if (guest.node == 0) {
+            continue;
+        }
+        if (guest.dismissed) {
+            drop(guest, guest.dismissal, nowMs, datagrams);
             continue;
         }
         if (guest.peer.timedOut(nowMs)) {

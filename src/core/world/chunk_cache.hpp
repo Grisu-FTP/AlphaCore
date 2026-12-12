@@ -269,9 +269,16 @@ public:
         double motion[3] = {0.0, 0.0, 0.0};
         bool onGround = false;
         float fallDistance = 0.0f;
+
+        // **The guests' saves, whole, for `kGuestSavesName`.** Not the player's
+        // and here for the ride: they belong on the card with the level.dat of
+        // the same moment, and this is what reaches the I/O thread with it.
+        // Written once per distinct buffer, so the same one may be handed over
+        // at every save. Null is a world nobody has been a guest in.
+        std::shared_ptr<const std::vector<u8>> guestSaves;
     };
 
-    explicit ChunkCache(io::FileSystem& fs) : storage_(fs) {}
+    explicit ChunkCache(io::FileSystem& fs) : fs_(fs), storage_(fs) {}
     ~ChunkCache();
 
     ChunkCache(const ChunkCache&) = delete;
@@ -599,6 +606,7 @@ private:
     // Copies the player state into the stored level. **Storage lock held**, and
     // that is the whole reason it exists as its own function.
     void applyPlayerState(const PlayerState& player);
+    void writeGuestSaves(const PlayerState& player);
 
     // --- no lock held ---
     void runJob(const Job& job);
@@ -615,7 +623,10 @@ private:
 
     // Either backend, decided by the world that was opened. The cache never
     // learns which -- see core/world/any_storage.hpp.
+    io::FileSystem& fs_;
     AnyStorage storage_;
+    // The last `PlayerState::guestSaves` the card took.
+    std::shared_ptr<const std::vector<u8>> writtenGuestSaves_;
     Config config_;
     bool open_ = false;
 

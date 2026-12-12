@@ -23,6 +23,7 @@
 // later field is read, so two builds that disagree stop rather than misreading
 // each other.
 
+#include "core/net/guest_identity.hpp"
 #include "core/util/types.hpp"
 
 #include <string>
@@ -45,7 +46,9 @@ namespace mc::net::ac {
 // `switch:` identities, and nothing in the identity says which. The server
 // still reads a protocol-5 `Hello` (3DAlpha and AlphaU send one) and files it
 // under that namespace's first port; see core/net/ac_identity.hpp for the tags.
-inline constexpr u16 kProtocol = 6;
+// 7 added `PunchNowGuest`: a host is told whose save the guest it is being
+// introduced to plays. See core/net/guest_saves.hpp.
+inline constexpr u16 kProtocol = 7;
 
 // The first protocol whose `Hello` carries a port.
 inline constexpr u16 kPortSince = 6;
@@ -203,6 +206,9 @@ enum class ServerKind : u8 {
     SessionOpened = 0x21,
     SessionList = 0x25,
     PunchNow = 0x27,
+    // Protocol 7, and what a host is sent in `PunchNow`'s place. **Never seen in
+    // a `ServerMsg`**: it decodes as a `PunchNow` whose `guest` is known.
+    PunchNowGuest = 0x2E,
     RelayAllocated = 0x29,
     LinkCode = 0x2B,
     // Protocol 2, the answer to `Unlink`.
@@ -245,6 +251,7 @@ struct ServerMsg {
     std::vector<Candidate> candidates;
     u8 punchToken[kTokenSize] = {};
     u16 windowMs = 0;
+    GuestIdentity guest;
 
     Endpoint relay;
 

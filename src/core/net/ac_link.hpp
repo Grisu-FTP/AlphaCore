@@ -116,6 +116,10 @@ public:
     // strategy is working at all.
     bool relayed(u16 node) const;
 
+    // Whose save the console on `node` plays, as the server said when it
+    // introduced it. Null for a node nobody introduced.
+    const GuestIdentity* guestIdentity(u16 node) const;
+
     // The name the server gave the console at the other end, for the lobby.
     const std::string& peerName() const { return peerName_; }
 
@@ -144,6 +148,7 @@ private:
         u16 node = 0;
         u64 sessionId = 0;
         u8 punchToken[kTokenSize] = {};
+        GuestIdentity guest;
 
         Candidate candidates[kMaxCandidates];
         int candidateCount = 0;

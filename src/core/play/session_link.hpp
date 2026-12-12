@@ -16,6 +16,7 @@
 // the same slot. Everything above it, the handshake, the player list, the world
 // server and the terrain sharing, is unchanged and untouched by which one it is.
 
+#include "core/net/guest_identity.hpp"
 #include "core/net/link.hpp"
 #include "core/util/types.hpp"
 
@@ -56,6 +57,15 @@ public:
     // Local wireless answers by doing nothing: there is no account on the other
     // end of it to count anything for.
     virtual void notePlaying(u32 nowMs) { (void)nowMs; }
+
+    // **Who the console on `node` is, by somebody better placed to say than it
+    // is.** Null when nobody is, which is always the answer on local wireless:
+    // the server that knows is not in the room.
+    virtual const net::GuestIdentity* guestIdentity(u16 node) const
+    {
+        (void)node;
+        return nullptr;
+    }
 
     // Frames this console could not put on the wire at all. Not the same as a
     // lost frame, and worth showing separately on the debug page: this one is

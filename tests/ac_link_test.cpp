@@ -419,6 +419,32 @@ TEST(two_consoles_punch_through_a_nat_that_only_opens_for_who_it_has_written_to)
     CHECK_EQ(int(net.relayed), 0);
 }
 
+// What the server says about a guest is kept against the node its frames come
+// from, which is the only thing the session above can ask by.
+TEST(a_host_knows_whose_save_a_guest_plays_by_the_node_it_arrives_on)
+{
+    FakeNet net;
+    Console host(&net, kHostPublic, v4(192, 168, 1, 10, 7717), true, "3ds:378243453201");
+    Console guest(&net, kGuestPublic, v4(192, 168, 2, 20, 7717), false, "3ds:180388627432");
+
+    u8 token[kTokenSize];
+    std::memset(token, 0x55, sizeof(token));
+    std::vector<u8> told = punchNow(9, "Guest", kGuestPublic, token, 3000);
+    told[sizeof(kMagic)] = u8(ServerKind::PunchNowGuest);
+    told.insert(told.end(), mc::net::kSaveIdSize, 0x21);
+    told.push_back(0);
+    host.fromServer(told);
+    guest.fromServer(punchNow(9, "Host", kHostPublic, token, 3000));
+    run(&host, &guest, 100, 1000, 50);
+
+    CHECK(host.connection.connected());
+    const mc::net::GuestIdentity* who = host.connection.guestIdentity(2);
+    CHECK(who != nullptr);
+    CHECK_EQ(int(who->console.bytes[15]), 0x21);
+    CHECK(host.connection.guestIdentity(3) == nullptr);
+    CHECK(guest.connection.guestIdentity(mc::net::link::kHostNode) == nullptr);
+}
+
 // Fired one-sidedly, a punch works only on a full-cone NAT. This is what typing
 // a code with no coordination would get you, and it is why the server sends
 // `PunchNow` to both consoles from one request.

@@ -467,6 +467,7 @@ bool Client::onDatagram(const u8* data, usize size, u32 nowMs)
         event_ = Event::SessionsListed;
         return true;
 
+    case ServerKind::PunchNowGuest:  // decodes as the one below
     case ServerKind::PunchNow:
         // **Unsolicited on the host's side**, which is the whole shape of this:
         // a guest's JoinRequest produces a PunchNow at both ends at the same

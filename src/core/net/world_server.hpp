@@ -50,6 +50,7 @@
 #include "core/entity/mob.hpp"
 #include "core/entity/painting.hpp"
 #include "core/entity/primed_tnt.hpp"
+#include "core/net/guest_saves.hpp"
 #include "core/net/packet_channel.hpp"
 #include "core/net/packets.hpp"
 #include "core/net/player_sync.hpp"
@@ -333,8 +334,30 @@ public:
     // A guest finished the link handshake. Nothing is sent until the first
     // `pump` after this, so joining never happens in the middle of a frame's
     // world updates.
-    void addPlayer(u8 playerId, const std::string& name);
+    //
+    // `who` is what the server said about them, and decides which save they
+    // play: see core/net/guest_saves.hpp.
+    void addPlayer(u8 playerId, const std::string& name, const GuestIdentity& who = {});
     void removePlayer(u8 playerId);
+
+    // **Who is already playing the save `who` would be given**, or 0. Two
+    // consoles on one save would each hold the whole pack, and whichever spoke
+    // last would overwrite the other's. Never anybody known only by name: two
+    // strangers may share one of those.
+    //
+    // A console that was linked while it was playing counts too, if its own
+    // save is one the account is about to start from.
+    u8 playerOnSaveOf(const GuestIdentity& who) const;
+
+    // **What the host remembers about its guests between visits.** Leaving and
+    // rejoining puts them back where they were with what they were carrying;
+    // somebody the host has never seen starts at the world's spawn point with
+    // an empty pack, which is what a fresh player in a1.1.2 gets. Loading and
+    // saving it is the owner's; `rememberEverybody` first brings it up to date
+    // with the guests who are still here.
+    GuestSaves& guestSaves() { return guestSaves_; }
+    void rememberEverybody();
+
     int playerCount() const;
 
     // Bytes from one guest's stream, in order.
@@ -427,29 +450,6 @@ private:
         i32 chunkZ = 0;
     };
 
-    // **What the host remembers about somebody between visits**, keyed by the
-    // name they joined under.
-    //
-    // A guest has no `level.dat` here -- their world is on the other console --
-    // so this is the whole of their save, and it lives as long as the session
-    // does. Leaving and rejoining puts them back where they were with what
-    // they were carrying; a console the host has never seen starts at the
-    // world's spawn point with an empty pack, which is what a fresh player in
-    // a1.1.2 gets.
-    struct SavedPlayer {
-        std::string name;
-        double x = 0.0, feetY = 0.0, z = 0.0;
-        float yaw = 0.0f, pitch = 0.0f;
-        bool placed = false;
-        // a1.1.2's multiplayer inventory is the *client's*: it pushes all three
-        // arrays every twentieth tick and the server adopts them (see
-        // core/net/player_sync.hpp). So this is a copy of what they last said,
-        // handed back at their next login.
-        bool haveInventory = false;
-        std::vector<WireStack> main;
-        std::vector<WireStack> armour;
-    };
-
 public:
     // **Somebody was put somewhere other than where they should have been**,
     // because the host had no world loaded there. For a line on the screen;
@@ -487,6 +487,8 @@ private:
         u8 id = 0;
         i32 entityId = 0;
         std::string name;
+        // Which of `guestSaves_` is theirs.
+        GuestKey saveKey;
 
         // The wire's own idea of where they are: feet, and the eye above it.
         double x = 0.0, feetY = 0.0, eyeY = 0.0, z = 0.0;
@@ -685,7 +687,6 @@ private:
     void placeStragglers();
 
     // What the host remembers about a name, and the two halves of keeping it.
-    SavedPlayer* savedFor(const std::string& name);
     void remember(const Player& player);
     void onPacket(Player& player, const Packet& packet);
 
@@ -772,7 +773,7 @@ private:
     };
     std::vector<KnownFaller> knownFallers_;
 
-    std::vector<SavedPlayer> saved_;
+    GuestSaves guestSaves_;
 
     i64 nowMs_ = 0;
     i64 lastTimeMs_ = 0;
