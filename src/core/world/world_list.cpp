@@ -176,6 +176,26 @@ bool sanitizeWorldName(std::string_view typed, std::string* out)
     return util::sanitizeFatName(typed, out);
 }
 
+RenameResult renameWorld(io::FileSystem& fs, std::string_view savesDir, std::string_view name,
+                         std::string* worldDir)
+{
+    const std::string target = worldPath(savesDir, name);
+    if (target == *worldDir) {
+        return RenameResult::Same;
+    }
+    if (name.empty() || detectFormat(fs, *worldDir) == WorldFormat::Unknown) {
+        return RenameResult::Failed;
+    }
+    if (fs.exists(target.c_str())) {
+        return RenameResult::Taken;
+    }
+    if (!fs.rename(worldDir->c_str(), target.c_str())) {
+        return RenameResult::Failed;
+    }
+    *worldDir = target;
+    return RenameResult::Renamed;
+}
+
 bool deleteWorld(io::FileSystem& fs, std::string_view worldDir)
 {
     const std::string path(worldDir);

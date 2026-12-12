@@ -93,6 +93,16 @@ void fillQuad(const Surface& surface, const Quad& q, int loX, int loY, int hiX, 
 
 }  // namespace
 
+DollPose poseTowards(float dx, float dy)
+{
+    DollPose pose;
+    pose.bodyYaw = std::atan(dx / 40.0f) * 20.0f;
+    pose.headYaw = pose.bodyYaw;
+    pose.headPitch = std::atan(dy / 40.0f) * 20.0f;
+    pose.tilt = -pose.headPitch;
+    return pose;
+}
+
 void drawPlayerDoll(const Surface& surface, int footX, int footY, float pixelsPerBlock,
                     int clipX, int clipY, int clipW, int clipH, const DollSheets& sheets,
                     const DollPose& pose)

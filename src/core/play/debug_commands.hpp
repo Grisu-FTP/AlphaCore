@@ -6,9 +6,14 @@
 // applies them (`debugSetTimeOfDay`, `debugTeleport`); the port's menu draws
 // the rows. Nothing here is a1.1.2's -- the jar has no commands at all.
 
+#include "core/entity/mob.hpp"
 #include "core/util/types.hpp"
 
 #include <string_view>
+
+namespace mc::play {
+class Game;
+}
 
 namespace mc::play::debug {
 
@@ -44,5 +49,19 @@ bool parseTeleport(std::string_view text, TeleportTarget* out);
 // where doubles stop resolving a block, and keeps a typo of an extra digit or
 // six from putting the player somewhere nothing can be generated.
 inline constexpr double kTeleportLimit = 30000000.0;
+
+// **What a debug row wants done to the world.** The menu that draws the rows has
+// no `Game`, so it fills one of these in and its port hands it to `apply`.
+struct Command {
+    enum class Kind { None, SpawnMob, Teleport, SetTime };
+    Kind kind = Kind::None;
+    entity::MobType mob = entity::MobType::Pig;  // SpawnMob
+    TeleportTarget target;                       // Teleport
+    i64 timeOfDay = 0;                           // SetTime
+};
+
+// False when the world would not have it: no room for another mob, or a world
+// played through a server, where none of these are this console's to decide.
+bool apply(Game& game, const Command& command);
 
 }  // namespace mc::play::debug

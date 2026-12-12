@@ -1,6 +1,9 @@
 #include "core/texture/splash_text.hpp"
 
 #include "core/texture/atlas_image.hpp"
+#include "core/util/java_random.hpp"
+
+#include <cmath>
 
 namespace mc::texture {
 
@@ -40,6 +43,22 @@ void loadPackSplashes(io::FileSystem& fs, std::string_view packPath,
     }
     parseSplashes(std::string_view(reinterpret_cast<const char*>(bytes.data()), bytes.size()),
                   out);
+}
+
+const std::string* pickSplash(const std::vector<std::string>& splashes, i64 seed)
+{
+    if (splashes.empty()) {
+        return nullptr;
+    }
+    JavaRandom random(seed);
+    return &splashes[usize(random.nextInt(i32(splashes.size())))];
+}
+
+float splashScale(i64 milliseconds, int textWidth)
+{
+    const float turn = float(milliseconds % 1000) / 1000.0f * 6.2831853f;
+    const float pulse = 1.8f - std::fabs(std::sin(turn) * 0.1f);
+    return pulse * 100.0f / float(textWidth + 32);
 }
 
 }  // namespace mc::texture

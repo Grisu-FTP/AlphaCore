@@ -80,6 +80,21 @@ std::string defaultWorldName(const std::vector<WorldEntry>& existing);
 // silently inventing a name.
 bool sanitizeWorldName(std::string_view typed, std::string* out);
 
+// What `renameWorld` did.
+enum class RenameResult {
+    Renamed,
+    Same,    // already called that
+    Taken,   // a world, or anything else, has the name
+    Failed,  // the card would not, or the directory is not a world
+};
+
+// Gives a world another name, which is another directory name: `name` is made
+// safe by the caller (`sanitizeWorldName`). `worldDir` becomes the new path when
+// it was renamed. **Nothing may have the world open**, and a background read of
+// it must have been stopped first.
+RenameResult renameWorld(io::FileSystem& fs, std::string_view savesDir, std::string_view name,
+                         std::string* worldDir);
+
 // Deletes a world directory and everything under it.
 //
 // **Refuses anything that is not a world.** The path must hold a level.dat, so

@@ -2,8 +2,8 @@
 
 // Where the player's eye is this frame and which way it looks, as the session
 // hands it to a renderer and to the network: plain numbers, no matrices. A
-// platform's renderer turns it into a view (the Switch's and the Wii U's
-// `view.hpp`); `HostPlay` and `NetPlay` read its position and angles.
+// platform's renderer turns it into a view (`view_matrix.hpp`, or
+// its own); `HostPlay` and `NetPlay` read its position and angles.
 //
 // **Angles are a1.1.2 degrees**: yaw 0 looks along +z and grows clockwise seen
 // from above, pitch is positive looking down -- the numbers protocol 2 carries

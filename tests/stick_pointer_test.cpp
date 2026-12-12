@@ -94,3 +94,37 @@ TEST(a_resting_stick_inside_the_deadzone_does_nothing)
         CHECK(!r.moved);
     }
 }
+
+TEST(easing_off_a_firm_tilt_does_not_snap_to_a_slot)
+{
+    StickPointer p;
+    for (int i = 0; i < 30; ++i) {
+        CHECK(tickOnce(p, 1.0f, 0.0f).moved);
+    }
+    // Back through the light range on the way to rest: the pointer stays put.
+    const float x = p.x();
+    for (int i = 0; i < 30; ++i) {
+        const StickPointer::Result r = tickOnce(p, 0.2f, 0.0f);
+        CHECK_EQ(r.stepX, 0);
+        CHECK(!r.moved);
+    }
+    CHECK_EQ(tickOnce(p, 0.0f, 0.0f).stepX, 0);
+    CHECK(p.x() == x);
+}
+
+TEST(a_screen_can_set_its_own_speed_and_deadzone)
+{
+    StickPointer slow, fast;
+    PointerFeel feel;
+    feel.baseSpeed = 10.0f;
+    feel.rampSpeed = 0.0f;
+    feel.deadzone = 0.0f;
+    slow.tick(1.0f, 0.0f, 0.5f, 0.0f, 0.0f, 320.0f, 240.0f, feel);
+    fast.tick(1.0f, 0.0f, 0.5f, 0.0f, 0.0f, 320.0f, 240.0f);
+    CHECK(slow.x() == 5.0f);
+    CHECK(fast.x() > slow.x());
+    // With no deadzone left to take out, the slightest tilt is a flick.
+    StickPointer light;
+    light.tick(0.02f, 0.0f, kDt, 0.0f, 0.0f, 320.0f, 240.0f, feel);
+    CHECK_EQ(light.tick(0.0f, 0.0f, kDt, 0.0f, 0.0f, 320.0f, 240.0f, feel).stepX, 1);
+}

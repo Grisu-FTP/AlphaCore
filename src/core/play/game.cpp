@@ -737,7 +737,7 @@ Camera Game::camera(float partial) const
     if (!spectator_) {
         if (!vitals_.alive()) {
             // The slow roll onto the ground, which is its own turn and not
-            // steered by `attackedAtYaw`. Negated here because view.hpp's
+            // steered by `attackedAtYaw`. Negated here because view_matrix.hpp's
             // helper rolls the other way; it starts at exactly zero, since
             // 8000 / 200 is 40.
             const float f = float(vitals_.deathTime) + partial;

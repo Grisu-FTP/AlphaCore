@@ -2,6 +2,8 @@
 
 #include "core/play/debug_commands.hpp"
 
+#include "core/play/game.hpp"
+
 #include <cmath>
 #include <cstdlib>
 #include <cstring>
@@ -69,6 +71,21 @@ bool parseTeleport(std::string_view text, TeleportTarget* out)
     out->y = values[1];
     out->z = values[2] + (whole[2] ? 0.5 : 0.0);
     return true;
+}
+
+bool apply(Game& game, const Command& command)
+{
+    switch (command.kind) {
+    case Command::Kind::SpawnMob:
+        return game.debugSpawnMob(command.mob);
+    case Command::Kind::Teleport:
+        return game.debugTeleport(command.target.x, command.target.y, command.target.z);
+    case Command::Kind::SetTime:
+        return game.debugSetTimeOfDay(command.timeOfDay);
+    case Command::Kind::None:
+        break;
+    }
+    return false;
 }
 
 }  // namespace mc::play::debug

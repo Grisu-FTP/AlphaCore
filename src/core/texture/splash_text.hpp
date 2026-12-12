@@ -34,4 +34,14 @@ void parseSplashes(std::string_view text, std::vector<std::string>* out);
 void loadPackSplashes(io::FileSystem& fs, std::string_view packPath,
                       std::vector<std::string>* out);
 
+// One of `splashes` at random, for whatever `seed` the platform has (a clock), or
+// null when there are none. The client picks one each time the title opens.
+const std::string* pickSplash(const std::vector<std::string>& splashes, i64 seed);
+
+// The size `GuiMainMenu` draws the splash at: it pulses once a second between 1.7
+// and 1.8 times the scale that fits `textWidth` pixels into 100 + 32.
+float splashScale(i64 milliseconds, int textWidth);
+inline constexpr float kSplashDegrees = -20.0f;
+inline constexpr u32 kSplashColour = 0xFFFFFF00u;
+
 }  // namespace mc::texture

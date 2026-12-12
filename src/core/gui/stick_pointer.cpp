@@ -34,10 +34,11 @@ void StickPointer::reset()
 }
 
 StickPointer::Result StickPointer::tick(float stickX, float stickY, float dt, float minX,
-                                        float minY, float width, float height)
+                                        float minY, float width, float height,
+                                        const PointerFeel& feel)
 {
     float length = std::sqrt(stickX * stickX + stickY * stickY);
-    if (length < kPointerDeadzone) {
+    if (length <= 0.0f || length < feel.deadzone) {
         // Let go. A flick that never got firm and was quick is one step.
         Result result;
         if (active_ && peak_ < kPointerSnapTilt && held_ < kPointerSnapHold) {
@@ -60,8 +61,10 @@ StickPointer::Result StickPointer::tick(float stickX, float stickY, float dt, fl
     }
     if (length < kPointerSnapTilt) {
         // A light tilt held on: steps repeat, and the pointer stays where the last
-        // step put it. Before the hold is up it may still turn out to be a flick.
-        if (held_ >= kPointerSnapHold) {
+        // step put it. Before the hold is up it may still turn out to be a flick. A
+        // tilt that was firm and is easing off is neither: stepping there would snap
+        // the pointer away from where the player just put it.
+        if (peak_ < kPointerSnapTilt && held_ >= kPointerSnapHold) {
             repeat_ -= dt;
             if (repeat_ <= 0.0f) {
                 repeat_ = kPointerSnapRepeat;
@@ -73,7 +76,7 @@ StickPointer::Result StickPointer::tick(float stickX, float stickY, float dt, fl
     // Firm: the pointer moves freely, from wherever it is.
     shown_ = true;
     const float magnitude = length < 1.0f ? length : 1.0f;
-    const float step = (kPointerBaseSpeed + kPointerRampSpeed * magnitude) * dt / length;
+    const float step = (feel.baseSpeed + feel.rampSpeed * magnitude) * dt / length;
     x_ += stickX * step;
     y_ += stickY * step;
     x_ = x_ < minX ? minX : (x_ > minX + width ? minX + width : x_);

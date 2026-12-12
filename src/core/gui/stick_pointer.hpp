@@ -24,6 +24,14 @@ inline constexpr float kPointerRampSpeed = 170.0f;
 // Inside this much of a full tilt the stick reads as centred. Sticks rest off centre.
 inline constexpr float kPointerDeadzone = 0.1f;
 
+// How one screen's pointer moves. The defaults are the numbers above.
+struct PointerFeel {
+    float baseSpeed = kPointerBaseSpeed;
+    float rampSpeed = kPointerRampSpeed;
+    // Zero for a caller whose stick already had its deadzone taken out.
+    float deadzone = kPointerDeadzone;
+};
+
 class StickPointer {
 public:
     struct Result {
@@ -37,7 +45,7 @@ public:
     // `stickX` right and `stickY` down, each -1..1 before the deadzone. The pointer
     // stays inside `0..width` by `0..height` from (`minX`, `minY`).
     Result tick(float stickX, float stickY, float dt, float minX, float minY, float width,
-                float height);
+                float height, const PointerFeel& feel = PointerFeel{});
 
     float x() const { return x_; }
     float y() const { return y_; }

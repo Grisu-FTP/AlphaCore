@@ -499,7 +499,7 @@ private:
     bool invertLook_ = false;
     double flyX_ = 0.0, flyY_ = 0.0, flyZ_ = 0.0;  // the spectator's eye
 
-    float yaw_ = 0.0f;     // degrees, a1.1.2's convention -- see view.hpp
+    float yaw_ = 0.0f;     // degrees, a1.1.2's convention -- see view_matrix.hpp
     float pitch_ = 0.0f;
     bool sneaking_ = false;
     ViewMode view_ = ViewMode::FirstPerson;

@@ -55,6 +55,7 @@
 #include "core/entity/rider.hpp"
 #include "core/item/use.hpp"
 #include "core/net/entities.hpp"
+#include "core/render/shadow_mesh.hpp"
 #include "core/render/world_streamer.hpp"
 #include "core/tick/tick_world.hpp"
 #include "core/util/aabb.hpp"
@@ -99,6 +100,21 @@ struct EntityScene {
     // is a scene with no world open, and then nothing is drawn at all.
     const tick::TickWorld* world = nullptr;
 };
+
+// The shadow casters of a scene, in the shape core/render/shadow_mesh.hpp takes.
+inline render::ShadowScene shadowCasters(const EntityScene& scene)
+{
+    render::ShadowScene casters;
+    casters.mobs = scene.mobs;
+    casters.items = scene.items;
+    casters.fallingBlocks = scene.fallingBlocks;
+    casters.primedTnt = scene.primedTnt;
+    casters.boats = scene.boats;
+    casters.minecarts = scene.minecarts;
+    casters.players = scene.players;
+    casters.self = scene.self;
+    return casters;
+}
 
 // **What the counters say**, for the Info page: the same numbers 3DAlpha's
 // `Overlay::MobStats` carries, plus the two spawners'. All totals over the

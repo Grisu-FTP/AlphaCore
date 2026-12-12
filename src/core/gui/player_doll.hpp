@@ -36,6 +36,12 @@ struct DollPose {
     int armour[4] = {-1, -1, -1, -1};
 };
 
+// **`GuiInventory`'s mouse-follow**: the pose for a pointer `dx` right of and `dy`
+// below the figure's eyes, in GUI pixels. The body turns `atan(dx / 40) * 20`
+// degrees towards it and the head as far again, the head tips `atan(dy / 40) * 20`
+// and the whole figure tips the same amount back.
+DollPose poseTowards(float dx, float dy);
+
 // The two sheets it samples, borrowed: the 256 x 256 entity sheet, with the player's
 // skin on its own page, and the armour sheet. A null `entity` draws nothing, and a
 // null `armour` draws the player without what they are wearing.

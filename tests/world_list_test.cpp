@@ -207,6 +207,33 @@ TEST(deleting_a_world_removes_its_whole_tree)
     CHECK(worlds.empty());
 }
 
+TEST(renaming_a_world_moves_its_folder_and_never_lands_on_another)
+{
+    TempDir dir;
+    io::PosixFileSystem fs;
+    const std::string saves = dir.at("saves");
+    createWorld(fs, saves + "/World1", 7, 100);
+    createWorld(fs, saves + "/World2", 8, 200);
+
+    std::string path = world::worldPath(saves, "World1");
+    CHECK(world::renameWorld(fs, saves, "World1", &path) == world::RenameResult::Same);
+    CHECK(world::renameWorld(fs, saves, "World2", &path) == world::RenameResult::Taken);
+    CHECK(world::renameWorld(fs, saves, "", &path) == world::RenameResult::Failed);
+    CHECK_EQ(path, world::worldPath(saves, "World1"));
+
+    CHECK(world::renameWorld(fs, saves, "Home", &path) == world::RenameResult::Renamed);
+    CHECK_EQ(path, world::worldPath(saves, "Home"));
+    std::vector<WorldEntry> list;
+    world::listWorlds(fs, saves, &list);
+    CHECK_EQ(list.size(), usize(2));
+    CHECK_EQ(list[1].name, std::string("Home"));
+    CHECK_EQ(list[1].seed, i64(7));
+
+    // Nothing there any more, so nothing to give a name to.
+    std::string gone = world::worldPath(saves, "World1");
+    CHECK(world::renameWorld(fs, saves, "Other", &gone) == world::RenameResult::Failed);
+}
+
 TEST(delete_refuses_anything_that_is_not_a_world)
 {
     TempDir temp;
