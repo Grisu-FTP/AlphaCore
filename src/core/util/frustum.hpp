@@ -53,7 +53,7 @@ public:
 
     // The planes can also be handed over directly, which is what a platform
     // that already has them should do rather than round-tripping a matrix.
-    void setPlane(int index, const Plane& plane) { planes_[index] = plane; }
+    void setPlane(int index, const Plane& plane);
     const Plane& plane(int index) const { return planes_[index]; }
 
     // **Which chunk the planes are measured from.** The renderer builds its
@@ -84,10 +84,20 @@ public:
     // planes built in world coordinates culls to the nearest block or two.
     // Both chunk coordinates are bounded by the world limit of +-2,000,000
     // chunks, so the difference cannot overflow.
+    //
+    // **It does not go through testBox.** Every section is the same cube, so
+    // which of its corners reaches furthest along a plane is a fact about the
+    // plane and is worked out once when the plane is set: `sectionReach_` is the
+    // plane's `d` with that corner's offset already added. What is left is one
+    // dot product with the section's own corner and one compare per plane, where
+    // picking the corner each time was three compares more.
     bool testSection(i32 chunkX, int sectionY, i32 chunkZ) const;
 
 private:
+    void updateSectionReach(int index);
+
     Plane planes_[kPlaneCount];
+    float sectionReach_[kPlaneCount] = {};
     i32 originChunkX_ = 0;
     i32 originChunkZ_ = 0;
 };

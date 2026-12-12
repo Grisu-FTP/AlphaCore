@@ -54,13 +54,16 @@ public:
     // zeroed lookup table is a silent wrong answer, not a crash, and the next
     // generator added would have hit it too.
     //
-    // The cost is one predictable branch against a `bool` per lookup, against
-    // four lookups per cave step. Measured against the risk, that is free.
+    // **The table pointer is the flag, and the test is inline.** It used to be
+    // this function that was called, and a call that saves six registers to
+    // find out there is nothing to do is not free: a generated column takes
+    // about 11,000 sines. `ensureBuilt` publishes the pointer last, after the
+    // table is filled, because a non-null pointer is now the promise that it is.
     //
     // **Not thread-safe, and it does not need to be**: `ChunkProvider`'s
     // constructor calls it, and that runs on whatever thread builds the
     // generator -- before the chunk worker exists. Every later call is a read
-    // of a flag that was already true. Leaving it to be built lazily by the
+    // of a pointer that was already set. Leaving it to be built lazily by the
     // worker would be a write racing the main thread's reads the first time
     // anything else wanted a sine.
     static void ensureBuilt();
@@ -76,8 +79,7 @@ public:
     // turns into a read outside the array, so it is not left to chance.
     static float sin(float value)
     {
-        ensureBuilt();
-        return table_[u32(javaToInt(value * kRadiansToIndex)) & 65535u];
+        return builtTable()[u32(javaToInt(value * kRadiansToIndex)) & 65535u];
     }
 
     // a method of another original class. Cosine is the same table a quarter turn along, and 16384 is
@@ -85,8 +87,7 @@ public:
     // as shifting the index afterwards.
     static float cos(float value)
     {
-        ensureBuilt();
-        return table_[u32(javaToInt(value * kRadiansToIndex + 16384.0f)) & 65535u];
+        return builtTable()[u32(javaToInt(value * kRadiansToIndex + 16384.0f)) & 65535u];
     }
 
     // a method of another original class, floor_double. A truncation plus a conditional decrement, not
@@ -112,8 +113,14 @@ public:
     static const float* table();
 
 private:
-    static float* table_;
-    static bool built_;
+    static const float* builtTable()
+    {
+        const float* built = table_;
+        return built != nullptr ? built : table();
+    }
+
+    // Null until the table is complete.
+    static const float* table_;
 };
 
 }  // namespace mc

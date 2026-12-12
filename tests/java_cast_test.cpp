@@ -97,3 +97,18 @@ TEST(the_float_overload_saturates_on_representable_bounds)
     CHECK_EQ(javaToInt(2147483520.0f), 2147483520);
     CHECK_EQ(javaToInt(-2.5f), -2);
 }
+
+// The float guard has bounds of its own, and 2^31 and its neighbours are the
+// only floats it can get wrong.
+TEST(java_narrowing_of_a_float_clamps_at_its_own_bounds)
+{
+    CHECK_EQ(javaToInt(std::numeric_limits<float>::quiet_NaN()), 0);
+    CHECK_EQ(javaToInt(std::numeric_limits<float>::infinity()), kIntMax);
+    CHECK_EQ(javaToInt(-std::numeric_limits<float>::infinity()), kIntMin);
+    CHECK_EQ(javaToInt(2147483648.0f), kIntMax);
+    CHECK_EQ(javaToInt(-2147483648.0f), kIntMin);
+    CHECK_EQ(javaToInt(std::nextafter(2147483648.0f, 0.0f)), 2147483520);
+    CHECK_EQ(javaToInt(std::nextafter(-2147483648.0f, 0.0f)), -2147483520);
+    CHECK_EQ(javaToInt(std::nextafter(-2147483648.0f, -3e9f)), kIntMin);
+    CHECK_EQ(javaToInt(-2.5f), -2);
+}

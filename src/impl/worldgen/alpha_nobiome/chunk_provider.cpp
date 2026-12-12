@@ -60,8 +60,8 @@ ChunkProvider::ChunkProvider(i64 seed, GeneratorOptions options)
     // **Before anything can be on another thread.** MathHelper's table is one
     // 256 KB allocation built once, and building it lazily from the first sine
     // would put that write on the chunk worker while the main thread might be
-    // reading the same flag. Doing it here means every later call finds it
-    // already true. See math_helper.hpp.
+    // reading the same pointer. Doing it here means every later call finds it
+    // already set. See math_helper.hpp.
     MathHelper::ensureBuilt();
 
 }
@@ -352,8 +352,15 @@ void ChunkProvider::replaceBlocksForBiome(i32 chunkX, i32 chunkZ, u8* blocks)
                 // the outcome, and it is the reason bedrock has a ragged
                 // underside. Hoisting it out of the loop or guarding it with a
                 // `y < 5` test would be the obvious optimisation and would
-                // desynchronise every column after the first.
-                const bool bedrockRoll = y <= random_.nextInt(6) - 1;
+                // desynchronise every column after the first. What the test
+                // *can* save is the answer: from y = 5 up no roll reaches, so
+                // the draw is made and its remainder is never worked out.
+                bool bedrockRoll = false;
+                if (y < 5) {
+                    bedrockRoll = y <= random_.nextInt(6) - 1;
+                } else {
+                    random_.nextInt(6);
+                }
                 // **The draw above is unconditional and stays unconditional.**
                 // `fixBedrockHole` only widens what counts as bedrock, at
                 // y = 0 and nowhere else: the roll comes back 0 one time in

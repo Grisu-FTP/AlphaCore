@@ -312,3 +312,40 @@ TEST(planes_come_back_normalised)
         CHECK(std::fabs(length - 1.0f) < 1e-5f);
     }
 }
+
+// `testSection` folds the corner into the plane and `testBox` picks it per box.
+// They have to be the same question, near the origin and around a moved one.
+TEST(a_section_is_culled_exactly_when_its_box_is)
+{
+    u32 state = 7;
+    const auto next = [&state] {
+        state = state * 1103515245u + 12345u;
+        return float((state >> 8) & 0xFFFF) / 32768.0f - 1.0f;
+    };
+
+    int kept = 0;
+    int culled = 0;
+    for (int trial = 0; trial < 400; ++trial) {
+        Frustum f;
+        f.setOrigin(-784426, 12);
+        for (int i = 0; i < Frustum::kPlaneCount; ++i) {
+            // One plane in four lies along an axis, where two normals are zero.
+            const float nx = next();
+            const float ny = trial % 4 == 0 ? 0.0f : next();
+            const float nz = trial % 4 == 0 ? 0.0f : next();
+            f.setPlane(i, Plane{nx, ny, nz, next() * 60.0f + 50.0f});
+        }
+        for (int z = -4; z <= 4; ++z) {
+            for (int x = -4; x <= 4; ++x) {
+                const int y = (x + z + 8) % 8;
+                const Vec3 min{float(x * 16), float(y * 16), float(z * 16)};
+                const Vec3 max{min.x + 16.0f, min.y + 16.0f, min.z + 16.0f};
+                const bool visible = f.testBox(min, max);
+                CHECK_EQ(f.testSection(-784426 + x, y, 12 + z), visible);
+                ++(visible ? kept : culled);
+            }
+        }
+    }
+    CHECK(kept > 1000);
+    CHECK(culled > 1000);
+}

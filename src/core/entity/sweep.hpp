@@ -51,6 +51,31 @@ struct BlockRange {
 
 BlockRange sweepRange(const AABB& swept);
 
+// The block half of the list `World.getCollidingBoundingBoxes` returns: every
+// box in the swept volume that the move could touch, gathered once before any
+// axis moves and then folded over three times, as the original does it.
+//
+// **It has a fixed size because it lives on the stack**, and a 3DS frame is
+// capped at 8 KB: 24 boxes are 1,152 bytes. A walking body needs about six. A
+// very fast one can sweep a volume with more than that, and then `count` says
+// so and `clipAxis` walks the blocks itself, which gives the same answer.
+struct SolidBlocks {
+    static constexpr int kCapacity = 24;
+    static constexpr int kTooMany = -1;
+
+    BlockRange range;
+    int count = 0;
+    // A union so that an unused box is not zeroed: one of these is made for
+    // every entity that moves, every tick.
+    union {
+        AABB boxes[kCapacity];
+    };
+
+    SolidBlocks() {}
+};
+
+SolidBlocks gatherSolidBlocks(const tick::TickWorld& world, const AABB& swept);
+
 // `AxisAlignedBB.calculateXOffset` and its two siblings. The receiver is the
 // **block's** box and `mover` is the entity's, which is the way round the
 // original calls them and the easiest thing here to invert by accident.
@@ -79,9 +104,9 @@ struct Mover {
 };
 
 // One axis of the sweep: the largest part of `delta` the mover can take before
-// something in `range` stops it -- blocks, and then the entities in the same
+// something in `solid` stops it -- blocks, and then the entities in the same
 // list.
-double clipAxis(const tick::TickWorld& world, const BlockRange& range,
+double clipAxis(const tick::TickWorld& world, const SolidBlocks& solid,
                 const AABB& mover, int axis, double delta, const Mover& who = Mover{});
 
 }  // namespace mc::entity

@@ -489,12 +489,12 @@ void BoatSystem::tick(const tick::TickWorld& world, const VehicleRider& rider)
         // and the player in front of it, and not only by another boat. See
         // core/entity/entity_boxes.hpp.
         const Mover who{&b, true};
-        const BlockRange range = sweepRange(box.extend(dx, dy, dz));
-        dy = clipAxis(world, range, box, kAxisY, dy, who);
+        const SolidBlocks solid = gatherSolidBlocks(world, box.extend(dx, dy, dz));
+        dy = clipAxis(world, solid, box, kAxisY, dy, who);
         box = box.offset(0.0, dy, 0.0);
-        dx = clipAxis(world, range, box, kAxisX, dx, who);
+        dx = clipAxis(world, solid, box, kAxisX, dx, who);
         box = box.offset(dx, 0.0, 0.0);
-        dz = clipAxis(world, range, box, kAxisZ, dz, who);
+        dz = clipAxis(world, solid, box, kAxisZ, dz, who);
         box = box.offset(0.0, 0.0, dz);
 
         b.box = box;

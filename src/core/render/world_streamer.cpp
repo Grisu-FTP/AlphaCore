@@ -7,6 +7,7 @@
 #include "core/util/worker.hpp"
 
 #include <algorithm>
+#include <cassert>
 #include <chrono>
 #include <cstdio>
 #include <cmath>
@@ -1437,6 +1438,7 @@ void WorldStreamer::buildGrid()
     // that measure a fixed world would be paying for a question they never ask.
     gridRadius_ = loadRadius_ + (generateMissing_ && !remote_ ? 3 : 0);
     edge_ = gridRadius_ * 2 + 1;
+    updateGridBase();
     cells_.clear();
     cells_.resize(usize(edge_) * edge_);
 
@@ -2186,9 +2188,39 @@ void WorldStreamer::spawnPosition(double* x, double* y, double* z) const
     *z = double(level_.spawnZ);
 }
 
+// **No division for a chunk the grid covers**, the same way and for the same
+// reason as `SectionField::cellIndex`: an ARM11 has no divide instruction, and
+// this is asked for every column a block tick reads -- thousands of times a frame
+// over new ground. The centre's own place in the grid is remembered, and a chunk
+// within `gridRadius_` of it is at most one wrap away.
 int WorldStreamer::cellIndex(i32 chunkX, i32 chunkZ) const
 {
-    return floorMod(chunkZ, edge_) * edge_ + floorMod(chunkX, edge_);
+    const i32 dx = chunkX - centreX_;
+    const i32 dz = chunkZ - centreZ_;
+    if (std::abs(dx) > gridRadius_ || std::abs(dz) > gridRadius_) {
+        return floorMod(chunkZ, edge_) * edge_ + floorMod(chunkX, edge_);
+    }
+
+    int x = baseX_ + int(dx);
+    if (x < 0) {
+        x += edge_;
+    } else if (x >= edge_) {
+        x -= edge_;
+    }
+    int z = baseZ_ + int(dz);
+    if (z < 0) {
+        z += edge_;
+    } else if (z >= edge_) {
+        z -= edge_;
+    }
+    assert(x == floorMod(chunkX, edge_) && z == floorMod(chunkZ, edge_));
+    return z * edge_ + x;
+}
+
+void WorldStreamer::updateGridBase()
+{
+    baseX_ = floorMod(centreX_, edge_);
+    baseZ_ = floorMod(centreZ_, edge_);
 }
 
 WorldStreamer::Cell* WorldStreamer::find(i32 chunkX, i32 chunkZ)
@@ -3060,6 +3092,7 @@ void WorldStreamer::update(ChunkRenderer& renderer, i32 cameraChunkX, i32 camera
         centreSet_ = true;
         centreX_ = cameraChunkX;
         centreZ_ = cameraChunkZ;
+        updateGridBase();
         renderer.setCentre(cameraChunkX, cameraChunkZ);
         publishRetireCentre();
 

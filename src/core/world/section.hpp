@@ -126,6 +126,12 @@ public:
     // and MeshScratch index Y-fastest, one call moves a whole 16-block Y run.
     void readBlocks(int start, int count, BlockId* dst) const;
 
+    // One byte per cell of the section, 1 where the block is an opaque cube and
+    // 0 where it is not. The palette is asked once per entry instead of the
+    // block table once per cell, which is what the visibility flood wants: it
+    // looks at every cell, most of them several times, and only for this.
+    void readOpaque(u8* dst) const;
+
     // The (sky << 4) | block byte the vertex carries, for the same run. Both
     // planes are read together because the mesher never wants one without the
     // other, and because either being uniform -- which is the common case, 87 %

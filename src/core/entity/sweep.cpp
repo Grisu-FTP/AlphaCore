@@ -79,16 +79,9 @@ double calculateOffset(const AABB& blockBox, const AABB& mover, int axis, double
     return delta;
 }
 
-// Folds every block box in `range` into one clipped delta on one axis.
-//
-// The original gathers the whole list once and walks it three times; this walks
-// the same volume three times and gathers nothing. The result is identical --
-// the range is computed once, before any axis moves, and each fold is a min or
-// a max, so neither order nor repetition changes it -- and it keeps a fast
-// player's swept volume, which can be a hundred and forty boxes, off a 32 KB
-// stack that the 3DS build caps at 8 KB a frame.
-double clipAxis(const tick::TickWorld& world, const BlockRange& range,
-                const AABB& mover, int axis, double delta, const Mover& who)
+// Every block box in `range`, placed in the world, until `visit` says stop.
+template <typename Visit>
+void forEachBlockBox(const tick::TickWorld& world, const BlockRange& range, Visit visit)
 {
     AABB boxes[block::kMaxCollisionBoxes];
     for (i32 bx = range.x0; bx < range.x1; ++bx) {
@@ -108,9 +101,55 @@ double clipAxis(const tick::TickWorld& world, const BlockRange& range,
                 const int count = block::collisionBoxes(id, world.dataAt(bx, by, bz), boxes,
                                                         block::kMaxCollisionBoxes);
                 for (int i = 0; i < count; ++i) {
-                    const AABB placed = boxes[i].offset(double(bx), double(by), double(bz));
-                    delta = calculateOffset(placed, mover, axis, delta);
+                    if (!visit(boxes[i].offset(double(bx), double(by), double(bz)))) {
+                        return;
+                    }
                 }
+            }
+        }
+    }
+}
+
+// **Only the boxes that meet the swept volume are kept**, which is the test each
+// block's own `getCollidingBoundingBoxes` makes before it adds to the list. The
+// integer range is a block wider than the box on most sides, so this drops about
+// half of them before anything is folded.
+SolidBlocks gatherSolidBlocks(const tick::TickWorld& world, const AABB& swept)
+{
+    SolidBlocks solid;
+    solid.range = sweepRange(swept);
+    forEachBlockBox(world, solid.range, [&solid](const AABB& box) {
+        if (!box.intersects(solid.range.swept)) {
+            return true;
+        }
+        if (solid.count == SolidBlocks::kCapacity) {
+            solid.count = SolidBlocks::kTooMany;
+            return false;
+        }
+        solid.boxes[solid.count++] = box;
+        return true;
+    });
+    return solid;
+}
+
+// Folds every box in `solid` into one clipped delta on one axis.
+//
+// Each fold is a min or a max, so neither the order of the boxes nor folding
+// over more of them than can matter changes the answer. That is why walking the
+// blocks again is a safe way out when the list did not fit.
+double clipAxis(const tick::TickWorld& world, const SolidBlocks& solid,
+                const AABB& mover, int axis, double delta, const Mover& who)
+{
+    // Nothing can shorten a move of nothing, and most things at rest only fall.
+    if (delta != 0.0) {
+        if (solid.count == SolidBlocks::kTooMany) {
+            forEachBlockBox(world, solid.range, [&](const AABB& box) {
+                delta = calculateOffset(box, mover, axis, delta);
+                return true;
+            });
+        } else {
+            for (int i = 0; i < solid.count; ++i) {
+                delta = calculateOffset(solid.boxes[i], mover, axis, delta);
             }
         }
     }
@@ -127,8 +166,8 @@ double clipAxis(const tick::TickWorld& world, const BlockRange& range,
     // once by the caller: the original walks its list three times for the same
     // reason.
     Fold fold{&mover, axis, delta};
-    world.forEachSolidBox(range.swept, who.self, who.collidesWithEntities, &foldSolidBox,
-                          &fold);
+    world.forEachSolidBox(solid.range.swept, who.self, who.collidesWithEntities,
+                          &foldSolidBox, &fold);
     return fold.delta;
 }
 

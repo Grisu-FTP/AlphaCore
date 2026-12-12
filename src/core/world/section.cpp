@@ -277,6 +277,48 @@ void Section::writeBlocks(u8* dst) const
     }
 }
 
+void Section::readOpaque(u8* dst) const
+{
+    const auto opaque = [](BlockId id) { return u8(block::isOpaque(id) ? 1 : 0); };
+
+    switch (encoding_) {
+    case SectionEncoding::Uniform:
+        std::memset(dst, opaque(uniform_), kVolume);
+        return;
+    case SectionEncoding::Palette4: {
+        u8 entry[16] = {};
+        for (usize i = 0; i < palette_.size(); ++i) {
+            entry[i] = opaque(palette_[i]);
+        }
+        const u8* packed = indices_.get();
+        for (int i = 0; i < kVolume; i += 2) {
+            const u8 pair = packed[i >> 1];
+            dst[i] = entry[pair & 15];
+            dst[i + 1] = entry[pair >> 4];
+        }
+        return;
+    }
+    case SectionEncoding::Palette8: {
+        u8 entry[256] = {};
+        for (usize i = 0; i < palette_.size(); ++i) {
+            entry[i] = opaque(palette_[i]);
+        }
+        const u8* indices = indices_.get();
+        for (int i = 0; i < kVolume; ++i) {
+            dst[i] = entry[indices[i]];
+        }
+        return;
+    }
+    case SectionEncoding::Direct16: {
+        const BlockId* direct = direct_.get();
+        for (int i = 0; i < kVolume; ++i) {
+            dst[i] = opaque(direct[i]);
+        }
+        return;
+    }
+    }
+}
+
 void Section::readBlocks(int start, int count, BlockId* dst) const
 {
     assert(start >= 0 && count >= 0 && start + count <= kVolume);

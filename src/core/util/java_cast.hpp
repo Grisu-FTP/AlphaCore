@@ -38,23 +38,23 @@ namespace mc {
 // double, so `value >= double(INT_MAX)` would round the comparand up to
 // 2147483648 and clamp a value that Java would have converted exactly.
 //
-// The low end is `-2147483649.0` and the comparison is `<=`, because
+// The low end is `-2147483649.0`, itself out of range, because
 // truncation happens *before* the range check -- Java converts -2147483648.5
 // to Integer.MIN_VALUE by truncating to -2147483648, which fits.
+//
+// **In range is asked first**, because it is nearly every call and on a VFP each
+// compare is a wait for the flags. NaN fails both halves, so it lands below with
+// the overflows.
 inline i32 javaToInt(double value)
 {
-    // NaN first, and written as a self-comparison so it holds without
-    // -ffast-math ever being on (it is not, and -ffp-contract=off is).
+    if (value > -2147483649.0 && value < 2147483648.0) {
+        return i32(value);
+    }
+    // A self-comparison, which holds because -ffast-math is never on.
     if (value != value) {
         return 0;
     }
-    if (value >= 2147483648.0) {
-        return 2147483647;
-    }
-    if (value <= -2147483649.0) {
-        return -2147483647 - 1;
-    }
-    return i32(value);
+    return value > 0.0 ? 2147483647 : -2147483647 - 1;
 }
 
 // `f2i`. Same rule, but **the bounds are not the same numbers**, and copying
@@ -66,20 +66,17 @@ inline i32 javaToInt(double value)
 // It happens not to matter, and it is worth knowing why rather than relying on
 // it: there is no float strictly between -2^31 and the next one down
 // (-2147483904), so the only float the two spellings disagree about is -2^31
-// itself, which converts to Integer.MIN_VALUE either way. Written as `<=` on
+// itself, which converts to Integer.MIN_VALUE either way. Written against
 // -2^31 so the bound is a number a float can actually hold.
 inline i32 javaToInt(float value)
 {
+    if (value > -2147483648.0f && value < 2147483648.0f) {
+        return i32(value);
+    }
     if (value != value) {
         return 0;
     }
-    if (value >= 2147483648.0f) {
-        return 2147483647;
-    }
-    if (value <= -2147483648.0f) {
-        return -2147483647 - 1;
-    }
-    return i32(value);
+    return value > 0.0f ? 2147483647 : -2147483647 - 1;
 }
 
 // The floor a1.1.2 writes by hand, over and over, as a cast plus a conditional

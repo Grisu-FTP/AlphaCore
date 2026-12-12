@@ -597,12 +597,12 @@ void ItemEntitySystem::tick(const tick::TickWorld& world)
         double dz = e.motionZ;
         const double wantY = dy;
 
-        const BlockRange range = sweepRange(box.extend(dx, dy, dz));
-        dy = clipAxis(world, range, box, kAxisY, dy);
+        const SolidBlocks solid = gatherSolidBlocks(world, box.extend(dx, dy, dz));
+        dy = clipAxis(world, solid, box, kAxisY, dy);
         box = box.offset(0.0, dy, 0.0);
-        dx = clipAxis(world, range, box, kAxisX, dx);
+        dx = clipAxis(world, solid, box, kAxisX, dx);
         box = box.offset(dx, 0.0, 0.0);
-        dz = clipAxis(world, range, box, kAxisZ, dz);
+        dz = clipAxis(world, solid, box, kAxisZ, dz);
         box = box.offset(0.0, 0.0, dz);
 
         e.box = box;

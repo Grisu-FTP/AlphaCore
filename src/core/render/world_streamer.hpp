@@ -1217,6 +1217,7 @@ private:
     void countResidency();
 
     int cellIndex(i32 chunkX, i32 chunkZ) const;
+    void updateGridBase();
     Cell* find(i32 chunkX, i32 chunkZ);
     const Cell* find(i32 chunkX, i32 chunkZ) const;
 
@@ -1881,6 +1882,10 @@ private:
     int edge_ = 0;
     i32 centreX_ = 0;
     i32 centreZ_ = 0;
+    // Where the centre falls in the wrapped grid on each axis, kept in step with
+    // the four fields above so that `cellIndex` never divides.
+    int baseX_ = 0;
+    int baseZ_ = 0;
     bool centreSet_ = false;
     std::vector<Cell> cells_;
 

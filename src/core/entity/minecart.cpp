@@ -924,12 +924,12 @@ void MinecartSystem::tick(const tick::TickWorld& world, const VehicleRider& ride
                 // neighbour is, which is the `true`. See
                 // core/entity/entity_boxes.hpp.
                 const Mover who{&c, true};
-                const BlockRange range = sweepRange(box.extend(mx, my, mz));
-                my = clipAxis(world, range, box, kAxisY, my, who);
+                const SolidBlocks solid = gatherSolidBlocks(world, box.extend(mx, my, mz));
+                my = clipAxis(world, solid, box, kAxisY, my, who);
                 box = box.offset(0.0, my, 0.0);
-                mx = clipAxis(world, range, box, kAxisX, mx, who);
+                mx = clipAxis(world, solid, box, kAxisX, mx, who);
                 box = box.offset(mx, 0.0, 0.0);
-                mz = clipAxis(world, range, box, kAxisZ, mz, who);
+                mz = clipAxis(world, solid, box, kAxisZ, mz, who);
                 box = box.offset(0.0, 0.0, mz);
                 c.box = box;
                 c.x = (box.minX + box.maxX) / 2.0;
@@ -1055,12 +1055,12 @@ void MinecartSystem::tick(const tick::TickWorld& world, const VehicleRider& ride
             // The same two facts as the on-rails move above: out of its own
             // list, and stopped by everything else in it.
             const Mover who{&c, true};
-            const BlockRange range = sweepRange(box.extend(mx, my, mz));
-            my = clipAxis(world, range, box, kAxisY, my, who);
+            const SolidBlocks solid = gatherSolidBlocks(world, box.extend(mx, my, mz));
+            my = clipAxis(world, solid, box, kAxisY, my, who);
             box = box.offset(0.0, my, 0.0);
-            mx = clipAxis(world, range, box, kAxisX, mx, who);
+            mx = clipAxis(world, solid, box, kAxisX, mx, who);
             box = box.offset(mx, 0.0, 0.0);
-            mz = clipAxis(world, range, box, kAxisZ, mz, who);
+            mz = clipAxis(world, solid, box, kAxisZ, mz, who);
             box = box.offset(0.0, 0.0, mz);
             c.box = box;
             c.x = (box.minX + box.maxX) / 2.0;

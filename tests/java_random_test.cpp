@@ -172,3 +172,61 @@ TEST(java_random_stream_is_shared_across_methods)
     CHECK_EQ(replay.nextLong(), b);
     CHECK_EQ(bits(replay.nextDouble()), bits(c));
 }
+
+namespace {
+
+// `nextInt(bound)` and `nextDouble()` as the JDK documentation writes them, made
+// in 64 bits. The generator reaches the same answers by cheaper routes, and
+// these are what "the same" is measured against.
+i32 documentedNextInt(JavaRandom& random, i32 bound)
+{
+    if ((bound & (bound - 1)) == 0) {
+        return i32((i64(bound) * i64(random.next(31))) >> 31);
+    }
+    i32 u = random.next(31);
+    i32 r = u % bound;
+    while (i64(u) - i64(r) + i64(bound - 1) > i64(0x7FFFFFFF)) {
+        u = random.next(31);
+        r = u % bound;
+    }
+    return r;
+}
+
+double documentedNextDouble(JavaRandom& random)
+{
+    const i64 high = i64(random.next(26)) << 27;
+    return double(high + i64(random.next(27))) * (1.0 / double(1LL << 53));
+}
+
+}  // namespace
+
+// Both routes, whichever of them the compiler would have picked. The bounds just
+// above 2^30 are the ones that matter: they throw away nearly half of all draws,
+// so a limit that is one off shows up at once in the state left behind.
+TEST(java_random_bounded_draws_match_the_documented_loop)
+{
+    const i32 bounds[] = {1,   2,   3,    5,     6,          7,          10,         15,
+                          16,  40,  100,  128,   1000,       12000,      1 << 30,    (1 << 30) + 1,
+                          1500000000, 2147483646, 2147483647};
+    for (const i32 bound : bounds) {
+        JavaRandom plain(bound);
+        JavaRandom known(bound);
+        JavaRandom documented(bound);
+        for (int i = 0; i < 2000; ++i) {
+            const i32 want = documentedNextInt(documented, bound);
+            CHECK_EQ(plain.nextInt(bound), want);
+            CHECK_EQ(known.nextIntKnownBound(bound), want);
+        }
+        CHECK_EQ(plain.rawSeed(), documented.rawSeed());
+        CHECK_EQ(known.rawSeed(), documented.rawSeed());
+    }
+}
+
+TEST(java_random_next_double_is_the_53_bit_long_scaled)
+{
+    JavaRandom random(-77);
+    JavaRandom documented(-77);
+    for (int i = 0; i < 100000; ++i) {
+        CHECK_EQ(bits(random.nextDouble()), bits(documentedNextDouble(documented)));
+    }
+}

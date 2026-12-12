@@ -76,24 +76,58 @@ public:
     // overflow is undefined in C++ and UBSan would (correctly) stop the build,
     // so the same test is made in 64 bits, where it is exact and defined.
     // Identical results, no undefined behaviour.
+    //
+    // **And it is the same test as `u >= rejectionLimit(bound)`**, which needs
+    // no remainder: the draws the JDK throws away are exactly the ones past the
+    // last whole multiple of the bound. With a bound the compiler can see, that
+    // limit is a constant, so the loop costs one compare and a caller that only
+    // wants the stream moved on pays for no division at all. With one it cannot
+    // see, working the limit out would be a second division, so the sum is kept
+    // and made in u32, where all three terms fit.
     i32 nextInt(i32 bound)
     {
         // Java throws IllegalArgumentException here. This build has no
         // exceptions, and no caller in the generator passes a non-positive
         // bound, so the contract is "don't" rather than a silent fallback that
         // would desynchronise the stream if it ever fired.
-        const i32 m = bound - 1;
-        if ((bound & m) == 0) {  // power of two
-            return i32((i64(bound) * i64(next(31))) >> 31);
+        if (__builtin_constant_p(bound)) {
+            return nextIntKnownBound(bound);
+        }
+        const u32 b = u32(bound);
+        if ((b & (b - 1u)) == 0) {  // power of two
+            return i32((u64(b) * u64(u32(next(31)))) >> 31);
         }
 
-        i32 u = next(31);
-        i32 r = u % bound;
-        while (i64(u) - i64(r) + i64(m) > i64(0x7FFFFFFF)) {
-            u = next(31);
-            r = u % bound;
+        u32 u = u32(next(31));
+        u32 r = u % b;
+        while (u - r + (b - 1u) >= 0x80000000u) {
+            u = u32(next(31));
+            r = u % b;
         }
-        return r;
+        return i32(r);
+    }
+
+    // The first 31-bit draw `nextInt(bound)` refuses: the largest multiple of
+    // the bound that is not past 2^31.
+    static constexpr u32 rejectionLimit(u32 bound)
+    {
+        return 0x80000000u - 0x80000000u % bound;
+    }
+
+    // `nextInt` for a bound known at compile time, which is nearly all of them.
+    // The same answers from the same draws; `nextInt` picks it by itself, and it
+    // is only public so that a build without optimisation can test it.
+    i32 nextIntKnownBound(i32 bound)
+    {
+        const u32 b = u32(bound);
+        if ((b & (b - 1u)) == 0) {  // power of two: the high bits
+            return i32(u32(next(31)) >> (31 - __builtin_ctz(b)));
+        }
+        u32 u = u32(next(31));
+        while (u >= rejectionLimit(b)) {
+            u = u32(next(31));
+        }
+        return i32(u % b);
     }
 
     // two 32-bit draws combined into a 64-bit value (the first shifted up 32
@@ -121,10 +155,16 @@ public:
 
     float nextFloat() { return float(next(24)) / float(1 << 24); }
 
+    // The JDK joins the two draws into one 53-bit long and scales that. Here
+    // each is converted and scaled by itself and the halves are added, which is
+    // **the same double, bit for bit**: both products are exact, and so is the
+    // sum, because it has 53 significant bits. A 32-bit ARM has no instruction
+    // for long-to-double and calls a library for it; an int it converts itself.
     double nextDouble()
     {
-        const i64 high = i64(next(26)) << 27;
-        return double(high + i64(next(27))) * kDoubleUnit;
+        const double high = double(next(26));
+        const double low = double(next(27));
+        return high * kDoubleHighUnit + low * kDoubleUnit;
     }
 
     // Marsaglia polar method, exactly as the JDK writes it, including the
@@ -172,6 +212,8 @@ public:
 private:
     // 2^-53, spelled the way the JDK spells it.
     static constexpr double kDoubleUnit = 1.0 / double(1LL << 53);
+    // 2^-26, the same thing for the upper draw, which sits 27 bits higher.
+    static constexpr double kDoubleHighUnit = 1.0 / double(1LL << 26);
 
     u64 seed_ = 0;
     double nextGaussian_ = 0.0;

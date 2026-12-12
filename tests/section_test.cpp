@@ -1,5 +1,6 @@
 #include "framework.hpp"
 
+#include "core/block/registry.hpp"
 #include "core/world/chunk.hpp"
 #include "core/world/nibble_array.hpp"
 #include "core/world/section.hpp"
@@ -323,4 +324,32 @@ TEST(an_empty_column_costs_almost_nothing)
         column.setBlock(0, y, 0, 1);
     }
     CHECK(column.memoryUsage() > empty);
+}
+
+// The four encodings each have their own loop, so each is asked.
+TEST(read_opaque_agrees_with_the_block_table_in_every_encoding)
+{
+    static u8 opaque[Section::kVolume];
+    const auto check = [](const Section& section) {
+        section.readOpaque(opaque);
+        for (int i = 0; i < Section::kVolume; ++i) {
+            CHECK_EQ(opaque[i] != 0, block::isOpaque(section.block(i)));
+        }
+    };
+
+    check(Section{BlockId(0)});
+    check(Section{BlockId(1)});
+
+    Lcg random{5};
+    for (const int distinct : {12, 70, 400}) {
+        Section section;
+        for (int i = 0; i < Section::kVolume; ++i) {
+            section.setBlock(i, BlockId(random.next() % u32(distinct)));
+        }
+        const SectionEncoding want = distinct == 12   ? SectionEncoding::Palette4
+                                     : distinct == 70 ? SectionEncoding::Palette8
+                                                      : SectionEncoding::Direct16;
+        CHECK(section.encoding() == want);
+        check(section);
+    }
 }

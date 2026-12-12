@@ -21,7 +21,25 @@ Plane normalised(float a, float b, float c, float d)
     return Plane{a * inv, b * inv, c * inv, d * inv};
 }
 
+constexpr float kSectionEdge = float(world::Section::kSize);
+
 }  // namespace
+
+void Frustum::setPlane(int index, const Plane& plane)
+{
+    planes_[index] = plane;
+    updateSectionReach(index);
+}
+
+void Frustum::updateSectionReach(int index)
+{
+    const Plane& p = planes_[index];
+    float reach = p.d;
+    if (p.nx > 0.0f) reach += p.nx * kSectionEdge;
+    if (p.ny > 0.0f) reach += p.ny * kSectionEdge;
+    if (p.nz > 0.0f) reach += p.nz * kSectionEdge;
+    sectionReach_[index] = reach;
+}
 
 void Frustum::setFromViewProjection(const Mat4& vp, ClipRange range)
 {
@@ -58,6 +76,10 @@ void Frustum::setFromViewProjection(const Mat4& vp, ClipRange range)
         planes_[kFar] = normalised(m[3][0] - m[2][0], m[3][1] - m[2][1],
                                    m[3][2] - m[2][2], m[3][3] - m[2][3]);
     }
+
+    for (int i = 0; i < kPlaneCount; ++i) {
+        updateSectionReach(i);
+    }
 }
 
 bool Frustum::testBox(const Vec3& min, const Vec3& max) const
@@ -81,12 +103,17 @@ bool Frustum::testBox(const Vec3& min, const Vec3& max) const
 
 bool Frustum::testSection(i32 chunkX, int sectionY, i32 chunkZ) const
 {
-    constexpr float kSize = float(world::Section::kSize);
+    const float x = float(chunkX - originChunkX_) * kSectionEdge;
+    const float y = float(sectionY) * kSectionEdge;
+    const float z = float(chunkZ - originChunkZ_) * kSectionEdge;
 
-    const Vec3 min{float(chunkX - originChunkX_) * kSize, float(sectionY) * kSize,
-                   float(chunkZ - originChunkZ_) * kSize};
-    const Vec3 max{min.x + kSize, min.y + kSize, min.z + kSize};
-    return testBox(min, max);
+    for (int i = 0; i < kPlaneCount; ++i) {
+        const Plane& p = planes_[i];
+        if (p.nx * x + p.ny * y + p.nz * z + sectionReach_[i] < 0.0f) {
+            return false;
+        }
+    }
+    return true;
 }
 
 }  // namespace mc

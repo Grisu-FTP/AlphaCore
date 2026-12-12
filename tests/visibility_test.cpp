@@ -214,3 +214,86 @@ TEST(a_one_block_slab_of_air_touches_opposite_faces_at_once)
     CHECK(v.connects(mesh::kFaceNegY, mesh::kFaceNegZ));
     CHECK(!v.connects(mesh::kFacePosY, mesh::kFaceNegY));
 }
+
+namespace {
+
+// The flood written the plain way: coordinates, bounds checks and a block lookup
+// per neighbour.
+u16 plainFlood(const Section& section)
+{
+    constexpr int kEdge = Section::kSize;
+    static bool seen[Section::kVolume];
+    static int stack[Section::kVolume];
+    for (bool& s : seen) s = false;
+
+    u16 mask = 0;
+    for (int start = 0; start < Section::kVolume; ++start) {
+        if (seen[start] || block::isOpaque(section.block(start))) continue;
+        bool reached[mesh::kFaceCount] = {};
+        int top = 0;
+        stack[top++] = start;
+        seen[start] = true;
+        while (top > 0) {
+            const int cell = stack[--top];
+            const int y = cell % kEdge;
+            const int z = (cell / kEdge) % kEdge;
+            const int x = cell / (kEdge * kEdge);
+            for (int face = 0; face < mesh::kFaceCount; ++face) {
+                const int nx = x + mesh::kFaceOffset[face].dx;
+                const int ny = y + mesh::kFaceOffset[face].dy;
+                const int nz = z + mesh::kFaceOffset[face].dz;
+                if (nx < 0 || nx >= kEdge || ny < 0 || ny >= kEdge || nz < 0 || nz >= kEdge) {
+                    reached[face] = true;
+                    continue;
+                }
+                const int n = Section::index(nx, ny, nz);
+                if (seen[n] || block::isOpaque(section.block(n))) continue;
+                seen[n] = true;
+                stack[top++] = n;
+            }
+        }
+        for (int a = 0; a < mesh::kFaceCount; ++a) {
+            for (int b = a + 1; b < mesh::kFaceCount; ++b) {
+                if (reached[a] && reached[b]) mask |= u16(1u << mesh::visibilityBit(a, b));
+            }
+        }
+    }
+    return mask;
+}
+
+}  // namespace
+
+// Random sections from nearly solid to nearly empty, where the interesting ones
+// are in the middle: caves that reach some faces and not others, and pockets
+// that reach none.
+TEST(the_flood_matches_one_written_the_plain_way)
+{
+    u32 state = 99;
+    const auto next = [&state] {
+        state = state * 1103515245u + 12345u;
+        return (state >> 8) & 0xFFFF;
+    };
+
+    int partial = 0;
+    int shut = 0;
+    for (int trial = 0; trial < 300; ++trial) {
+        Section section{world::BlockId(kStone)};
+        const u32 openPercent = u32(trial % 60);
+        const bool sealed = trial % 5 == 0;  // a solid shell, so nothing gets out
+        for (int x = 0; x < 16; ++x) {
+            for (int z = 0; z < 16; ++z) {
+                for (int y = 0; y < 16; ++y) {
+                    const bool shell = x == 0 || x == 15 || y == 0 || y == 15 || z == 0 || z == 15;
+                    if ((sealed && shell) || next() % 100 >= openPercent) continue;
+                    section.setBlock(x, y, z, next() % 4 == 0 ? kGlass : world::kAirBlock);
+                }
+            }
+        }
+        const u16 want = plainFlood(section);
+        CHECK_EQ(visibilityOf(section).mask(), want);
+        if (want == 0) ++shut;
+        else if (want != mesh::kVisibilityAll) ++partial;
+    }
+    CHECK(partial > 20);
+    CHECK(shut > 20);
+}

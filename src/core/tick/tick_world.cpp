@@ -17,6 +17,7 @@ namespace {
 // that is a1.1.2's edge of the world -- long past the Far Lands, which are a
 // generator artefact rather than a limit.
 constexpr i32 kWorldLimit = 32000000;
+constexpr i32 kChunkLimit = kWorldLimit / 16;
 
 // **The asymmetry is the original's and is not a typo here.** `World`'s method
 // tests `x >= 32000000` and `z > 32000000`, so the world is one block wider on
@@ -61,12 +62,17 @@ TickWorld::TickWorld(TickAccess access, i64 seed, usize schedulerCapacity)
 
 world::ChunkColumn* TickWorld::columnFor(i32 chunkX, i32 chunkZ) const
 {
-    if (cachedValid_ && cachedX_ == chunkX && cachedZ_ == chunkZ) return cached_;
+    if (cachedX_ == chunkX && cachedZ_ == chunkZ) return cached_;
     if (access_.column == nullptr) return nullptr;
+    // Not kept: the one row of blocks at z = 32000000 is in the world and the
+    // rest of its chunk is not. See `cached_`.
+    if (chunkX < -kChunkLimit || chunkX >= kChunkLimit || chunkZ < -kChunkLimit
+        || chunkZ >= kChunkLimit) {
+        return access_.column(access_.ctx, chunkX, chunkZ);
+    }
     cached_ = access_.column(access_.ctx, chunkX, chunkZ);
     cachedX_ = chunkX;
     cachedZ_ = chunkZ;
-    cachedValid_ = true;
     return cached_;
 }
 
@@ -80,7 +86,18 @@ bool TickWorld::chunkResident(i32 chunkX, i32 chunkZ) const
     return columnFor(chunkX, chunkZ) != nullptr;
 }
 
+// **Split in two so that the common half needs no stack frame**, and left out of
+// line: there are over five hundred calls, and putting this in each of them grew
+// the 3DS binary by 122 KB on a processor with 16 KB of instruction cache.
 block::BlockId TickWorld::blockAt(i32 x, int y, i32 z) const
+{
+    if (cachedX_ == chunkOf(x) && cachedZ_ == chunkOf(z) && cached_ != nullptr) {
+        return cached_->block(localOf(x), y, localOf(z));
+    }
+    return blockAtUncached(x, y, z);
+}
+
+__attribute__((noinline)) block::BlockId TickWorld::blockAtUncached(i32 x, int y, i32 z) const
 {
     if (!inWorld(x, y, z)) return block::kAir;
     const world::ChunkColumn* c = columnAtBlock(x, z);

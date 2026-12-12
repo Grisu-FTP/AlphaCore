@@ -775,7 +775,11 @@ public:
     // The column cache holds a raw pointer into whatever owns the chunks, and
     // that owner may evict between ticks. Anything that moves or frees a
     // column must say so; `tick()` does it itself.
-    void invalidateColumnCache() { cachedValid_ = false; cached_ = nullptr; }
+    void invalidateColumnCache()
+    {
+        cached_ = nullptr;
+        cachedX_ = kNoColumn;
+    }
 
     TickScheduler& scheduler() { return scheduler_; }
     const TickScheduler& scheduler() const { return scheduler_; }
@@ -904,13 +908,21 @@ private:
     // The last column looked up. A random tick reads 80 positions in one
     // chunk in a row, and a fluid reads its four neighbours; without this the
     // chunk lookup dominates.
+    //
+    // **Only a column wholly inside the world is ever kept here**, so a block
+    // whose chunk matches needs no test against the world's edge: that is what
+    // lets `blockAt` answer a hit before anything else. `kNoColumn` is a chunk
+    // no block coordinate can name, and stands for an empty cache.
+    static constexpr i32 kNoColumn = -2147483647 - 1;
     mutable world::ChunkColumn* cached_ = nullptr;
-    mutable i32 cachedX_ = 0;
+    mutable i32 cachedX_ = kNoColumn;
     mutable i32 cachedZ_ = 0;
-    mutable bool cachedValid_ = false;
 
     world::ChunkColumn* columnFor(i32 chunkX, i32 chunkZ) const;
     world::ChunkColumn* columnAtBlock(i32 x, i32 z) const;
+
+    // `blockAt` when the cached column is not the one, or there is none.
+    block::BlockId blockAtUncached(i32 x, int y, i32 z) const;
 
     // Keeps the column's height map right after a write at `y`. O(1) unless
     // the cell that was holding the map up has just become transparent.

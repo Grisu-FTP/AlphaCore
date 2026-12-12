@@ -267,19 +267,19 @@ void PlayerBody::move(const tick::TickWorld& world, double dx, double dy, double
     }
 
     // Computed once, from the pre-clip deltas, and reused for all three axes.
-    const BlockRange range = sweepRange(box.extend(dx, dy, dz));
+    const SolidBlocks solid = gatherSolidBlocks(world, box.extend(dx, dy, dz));
 
-    dy = clipAxis(world, range, box, kAxisY, dy);
+    dy = clipAxis(world, solid, box, kAxisY, dy);
     box = box.offset(0.0, dy, 0.0);
 
     // Whether a step up is even worth trying: standing on something, or having
     // just been stopped on the way down.
     const bool stepCandidate = onGround || (origDy != dy && origDy < 0.0);
 
-    dx = clipAxis(world, range, box, kAxisX, dx);
+    dx = clipAxis(world, solid, box, kAxisX, dx);
     box = box.offset(dx, 0.0, 0.0);
 
-    dz = clipAxis(world, range, box, kAxisZ, dz);
+    dz = clipAxis(world, solid, box, kAxisZ, dz);
     box = box.offset(0.0, 0.0, dz);
 
     // The step up: rewind to where the move started, lift by the step height
@@ -296,7 +296,7 @@ void PlayerBody::move(const tick::TickWorld& world, double dx, double dy, double
         dz = origDz;
         box = startBox;
 
-        const BlockRange lifted = sweepRange(box.extend(dx, dy, dz));
+        const SolidBlocks lifted = gatherSolidBlocks(world, box.extend(dx, dy, dz));
         dy = clipAxis(world, lifted, box, kAxisY, dy);
         box = box.offset(0.0, dy, 0.0);
         dx = clipAxis(world, lifted, box, kAxisX, dx);
