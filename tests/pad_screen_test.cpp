@@ -382,7 +382,9 @@ TEST(a_gui_waits_for_its_texture_and_a_change_to_it_is_small)
     UiImage second = first;
     second.rgba[1000] ^= 0x55;
     const FrameBytes change = packed(second, &first);
-    CHECK(change->size() < 200);
+    // Of 64 KB. How few depends on the zlib: 93 bytes from zlib-ng, 316 from the
+    // original at the same level.
+    CHECK(change->size() < 1024);
     room.host.setTexture(3, 2, 128, 128, packed(second, nullptr), 1, change);
     room.host.setUi(0, pack(someUi(12, 3, 2)), room.now);
     room.run(6);
