@@ -120,6 +120,11 @@ public:
     // the wrong size is ignored. Only ever sent when extensions are allowed.
     void setOwnSkin(const u8* page, usize size);
     bool extensionsAllowed() const { return extensions_; }
+    // **How far this player wants to see**, chunks each way. Asked of the host once
+    // it can be and whenever it changes; the answer goes to the streamer as its
+    // `serverViewRadius`. A host that does not know the question, and a Java
+    // server, which is never asked, send what they always did.
+    void wantDistance(int chunks);
     // The host shares its boats, carts, falling blocks and TNT: see
     // `RemoteEntities::sharesVehicles`.
     bool vehiclesShared() const { return extensions_ && entities_.sharesVehicles(); }
@@ -194,6 +199,7 @@ private:
     void apply(const net::Packet& packet, render::WorldStreamer& world,
                render::ChunkRenderer& chunks, LocalPlayer& player, gui::ChatLog& chat,
                const u8* fontWidths);
+    void askDistance();
 
     net::PacketChannel& session_;
     net::MovementReporter movement_;
@@ -229,6 +235,7 @@ private:
     bool placed_ = false;
     bool closed_ = false;
     bool extensions_ = false;
+    int wantedDistance_ = 0;  // 0 for whatever the host sends
     std::vector<u8> ownSkin_;
     std::string title_;
     std::string detail_;

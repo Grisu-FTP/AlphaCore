@@ -8,7 +8,7 @@
 //
 //   View      unreliable, every frame     core/net/view_state.hpp
 //   Ui        the newest, whole           core/net/ui_stream.hpp in a frame_stream
-//   Textures  reliable and in order       a `link::Peer`
+//   Textures  reliable and in order       a `link::Peer`, for the panoramas too
 //   World     reliable and in order       a `link::Peer` of its own
 //   Map       asked for, and asked again  a chunk of the map, for ground the
 //                                         world is not sent as far as
@@ -52,13 +52,24 @@ struct MapChunk {
     map::MapChunkSample sample;
 };
 
+// **The worlds of the list, as the table each of them stands on**
+// (core/preview/panorama_share.hpp): so many tiles, and so many worlds a gamepad
+// keeps. The one that has been there longest gives way to a new one, at both ends
+// alike, so the host always knows what is still there.
+inline constexpr int kPanoramaTiles = 9;
+inline constexpr int kPanoramasKept = 8;
+struct PanoramaWorld {
+    u16 id = 0;
+    FrameBytes tiles[kPanoramaTiles];  // null until it came
+};
+
 // **The host's end, for up to four gamepads.**
 class ScreenHost {
 public:
     static constexpr int kMax = 4;
     // **GUIs side by side**: gamepads need not all show the same one. What each
     // number means is the caller's.
-    static constexpr int kPictures = 3;
+    static constexpr int kPictures = 4;
 
     ScreenHost();
 
@@ -89,6 +100,10 @@ public:
     void setTexture(u16 id, u16 serial, int width, int height, FrameBytes whole, u16 from,
                     FrameBytes change);
     void clearTextures();
+    // **The panorama of `picture`**: whoever is sent that GUI gets what it lacks of
+    // `tiles`, of which there are `kPanoramaTiles` and null is not there yet. After
+    // the textures, which the GUI waits for; 0 is none.
+    void setPanorama(int picture, u16 id, const FrameBytes* tiles);
 
     // **The chunks of the map `pad` waits for**, the first asked first: null when
     // there is none, or while what it was answered has not gone out yet.
@@ -117,6 +132,10 @@ private:
         u16 id = 0;
         u16 serial = 0;
     };
+    struct HasTiles {
+        u16 id = 0;
+        u16 tiles = 0;  // a bit each
+    };
     struct Pad {
         u16 node = 0;
         u16 screen = 0;
@@ -132,13 +151,21 @@ private:
         bool announced = false;
         Texture sendingWhat;
         bool sendingWhole = false;
+        std::vector<HasTiles> tables;  // the one that came first, first
+        FrameBytes tile;  // on its way, and how far
+        u16 tileOf = 0;
+        u8 tileAt = 0;
+        usize tileSent = 0;
+        bool tileAnnounced = false;
         std::vector<map::ChunkAt> mapAsked;
         std::vector<MapChunk> mapOut;
     };
 
     bool valid(int pad) const { return pad >= 0 && pad < kMax; }
     static void hearMapAsk(Pad& pad, const u8* body, usize size);
-    void feedTextures(Pad& pad);
+    // False when the window is full.
+    bool feedTextures(Pad& pad);
+    void feedPanorama(Pad& pad);
     // One datagram with its header. False when the radio would not have it.
     bool put(Pad& pad, u8 channel, u8 world, usize size, link::Datagrams& datagrams);
 
@@ -148,6 +175,8 @@ private:
     int turn_ = 0;
     std::vector<Texture> textures_;
     FrameBytes ui_[kPictures];
+    PanoramaWorld panorama_;
+    int panoramaPicture_ = -1;
     std::vector<u8> view_;
     bool viewFresh_ = false;
     std::vector<u8> frame_;
@@ -176,6 +205,8 @@ public:
     const UiFrame& ui() const { return ui_; }
     // True once for each texture that is new or changed since it was last asked.
     bool takeTexture(u16* id, const UiImage** image);
+    // The tiles that are here of a world's table, or null for one it has not.
+    const PanoramaWorld* panorama(u16 id) const;
 
     // The world's bytes since the last call.
     std::vector<u8>& worldBytes() { return worldBytes_; }
@@ -197,6 +228,7 @@ private:
 
     static void onWorld(void* ctx, link::Msg kind, const u8* body, usize size);
     static void onTexture(void* ctx, link::Msg kind, const u8* body, usize size);
+    void onTile(link::Msg kind, const u8* body, usize size);
     Texture* find(u16 id);
     void finishTexture();
     bool complete(const UiFrame& frame);
@@ -224,6 +256,12 @@ private:
     bool inWhole_ = false;
     usize inSize_ = 0;
     std::vector<u8> in_;
+    // ...and the tile, which a texture may come between.
+    std::vector<PanoramaWorld> panoramas_;
+    u16 tileOf_ = 0;
+    u8 tileAt_ = 0;
+    usize tileSize_ = 0;
+    std::vector<u8> tileIn_;
     std::vector<u8> worldBytes_;
     std::vector<map::ChunkAt> mapWanted_;
     std::vector<MapChunk> mapChunks_;

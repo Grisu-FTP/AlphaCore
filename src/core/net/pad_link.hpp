@@ -14,6 +14,7 @@
 //   -- Input, every frame --------------->
 //                                       <-- State, when it changes
 //   -- Style, when the button is touched ->
+//   -- ClosePairing, from its own pairing screen ->
 //   <-- Bye, from either end -->
 //
 // **Input is never resent and never lost.** Every message carries the last few
@@ -34,7 +35,7 @@ namespace mc::net::pad {
 
 // Bumped when a body below changes shape. Its own number, because a gamepad
 // and a host need to agree on nothing but this file.
-inline constexpr u16 kProtocol = 4;
+inline constexpr u16 kProtocol = 5;
 
 inline constexpr int kMaxPads = 4;
 // How many samples each input message repeats.
@@ -96,6 +97,20 @@ struct Hello {
     std::string version;
 };
 
+// One of the consoles that are in, as another of them is shown it.
+struct Seat {
+    bool here = false;
+    Model model = Model::Switch1;
+    i8 player = -1;  // as `State::player`
+    u32 colour[2] = {0, 0};
+
+    bool operator==(const Seat& o) const
+    {
+        return here == o.here && model == o.model && player == o.player
+               && colour[0] == o.colour[0] && colour[1] == o.colour[1];
+    }
+};
+
 // What the host tells a gamepad about itself.
 struct State {
     i8 player = -1;  // 0 is Player 1; -1 is a controller nobody plays on
@@ -111,11 +126,24 @@ struct State {
     u8 distance = 0;
     std::string pack;
 
+    // **The host's pairing screen is up**, and nobody need be Player 1 there yet:
+    // a gamepad may close it (`PadClient::requestClosePairing`). And who is in,
+    // with which of them this one is. `PadHost` fills these in itself.
+    bool pairing = false;
+    u8 seat = 0;
+    Seat seats[kMaxPads];
+
     bool operator==(const State& o) const
     {
+        for (int i = 0; i < kMaxPads; ++i) {
+            if (!(seats[i] == o.seats[i])) {
+                return false;
+            }
+        }
         return player == o.player && style == o.style && menuUp == o.menuUp
                && styles == o.styles && screen == o.screen && world == o.world
-               && distance == o.distance && pack == o.pack;
+               && distance == o.distance && pack == o.pack && pairing == o.pairing
+               && seat == o.seat;
     }
 };
 
@@ -162,8 +190,19 @@ public:
 
     // **Whether a console not seen before may come in.** Only while the screen
     // that pairs them is up; one that was here before may always come back.
-    void setOpen(bool open) { open_ = open; }
+    void setOpen(bool open)
+    {
+        open_ = open;
+        closeAsked_ = false;
+    }
     bool open() const { return open_; }
+    // Whether a gamepad asked for that screen to be closed, once.
+    bool takeCloseRequest()
+    {
+        const bool asked = closeAsked_;
+        closeAsked_ = false;
+        return asked;
+    }
 
     // What this build can show, for `State::styles`, and which game it is.
     // Before anybody is in.
@@ -236,6 +275,7 @@ private:
     // A Hello that begins another connection than the one `pad` has.
     bool startsOver(int pad, const u8* data, usize size, u32 nowMs);
     void lose(Pad& pad, u32 nowMs);
+    void seatEverybody();
     void refuse(u16 node, bool lost, const char* why, u32 nowMs, link::Datagrams& datagrams);
     bool remembered(const u8* token) const;
     void remember(const u8* token);
@@ -250,6 +290,7 @@ private:
     u8 known_[kRemembered][kTokenBytes] = {};
     int knownCount_ = 0;
     bool open_ = false;
+    bool closeAsked_ = false;
     u8 styles_ = 0;
     std::string version_;
     u32 lastPumpMs_ = 0;
@@ -270,6 +311,8 @@ public:
     // This frame's sample. Kept even while joining, so nothing is pressed twice.
     void setInput(const Input& input);
     void requestStyle(Style style);
+    // Nothing happens where the host's pairing screen is not up (any more).
+    void requestClosePairing() { closeWanted_ = true; }
     void receive(const u8* data, usize size, u32 nowMs);
     // Once a frame, after `receive` and `setInput`.
     void pump(u32 nowMs, link::Datagrams& datagrams);
@@ -304,6 +347,7 @@ private:
     int historyCount_ = 0;
     u16 newest_ = 0;
     bool styleWanted_ = false;
+    bool closeWanted_ = false;
     Style wanted_ = Style::DualScreen;
     u32 nowMs_ = 0;
     std::vector<u8> body_;

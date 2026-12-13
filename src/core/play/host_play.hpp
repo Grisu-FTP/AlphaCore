@@ -161,6 +161,9 @@ public:
     // core/net/player_skin.hpp. After `open`.
     void setSkin(const u8* page, usize size) { server_.setHostSkin(page, size); }
 
+    // See `net::WorldServer::setMaxGuestDistance`.
+    void setMaxGuestDistance(int chunks) { server_.setMaxGuestDistance(chunks); }
+
     // The other direction: every block this world writes, so the guests can be
     // told. Installed on the streamer straight after it opens.
     static void blockWatcher(void* context, i32 x, int y, i32 z);
@@ -209,6 +212,9 @@ public:
     // True when somebody in the session is standing where this console has no
     // world loaded, so nothing more can be sent to them.
     bool starvedGuest() const;
+
+    // The ground under everybody who is not this console's camera, held for them.
+    void serveAreas(render::WorldStreamer& world);
 
     // How this world is played, for the guests. Called when the world opens and
     // again whenever the pause menu changes it; guests already in the session

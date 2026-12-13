@@ -138,19 +138,7 @@ bool WorldStreamer::open(const char* worldDir, int meshDistance, i64 nowMillis)
         tick_->setBedrockBridging(worldSettings.bedrockBridging);
     }
     tickDirtyCells_ = 0;
-    served_.clear();
-    servedAreaCount_ = 0;
-    hostAreaCount_ = 0;
-    demandCount_ = 0;
-    servedOwed_ = 0;
-    servedOwedScan_ = 0;
-    servedCursor_ = 0;
-    servedGenerating_ = -1;
-    servedGeneratorGrown_ = 0;
-    for (int i = 0; i < kMaxServedAreas; ++i) {
-        servedAreaPending_[i] = 0;
-        servedAreaPendingScan_[i] = 0;
-    }
+    resetServed();
 
     // The relighter reaches columns through the same hook the tick does -- both
     // want "the resident column or nothing", and neither may generate.
@@ -643,14 +631,26 @@ void WorldStreamer::installServedAreas(const ServedArea* areas, int count)
     if (count > kMaxServedAreas) {
         count = kMaxServedAreas;
     }
+    servedMoved_ = servedMoved_ || count != servedAreaCount_;
     servedAreaCount_ = count;
     int widest = 0;
     for (int i = 0; i < count; ++i) {
-        servedAreas_[i] = areas[i];
-        if (servedAreas_[i].radius < 0) {
-            servedAreas_[i].radius = 0;
+        ServedArea area = areas[i];
+        area.radius = std::max(area.radius, 0);
+        ServedArea& held = servedAreas_[i];
+        if (area.chunkX != held.chunkX || area.chunkZ != held.chunkZ
+            || area.radius != held.radius) {
+            held = area;
+            servedFilled_[i] = 0;
+            servedMoved_ = true;
         }
-        widest = servedAreas_[i].radius > widest ? servedAreas_[i].radius : widest;
+        widest = std::max(widest, area.radius);
+    }
+    for (int i = count; i < kMaxServedAreas; ++i) {
+        servedAreas_[i] = ServedArea{};
+        servedFilled_[i] = 0;
+        servedPending_[i] = 0;
+        servedWant_[i] = Want::Nothing;
     }
     if (servedGenerating_ >= count) {
         servedGenerating_ = count > 0 ? 0 : -1;
@@ -675,6 +675,25 @@ void WorldStreamer::installServedAreas(const ServedArea* areas, int count)
     // the next sweep that reaches it. Published under the queue lock with the
     // camera's, which the worker reads together.
     publishRetireCentre();
+}
+
+void WorldStreamer::resetServed()
+{
+    served_.clear();
+    servedAreaCount_ = 0;
+    hostAreaCount_ = 0;
+    demandCount_ = 0;
+    servedOwed_ = 0;
+    servedGenerating_ = -1;
+    servedGeneratorGrown_ = 0;
+    servedMoved_ = false;
+    servedGridRadius_ = -1;
+    for (int i = 0; i < kMaxServedAreas; ++i) {
+        servedAreas_[i] = ServedArea{};
+        servedFilled_[i] = 0;
+        servedPending_[i] = 0;
+        servedWant_[i] = Want::Nothing;
+    }
 }
 
 int WorldStreamer::servedDistance(i32 chunkX, i32 chunkZ) const
@@ -750,15 +769,50 @@ void WorldStreamer::flushServedDirty()
     }
 }
 
-// **How many of the wanted chunks are looked at in one frame.**
-//
-// Three guests at the host's view distance is 675 cells and every one of them
-// is a hash lookup, which is a different thing from the grid's own unbudgeted
-// classification pass -- that is an array index into a wrapping grid. Walking
-// a slice and resuming next frame keeps the cost flat in the number of guests,
-// and nothing is lost by it: a chunk missed this frame is asked about on the
-// next, and the whole square is covered in at most two frames at the cap below.
+// **How many of the wanted chunks are looked at in one frame**, over every area
+// together. Each is a hash lookup, where the grid's own unbudgeted pass is an
+// array index; a wide area is come through in a few frames, and what is held is
+// not looked at again until something moves. See `servedFilled_`.
 constexpr int kServedScanPerFrame = 384;
+
+namespace {
+
+// The `n`th chunk of a square from its middle out, ring by ring.
+void ringOffset(int n, i32* dx, i32* dz)
+{
+    if (n <= 0) {
+        *dx = *dz = 0;
+        return;
+    }
+    const int r = (int(std::sqrt(float(n))) + 1) / 2;
+    const int into = n - (2 * r - 1) * (2 * r - 1);
+    const int along = into % (2 * r);
+    switch (into / (2 * r)) {
+    case 0:
+        *dx = along - r;
+        *dz = -r;
+        break;
+    case 1:
+        *dx = r;
+        *dz = along - r;
+        break;
+    case 2:
+        *dx = r - along;
+        *dz = r;
+        break;
+    default:
+        *dx = -r;
+        *dz = r - along;
+        break;
+    }
+}
+
+int squareCells(int radius)
+{
+    return (radius * 2 + 1) * (radius * 2 + 1);
+}
+
+}  // namespace
 
 void WorldStreamer::pumpServed(int budget)
 {
@@ -771,16 +825,29 @@ void WorldStreamer::pumpServed(int budget)
             }
             served_.clear();
         }
-        servedCursor_ = 0;
         servedOwed_ = 0;
-        servedOwedScan_ = 0;
         servedGenerating_ = -1;
-        for (int i = 0; i < kMaxServedAreas; ++i) {
-            servedAreaPending_[i] = 0;
-            servedAreaPendingScan_[i] = 0;
-        }
+        servedMoved_ = false;
         return;
     }
+
+    // What the grid can reach is the grid's, so ground changes hands with it.
+    if (!centreSet_) {
+        servedGridRadius_ = -1;
+    } else if (servedGridX_ != centreX_ || servedGridZ_ != centreZ_
+               || servedGridRadius_ != gridColumnRadius()) {
+        servedGridX_ = centreX_;
+        servedGridZ_ = centreZ_;
+        servedGridRadius_ = gridColumnRadius();
+        servedMoved_ = true;
+        for (int& filled : servedFilled_) {
+            filled = 0;
+        }
+    }
+    const auto inGrid = [this](i32 cx, i32 cz) {
+        return centreSet_ && std::abs(cx - centreX_) <= gridColumnRadius()
+               && std::abs(cz - centreZ_) <= gridColumnRadius();
+    };
 
     // ---- what is no longer wanted -------------------------------------
     //
@@ -798,58 +865,40 @@ void WorldStreamer::pumpServed(int budget)
     // saved here and read back by the grid from the cache, with the edits in
     // it. See `ChunkCache::runJob`, whose completing read declines to replace
     // an entry that already exists.
-    for (auto it = served_.begin(); it != served_.end();) {
-        const i32 cx = it->second.column != nullptr ? it->second.column->x : 0;
-        const i32 cz = it->second.column != nullptr ? it->second.column->z : 0;
-        const bool inGrid = centreSet_ && std::abs(cx - centreX_) <= gridColumnRadius()
-                            && std::abs(cz - centreZ_) <= gridColumnRadius();
-        const bool gone =
-            it->second.column == nullptr || !inServedArea(cx, cz) || inGrid;
-        if (!gone) {
-            ++it;
-            continue;
+    if (servedMoved_) {
+        servedMoved_ = false;
+        for (auto it = served_.begin(); it != served_.end();) {
+            const i32 cx = i32(u32(u64(it->first) >> 32));
+            const i32 cz = i32(u32(u64(it->first)));
+            if (inServedArea(cx, cz) && !inGrid(cx, cz)) {
+                ++it;
+                continue;
+            }
+            releaseServed(it->second, true);
+            it = served_.erase(it);
         }
-        releaseServed(it->second, true);
-        it = served_.erase(it);
     }
 
     // ---- what is still owed --------------------------------------------
     //
-    // A plain walk of every area's square, laid end to end and resumed where
-    // the last frame stopped. Flat rather than per-area so one cap covers the
-    // whole session however many guests there are and whatever radius each of
-    // them wants, and so "a pass" means all of it and not one guest's share.
-    //
-    // **No spiral, and that is deliberate.** The grid walks one because the
-    // *order* of generation is the world and nearest-first has to mean
-    // nearest-first; here the order that matters is still the grid's, because
-    // `refreshSlate` takes served columns only after the camera's own spiral is
-    // clear. What is left for this walk to decide is which of a guest's own
-    // columns is asked about first, and a1.1.2 has no opinion about that.
-    int total = 0;
-    for (int i = 0; i < servedAreaCount_; ++i) {
-        const int side = servedAreas_[i].radius * 2 + 1;
-        total += side * side;
-    }
-    if (servedCursor_ >= total) {
-        servedCursor_ = 0;
-        servedOwedScan_ = 0;
-    }
-
-    int served = int(served_.size());
+    // **Nearest first, from the nearest that is not here yet**, so the ground
+    // somebody stands on comes before the horizon however wide their area is, and
+    // another area has the first call on the budget every frame.
     int scanned = 0;
-    int base = 0;
-    for (int i = 0; i < servedAreaCount_ && scanned < kServedScanPerFrame; ++i) {
+    servedFirst_ = (servedFirst_ + 1) % servedAreaCount_;
+    for (int turn = 0; turn < servedAreaCount_; ++turn) {
+        const int i = (servedFirst_ + turn) % servedAreaCount_;
         const ServedArea& area = servedAreas_[i];
-        const int side = area.radius * 2 + 1;
-        const int cells = side * side;
-        const int first = servedCursor_ + scanned - base;
-        base += cells;
-        for (int n = first < 0 ? 0 : first; n < cells && scanned < kServedScanPerFrame;
-             ++n, ++scanned) {
-            const i32 cx = area.chunkX - area.radius + i32(n % side);
-            const i32 cz = area.chunkZ - area.radius + i32(n / side);
-
+        const int cells = squareCells(area.radius);
+        const int near = squareCells(std::min(area.radius, kServedNearRadius));
+        int& filled = servedFilled_[i];
+        int pending = 0;
+        int n = filled;
+        for (; n < cells && scanned < kServedScanPerFrame; ++n, ++scanned) {
+            i32 dx = 0, dz = 0;
+            ringOffset(n, &dx, &dz);
+            const i32 cx = area.chunkX + dx;
+            const i32 cz = area.chunkZ + dz;
             // **The grid's reach, not the grid's contents.** A chunk the
             // camera can reach belongs to the grid whether or not the grid has
             // got round to reading it; see the eviction above for why the
@@ -859,116 +908,106 @@ void WorldStreamer::pumpServed(int budget)
             // `loadRadius_`. Skipping everything inside `gridRadius_` skipped
             // three rings the grid never fills, and a guest standing in them
             // starved. See `gridColumnRadius`.
-            if (centreSet_ && std::abs(cx - centreX_) <= gridColumnRadius()
-                && std::abs(cz - centreZ_) <= gridColumnRadius()) {
-                continue;
-            }
-            const i64 key = remoteKey(cx, cz);
-            auto existing = served_.find(key);
-            if (existing != served_.end()) {
-                if (existing->second.owed) {
-                    ++servedOwedScan_;
-                    ++servedAreaPendingScan_[i];
+            if (inGrid(cx, cz) || holdServed(cx, cz, &budget)) {
+                if (filled == n) {
+                    ++filled;
                 }
-                continue;
-            }
-            // Wanted and not held: either still to be asked about, or asked
-            // about and owed to the generator. Both count against this area's
-            // turn -- see `servedAreaPending_`.
-            ++servedOwedScan_;
-            ++servedAreaPendingScan_[i];
-            if (budget <= 0 || served >= kMaxServedColumns) {
-                continue;
-            }
-
-            std::unique_ptr<world::ChunkColumn> column;
-            switch (cache_.tryTake(cx, cz, &column)) {
-            case world::ChunkCache::Take::Took: {
-                ServedColumn& entry = served_[key];
-                entry.column = std::move(column);
-                entry.dirty = false;
-                entry.owed = false;
-                if (columnAdopted_ != nullptr && entry.column != nullptr) {
-                    columnAdopted_(columnSinkCtx_, *entry.column);
-                }
-                if (entry.column != nullptr) {
-                    claimEntities(*entry.column);
-                }
-                --servedOwedScan_;
-                --servedAreaPendingScan_[i];
-                ++served;
-                --budget;
-                break;
-            }
-            case world::ChunkCache::Take::Pending:
-                // Being read; ask again next frame, exactly as a cell does.
-                --budget;
-                break;
-            case world::ChunkCache::Take::Missing:
-                // **The world has never had this chunk.** It goes on the slate
-                // as owed, which is the same road the camera's own missing
-                // ground takes -- and it is taken only after the camera's, so
-                // a guest exploring can never stall the ground under the
-                // player holding the console. See `refreshSlate`.
-                //
-                // **Marked owed whichever area wants it**, and put on the
-                // slate only when it is that area's turn -- the two are
-                // different questions and answering them with one flag
-                // deadlocked the rotation: an area that was never allowed to
-                // record what it wanted could never be seen to want anything,
-                // so its turn never came. `refreshSlate` is where the turn is
-                // applied; see `servedGeneratorSlack` for why there is one.
-                if (generateMissing_ && generator_ != nullptr) {
-                    ServedColumn& entry = served_[key];
-                    entry.owed = true;
-                }
-                --budget;
-                break;
+            } else {
+                ++pending;
             }
         }
+        servedPending_[i] = pending + (cells - n);
+        if (filled == cells) {
+            servedWant_[i] = Want::Nothing;
+        } else if (filled < n) {
+            servedWant_[i] = filled < near ? Want::Near : Want::Far;
+        }
+        // Otherwise nothing is missing as far as this frame looked, and it stays
+        // what it was: an area that has moved a chunk is looked through again, and
+        // has not lost its ground.
     }
-
-    // **Published on a whole pass, not on a slice.** A counter that reported
-    // what one frame's slice happened to see would read near zero on a session
-    // owed hundreds of columns, which is the opposite of what it is for.
-    servedCursor_ += scanned;
-    if (servedCursor_ >= total) {
-        servedOwed_ = servedOwedScan_;
-        servedOwedScan_ = 0;
-        servedCursor_ = 0;
-        for (int i = 0; i < kMaxServedAreas; ++i) {
-            servedAreaPending_[i] = servedAreaPendingScan_[i];
-            servedAreaPendingScan_[i] = 0;
-        }
-
-        // **And the turn passes, at the end of a whole pass and not before.**
-        //
-        // The area on the slate keeps it until it wants **nothing** -- not
-        // merely nothing the generator owes, but nothing this console has still
-        // to ask storage about, which is what `servedAreaPending_` counts.
-        // Passing on the narrower test made two guests swap every few frames
-        // while both squares were still filling, and every swap moves the
-        // generator's second retire centre, which retires and re-derives a
-        // whole frontier.
-        if (servedAreaCount_ > 0 && !servedAreaWants(servedGenerating_)) {
-            const int was = servedGenerating_;
-            for (int step = 1; step <= servedAreaCount_; ++step) {
-                const int next = (was < 0 ? 0 : was + step) % servedAreaCount_;
-                if (servedAreaWants(next)) {
-                    servedGenerating_ = next;
-                    break;
-                }
-            }
-            if (servedGenerating_ != was) {
-                publishRetireCentre();
-            }
-        }
+    servedOwed_ = 0;
+    for (int i = 0; i < servedAreaCount_; ++i) {
+        servedOwed_ += servedPending_[i];
     }
+    passServedTurn();
 }
 
-bool WorldStreamer::servedAreaWants(int index) const
+// Whether the column is here, after asking for it if it is not.
+bool WorldStreamer::holdServed(i32 chunkX, i32 chunkZ, int* budget)
 {
-    return index >= 0 && index < servedAreaCount_ && servedAreaPending_[index] > 0;
+    const i64 key = remoteKey(chunkX, chunkZ);
+    const auto existing = served_.find(key);
+    if (existing != served_.end()) {
+        // Owed, it comes by itself: see `drainGenerated`.
+        return existing->second.column != nullptr || existing->second.never;
+    }
+    if (*budget <= 0 || int(served_.size()) >= servedColumnLimit_) {
+        return false;
+    }
+    --*budget;
+    std::unique_ptr<world::ChunkColumn> column;
+    switch (cache_.tryTake(chunkX, chunkZ, &column)) {
+    case world::ChunkCache::Take::Took: {
+        if (column == nullptr) {
+            return false;
+        }
+        ServedColumn& entry = served_[key];
+        entry.column = std::move(column);
+        if (columnAdopted_ != nullptr) {
+            columnAdopted_(columnSinkCtx_, *entry.column);
+        }
+        claimEntities(*entry.column);
+        return true;
+    }
+    case world::ChunkCache::Take::Pending:
+        return false;  // being read; asked again next frame, exactly as a cell does
+    case world::ChunkCache::Take::Missing:
+        break;
+    }
+    // **The world has never had this chunk.** It goes on the slate as owed, which is
+    // the same road the camera's own missing ground takes -- and it is taken only
+    // after the camera's, so a guest exploring can never stall the ground under the
+    // player holding the console. See `refreshSlate`.
+    //
+    // **Marked owed whichever area wants it**, and put on the slate only when it is
+    // that area's turn: an area that could not record what it wants could never be
+    // seen to want anything.
+    ServedColumn& entry = served_[key];
+    entry.owed = generateMissing_ && generator_ != nullptr;
+    entry.never = !entry.owed;
+    return entry.never;
+}
+
+// **The area on the slate keeps it until it wants nothing** -- not merely nothing
+// the generator owes, but nothing this console has still to ask storage about.
+// Passing on the narrower test made two guests swap every few frames while both
+// squares were still filling, and every swap moves the generator's second retire
+// centre, which retires and re-derives a whole frontier.
+//
+// The one exception is ground right beside somebody while this area is only
+// missing its horizon: a wide one takes minutes.
+void WorldStreamer::passServedTurn()
+{
+    const int was = servedGenerating_;
+    const Want have = was >= 0 && was < servedAreaCount_ ? servedWant_[was] : Want::Nothing;
+    Want most = Want::Nothing;
+    for (int i = 0; i < servedAreaCount_; ++i) {
+        most = std::max(most, servedWant_[i]);
+    }
+    if (most <= have || (have != Want::Nothing && most != Want::Near)) {
+        return;
+    }
+    for (int step = 1; step <= servedAreaCount_; ++step) {
+        const int next = (std::max(was, 0) + step) % servedAreaCount_;
+        if (servedWant_[next] == most) {
+            servedGenerating_ = next;
+            break;
+        }
+    }
+    if (servedGenerating_ != was) {
+        publishRetireCentre();
+    }
 }
 
 bool WorldStreamer::generatorSupplyTerrain(void* context, i32 chunkX, i32 chunkZ, u8* blocks)
@@ -1688,17 +1727,7 @@ void WorldStreamer::close(i64 nowMillis, void* progressContext, SaveProgressFn p
         columnWorkReady_ = false;
         centreSet_ = false;
         remote_ = false;
-        served_.clear();
-        servedAreaCount_ = 0;
-        servedOwed_ = 0;
-        servedOwedScan_ = 0;
-        servedCursor_ = 0;
-        servedGenerating_ = -1;
-        servedGeneratorGrown_ = 0;
-        for (int i = 0; i < kMaxServedAreas; ++i) {
-            servedAreaPending_[i] = 0;
-            servedAreaPendingScan_[i] = 0;
-        }
+        resetServed();
         open_ = false;
         return;
     }
@@ -1809,19 +1838,7 @@ void WorldStreamer::close(i64 nowMillis, void* progressContext, SaveProgressFn p
     for (auto& pair : served_) {
         releaseServed(pair.second, true);
     }
-    served_.clear();
-    servedAreaCount_ = 0;
-    hostAreaCount_ = 0;
-    demandCount_ = 0;
-    servedOwed_ = 0;
-    servedOwedScan_ = 0;
-    servedCursor_ = 0;
-    servedGenerating_ = -1;
-    servedGeneratorGrown_ = 0;
-    for (int i = 0; i < kMaxServedAreas; ++i) {
-        servedAreaPending_[i] = 0;
-        servedAreaPendingScan_[i] = 0;
-    }
+    resetServed();
 
     // close() blocks until the last column is on the card, which is what the
     // "Saving level.." message on the way out is for. Everything the generator
@@ -1902,19 +1919,7 @@ bool WorldStreamer::openRemote(int meshDistance)
     remoteOps_.clear();
     edits_.clear();
     // A client serves nobody: the world it is looking at is not its own.
-    served_.clear();
-    servedAreaCount_ = 0;
-    hostAreaCount_ = 0;
-    demandCount_ = 0;
-    servedOwed_ = 0;
-    servedOwedScan_ = 0;
-    servedCursor_ = 0;
-    servedGenerating_ = -1;
-    servedGeneratorGrown_ = 0;
-    for (int i = 0; i < kMaxServedAreas; ++i) {
-        servedAreaPending_[i] = 0;
-        servedAreaPendingScan_[i] = 0;
-    }
+    resetServed();
 
     path_.clear();
     level_ = world::LevelData{};
@@ -2461,17 +2466,19 @@ void WorldStreamer::publishRetireCentre()
     // them owes nothing, so a filled square is not swept twice.
     retireExtraCount_ = 0;
     if (servedGenerating_ >= 0 && servedGenerating_ < servedAreaCount_) {
-        retireExtra_[0].chunkX = servedAreas_[servedGenerating_].chunkX;
-        retireExtra_[0].chunkZ = servedAreas_[servedGenerating_].chunkZ;
+        const ServedArea& area = servedAreas_[servedGenerating_];
+        retireExtra_[0].chunkX = area.chunkX;
+        retireExtra_[0].chunkZ = area.chunkZ;
+        // As far round it as the cache was grown for: see `servedGeneratorSlack`.
+        const int own = area.radius + kRetireSlackChunks;
+        retireExtra_[0].radius =
+            area.radius > kServedNearRadius ? own : std::min(own, retireRadius_);
         retireExtraCount_ = 1;
     }
     // And how much cache that second frontier needs, for the worker to grow to
     // before its next sweep. Never shrunk: `growCacheTo` only grows.
     wantedGeneratorColumns_ =
         mcver::ChunkGenerator::cacheColumnsFor(loadRadius_) + servedGeneratorGrown_;
-    // The radius is the camera's, which is the wider of the two: a served area
-    // is the server's view distance and the grid is the render distance plus
-    // `kRetireSlackChunks`, so one number covers both.
 }
 
 bool WorldStreamer::generateColumn(i32 chunkX, i32 chunkZ)
@@ -2684,18 +2691,22 @@ void WorldStreamer::refreshSlate()
     if (blocked || servedGenerating_ < 0 || servedGenerating_ >= servedAreaCount_) {
         return;
     }
+    //
+    // Nearest first, like the camera's: a guest's frontier is then a ring too,
+    // which is what the generator's cache was measured against.
+    if (servedWant_[servedGenerating_] == Want::Nothing) {
+        return;
+    }
     const ServedArea& turn = servedAreas_[servedGenerating_];
-    for (const auto& pair : served_) {
-        if (slate_.size() >= kSlateDepth) {
-            break;
-        }
-        if (!pair.second.owed || pair.second.column != nullptr) {
-            continue;
-        }
-        const i32 cx = i32(u32(u64(pair.first) >> 32));
-        const i32 cz = i32(u32(u64(pair.first)));
-        if (std::abs(cx - turn.chunkX) > turn.radius
-            || std::abs(cz - turn.chunkZ) > turn.radius) {
+    const int first = servedFilled_[servedGenerating_];
+    const int last = std::min(squareCells(turn.radius), first + kServedScanPerFrame);
+    for (int n = first; n < last && slate_.size() < kSlateDepth; ++n) {
+        i32 dx = 0, dz = 0;
+        ringOffset(n, &dx, &dz);
+        const i32 cx = turn.chunkX + dx;
+        const i32 cz = turn.chunkZ + dz;
+        const auto entry = served_.find(remoteKey(cx, cz));
+        if (entry == served_.end() || !entry->second.owed || entry->second.column != nullptr) {
             continue;
         }
         const std::pair<i32, i32> at{cx, cz};
@@ -3193,7 +3204,8 @@ void WorldStreamer::update(ChunkRenderer& renderer, i32 cameraChunkX, i32 camera
     // Once per chunk-boundary crossing, and after classification so that a
     // newly exposed neighbour has a state for neighboursReady to read. Most of
     // the sweep exits on the range check; what is left is a lookup each.
-    if (centreMoved) {
+    if (centreMoved || republish_) {
+        republish_ = false;
         MC_SECTION("stream.republish");
         for (const Offset& offset : spiral_) {
             publishIfReady(centreX_ + offset.dx, centreZ_ + offset.dz, renderer);

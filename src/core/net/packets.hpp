@@ -287,6 +287,11 @@ Packet makeEntityStatus(i32 entityId, int status);
 // See `packet::EntityAction`: `kActionCrouch` or `kActionUncrouch`.
 inline constexpr int kActionCrouch = 1;
 inline constexpr int kActionUncrouch = 2;
+// **Ours: how far a guest wants to see**, in the shape of an Entity Action whose
+// first field is chunks each way and no entity. The host answers with the same and
+// what it will send, which may be less. A host that knows nothing of it ignores an
+// action it has no name for and goes on sending `WorldServer::kViewDistance`.
+inline constexpr int kActionViewDistance = 0x40;
 Packet makeEntityAction(i32 entityId, int action);
 // See `packet::Respawn`.
 Packet makeRespawn();

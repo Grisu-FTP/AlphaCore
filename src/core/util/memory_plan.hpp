@@ -47,6 +47,10 @@ struct MemoryPlan {
     usize dirtyCacheBytes = 0;
     // The streamer's ceiling on resident column bytes.
     usize columnBudgetBytes = 0;
+    // Columns held for players elsewhere (`WorldStreamer::setServedColumnLimit`).
+    // **Out of the safe zone, and at most half of it**: somebody may join long
+    // after the rest has been handed out.
+    int servedColumns = 0;
     // What was left after the safe zone, for the log.
     usize usableBytes = 0;
 };
@@ -65,5 +69,9 @@ inline constexpr int kSimulationDistance = 9;
 
 // `freeBytes` is what the heap has left now, `totalBytes` its whole size.
 MemoryPlan planMemory(usize freeBytes, usize totalBytes, int meshDistance);
+
+// The furthest that `players` with ground of their own can each see, in chunks,
+// when `servedColumns` is all they may take.
+int servedDistance(int servedColumns, int players);
 
 }  // namespace mc

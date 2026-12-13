@@ -80,3 +80,14 @@ TEST(the_arena_is_a_whole_number_of_blocks_and_the_budget_is_under_it)
     CHECK_EQ(plan.meshArenaBytes % 192, usize(0));
     CHECK(plan.meshBudgetBytes < plan.meshArenaBytes);
 }
+
+TEST(three_guests_fit_into_what_is_kept_for_them)
+{
+    const MemoryPlan plan = planMemory(3000 * kMB, 3200 * kMB, 32);
+    CHECK(usize(plan.servedColumns) * kColumnBytes <= 320 * kMB);
+    const int distance = servedDistance(plan.servedColumns, 3);
+    CHECK_EQ(distance, 32);
+    CHECK(3 * (2 * distance + 3) * (2 * distance + 3) <= plan.servedColumns);
+    CHECK(servedDistance(planMemory(300 * kMB, 350 * kMB, 4).servedColumns, 3) >= 6);
+    CHECK_EQ(servedDistance(0, 3), 1);
+}

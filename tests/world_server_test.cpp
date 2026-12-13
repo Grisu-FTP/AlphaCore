@@ -624,25 +624,26 @@ TEST(the_host_is_told_where_to_load_for_every_guest_that_has_landed)
 
     WorldServer::ViewCentre centres[WorldServer::kMaxPlayers];
     // Nobody has joined, and the host is never in the list.
-    CHECK_EQ(server.viewCentres(centres, WorldServer::kMaxPlayers), 0);
+    CHECK_EQ(server.viewCentres(centres, WorldServer::kMaxPlayers, 8), 0);
 
     server.addPlayer(kGuest, "guest");
     settle(server);
-    CHECK_EQ(server.viewCentres(centres, WorldServer::kMaxPlayers), 1);
+    CHECK_EQ(server.viewCentres(centres, WorldServer::kMaxPlayers, 8), 1);
 
     // A guest thirty chunks out is thirty chunks out: the list follows them
     // wherever they go, which is the point of it.
     movePlayer(server, kGuest, 30.0 * 16.0 + 8.5, -12.0 * 16.0 + 8.5);
     settle(server, 4);
-    CHECK_EQ(server.viewCentres(centres, WorldServer::kMaxPlayers), 1);
+    CHECK_EQ(server.viewCentres(centres, WorldServer::kMaxPlayers, 8), 1);
     CHECK_EQ((long long) centres[0].chunkX, 30LL);
     CHECK_EQ((long long) centres[0].chunkZ, -12LL);
+    CHECK_EQ(centres[0].radius, WorldServer::kServedRadius);
 
     // The cap is honoured rather than overrun.
-    CHECK_EQ(server.viewCentres(centres, 0), 0);
+    CHECK_EQ(server.viewCentres(centres, 0, 8), 0);
 
     server.removePlayer(kGuest);
-    CHECK_EQ(server.viewCentres(centres, WorldServer::kMaxPlayers), 0);
+    CHECK_EQ(server.viewCentres(centres, WorldServer::kMaxPlayers, 8), 0);
     server.close();
 }
 
@@ -2889,6 +2890,64 @@ TEST(a_viewer_is_sent_the_ground_around_the_host_as_far_as_it_asked)
     CHECK_EQ(sink.count(kViewer, packet::PlayerPositionLook), 1);
 }
 
+TEST(a_guest_sees_as_far_as_it_asks_and_the_host_allows)
+{
+    FakeWorld world;
+    addSquare(world, 12);
+    Sink sink;
+    WorldServer server;
+    server.open(&world, &Sink::send, &sink, "host");
+    server.setHostPose(8.5, 42.0, 8.5, 0.0f, 0.0f);
+    server.setMaxGuestDistance(9);
+    server.addPlayer(kGuest, "guest");
+    settle(server, 2000);
+    // One that says nothing, as an older one does, gets what it always did.
+    CHECK_EQ(sink.count(kGuest, packet::MapChunk), 13 * 13);
+    CHECK_EQ(sink.count(kGuest, packet::EntityAction), 0);
+
+    const auto granted = [&] {
+        const Packet last = sink.last(kGuest, packet::EntityAction);
+        return last.integer(1) == i64(kActionViewDistance) ? int(last.integer(0)) : -1;
+    };
+    feedPacket(server, kGuest, makeEntityAction(8, kActionViewDistance));
+    settle(server, 2000);
+    CHECK_EQ(granted(), 8);
+    CHECK_EQ(sink.count(kGuest, packet::MapChunk), 17 * 17);
+
+    feedPacket(server, kGuest, makeEntityAction(32, kActionViewDistance));
+    settle(server, 2000);
+    CHECK_EQ(granted(), 9);
+    CHECK_EQ(sink.count(kGuest, packet::MapChunk), 19 * 19);
+    WorldServer::ViewCentre centres[WorldServer::kMaxPlayers];
+    CHECK_EQ(server.viewCentres(centres, WorldServer::kMaxPlayers, 4), 1);
+    CHECK_EQ(centres[0].radius, 10);
+
+    feedPacket(server, kGuest, makeEntityAction(-5, kActionViewDistance));
+    settle(server, 10);
+    CHECK_EQ(granted(), 1);
+    server.close();
+}
+
+TEST(whoever_watches_past_the_hosts_own_ground_has_it_held_for_them)
+{
+    FakeWorld world;
+    addSquare(world, 1);
+    Sink sink;
+    WorldServer server;
+    server.open(&world, &Sink::send, &sink, "host");
+    server.setHostPose(40.0, 42.0, 8.0, 0.0f, 0.0f);
+    server.addViewer(0, 6);
+    server.addViewer(1, 12);
+    server.addViewer(2, 10);
+    settle(server);
+    WorldServer::ViewCentre centres[8];
+    CHECK_EQ(server.viewCentres(centres, 8, 12), 0);
+    CHECK_EQ(server.viewCentres(centres, 8, 8), 1);
+    CHECK_EQ(int(centres[0].chunkX), 2);
+    CHECK_EQ(centres[0].radius, 13);
+    server.close();
+}
+
 TEST(a_viewer_is_nobody_in_the_world)
 {
     FakeWorld world;
@@ -2909,7 +2968,7 @@ TEST(a_viewer_is_nobody_in_the_world)
     CHECK_EQ(sink.count(u8(kViewer + 3), packet::NamedEntitySpawn), 2);
 
     WorldServer::ViewCentre centres[8];
-    CHECK_EQ(server.viewCentres(centres, 8), 1);
+    CHECK_EQ(server.viewCentres(centres, 8, 8), 1);
     entity::RemoteTarget targets[8];
     CHECK_EQ(server.arrowTargets(targets, 8), 1);
 

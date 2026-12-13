@@ -104,6 +104,7 @@ UiFrame someUi(int quads, u16 texture, u16 serial)
     f.batches.push_back({0, 2, u16(quads / 2)});
     f.batches.push_back({0, 0, u16(quads - quads / 2)});
     f.dollBefore = 1;
+    f.panorama = 0xBEEF;
     for (int i = 0; i < quads * 4; ++i) {
         mesh::DetailVertex v{};
         v.x = i16(i * 37);
@@ -122,7 +123,7 @@ bool same(const UiFrame& a, const UiFrame& b)
 {
     if (a.width != b.width || a.height != b.height || a.scale != b.scale
         || a.originX != b.originX || a.deviceWidth != b.deviceWidth
-        || a.kind != b.kind || a.dollBefore != b.dollBefore || a.textures.size() != b.textures.size()
+        || a.kind != b.kind || a.dollBefore != b.dollBefore || a.panorama != b.panorama || a.textures.size() != b.textures.size()
         || a.batches.size() != b.batches.size() || a.vertices.size() != b.vertices.size()) {
         return false;
     }
@@ -258,6 +259,38 @@ TEST(a_walk_seen_through_late_samples_is_still_a_walk)
     const double x = path.camera(last + 500000).x;
     CHECK(x < 299 * 0.1 + 0.16);
     CHECK_EQ(path.camera(last + 900000).x, x);
+}
+
+// The camera goes round a player who turns, and the body in its middle stays there.
+TEST(a_body_seen_from_behind_keeps_its_place_before_the_camera)
+{
+    ViewPath path;
+    for (int i = 0; i < 30; ++i) {
+        const float yaw = float(i) * 3.0f;
+        const double turn = double(yaw) * 3.14159265358979 / 180.0;
+        ViewState v = viewAt(0.0, u32(i) * 16667u);
+        v.thirdPerson = true;
+        v.feetX = double(i) * 0.4;  // in flight
+        v.camera.x = v.feetX + 4.0 * std::sin(turn);
+        v.camera.z = -4.0 * std::cos(turn);
+        v.camera.yaw = v.headYaw = yaw;
+        std::vector<u8> bytes;
+        encode(v, &bytes);
+        ViewState got;
+        CHECK(decode(bytes.data(), bytes.size(), &got));
+        CHECK(!decode(bytes.data(), bytes.size() - 1, &got));
+        path.add(got, u32(i) * 16667u);
+        if (i < 2) {
+            continue;
+        }
+        for (const u32 later : {0u, 9000u, 16000u, 24000u}) {
+            const ViewState at = path.at(u32(i) * 16667u + later);
+            const double seen = double(at.camera.yaw) * 3.14159265358979 / 180.0;
+            CHECK(std::fabs(at.camera.x - at.feetX - 4.0 * std::sin(seen)) < 0.03);
+            CHECK(std::fabs(at.camera.z - at.feetZ + 4.0 * std::cos(seen)) < 0.03);
+            CHECK(std::fabs(at.headYaw - at.camera.yaw) < 0.01f);
+        }
+    }
 }
 
 TEST(a_teleport_is_not_walked_and_a_turn_goes_the_short_way)
@@ -526,4 +559,102 @@ TEST(what_is_not_for_this_screen_is_dropped)
     }
     CHECK(client.worldBytes().empty());
     CHECK(!client.view().any());
+}
+
+namespace {
+
+// The tiles of a world nobody has seen: each its own size and its own bytes.
+struct Table {
+    FrameBytes tiles[kPanoramaTiles];
+
+    explicit Table(int seed)
+    {
+        for (int i = 0; i < kPanoramaTiles; ++i) {
+            tiles[i] = std::make_shared<const std::vector<u8>>(usize(3000 + 700 * i),
+                                                               u8(seed * 16 + i));
+        }
+    }
+    bool arrived(const PanoramaWorld* got) const
+    {
+        for (int i = 0; got != nullptr && i < kPanoramaTiles; ++i) {
+            if (got->tiles[i] == nullptr || *got->tiles[i] != *tiles[i]) {
+                return false;
+            }
+        }
+        return got != nullptr;
+    }
+};
+
+}  // namespace
+
+TEST(a_panorama_follows_the_cursor_and_is_sent_once)
+{
+    Room room;
+    room.dropEvery = 9;
+    room.reorder = true;
+    room.client.follow(room.host.begin(0, kPadNode), 0, room.now);
+    room.host.setPicture(0, 3);
+    const Table one(1), two(2);
+
+    // Not to somebody who is shown something else.
+    room.host.setPanorama(1, 10, one.tiles);
+    room.run(40);
+    CHECK(room.client.panorama(10) == nullptr);
+
+    // The tiles as they are read, and the rest later.
+    FrameBytes some[kPanoramaTiles];
+    some[4] = one.tiles[4];
+    room.host.setPanorama(3, 10, some);
+    room.run(40);
+    CHECK(room.client.panorama(10) != nullptr);
+    CHECK(room.client.panorama(10)->tiles[4] != nullptr);
+    CHECK(room.client.panorama(10)->tiles[0] == nullptr);
+    room.host.setPanorama(3, 10, one.tiles);
+    room.run(100);
+    CHECK(one.arrived(room.client.panorama(10)));
+
+    // A texture in the middle of it does not get mixed in.
+    room.host.setPanorama(3, 11, two.tiles);
+    room.step();
+    const UiImage image = someImage(64, 3);
+    room.host.setTexture(5, 1, 64, 64, packed(image, nullptr), 0, nullptr);
+    room.run(150);
+    CHECK(two.arrived(room.client.panorama(11)));
+    u16 id = 0;
+    const UiImage* got = nullptr;
+    CHECK(room.client.takeTexture(&id, &got));
+    CHECK(got->rgba == image.rgba);
+
+    // Back to the first, which is still there: nothing is sent.
+    room.dropEvery = 0;
+    room.host.setPanorama(3, 10, one.tiles);
+    room.run(60);
+    CHECK(one.arrived(room.client.panorama(10)));
+}
+
+TEST(both_ends_forget_the_same_panorama)
+{
+    Room room;
+    room.client.follow(room.host.begin(0, kPadNode), 0, room.now);
+    room.host.setPicture(0, 3);
+    std::vector<Table> tables;
+    for (int i = 0; i <= kPanoramasKept; ++i) {
+        tables.emplace_back(i);
+        room.host.setPanorama(3, u16(i + 1), tables.back().tiles);
+        room.run(60);
+        CHECK(tables.back().arrived(room.client.panorama(u16(i + 1))));
+    }
+    CHECK(room.client.panorama(1) == nullptr);
+    CHECK(tables[1].arrived(room.client.panorama(2)));
+    // And the one that went comes again when it is wanted.
+    room.host.setPanorama(3, 1, tables[0].tiles);
+    room.run(60);
+    CHECK(tables[0].arrived(room.client.panorama(1)));
+
+    // Another screen is another gamepad, as far as anybody knows.
+    room.client.follow(room.host.begin(0, kPadNode), 0, room.now);
+    room.host.setPicture(0, 3);
+    CHECK(room.client.panorama(1) == nullptr);
+    room.run(60);
+    CHECK(tables[0].arrived(room.client.panorama(1)));
 }

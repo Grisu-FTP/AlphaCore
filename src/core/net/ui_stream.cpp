@@ -14,7 +14,7 @@ using mesh::DetailVertex;
 constexpr int kShorts = 6;  // x, y, z, face, u, v
 constexpr int kBytes = 4;   // r, g, b, light
 constexpr usize kVertexBytes = kShorts * 2 + kBytes;
-constexpr usize kFixed = 1 + 7 * 2 + 2 + 1 + 2 + 2;
+constexpr usize kFixed = 1 + 7 * 2 + 2 + 2 + 1 + 2 + 2;
 constexpr usize kMaxPlain = kFixed + usize(kMaxUiTextures) * 4 + usize(kMaxUiBatches) * 4
                             + usize(kMaxUiQuads) * 4 * kVertexBytes;
 
@@ -78,6 +78,7 @@ void UiFrame::clear()
     batches.clear();
     vertices.clear();
     dollBefore = 0;
+    panorama = 0;
     kind = UiKind::Overlay;
 }
 
@@ -99,6 +100,7 @@ bool packUi(const UiFrame& frame, std::vector<u8>* scratch, std::vector<u8>* out
         w.putI16(v);
     }
     w.putI16(i16(frame.dollBefore));
+    w.putI16(i16(frame.panorama));
     w.putU8(u8(frame.textures.size()));
     w.putI16(i16(frame.batches.size()));
     w.putI16(i16(count / 4));
@@ -142,7 +144,7 @@ bool unpackUi(const u8* data, usize size, std::vector<u8>* scratch, UiFrame* out
     }
     ByteReader in(scratch->data(), scratch->size());
     u8 kind = 0;
-    if (!in.getU8(&kind) || kind > u8(UiKind::MapFocused)) {
+    if (!in.getU8(&kind) || kind > u8(UiKind::Panorama)) {
         return false;
     }
     out->kind = UiKind(kind);
@@ -152,9 +154,9 @@ bool unpackUi(const u8* data, usize size, std::vector<u8>* scratch, UiFrame* out
             return false;
         }
     }
-    i16 doll = 0, batches = 0, quads = 0;
+    i16 doll = 0, panorama = 0, batches = 0, quads = 0;
     u8 textures = 0;
-    if (!in.getI16(&doll) || !in.getU8(&textures) || !in.getI16(&batches) || !in.getI16(&quads)
+    if (!in.getI16(&doll) || !in.getI16(&panorama) || !in.getU8(&textures) || !in.getI16(&batches) || !in.getI16(&quads)
         || out->width <= 0 || out->height <= 0 || out->scale <= 0 || out->deviceWidth <= 0
         || out->deviceHeight <= 0 || textures > kMaxUiTextures || batches < 0
         || batches > kMaxUiBatches || quads < 0 || quads > kMaxUiQuads || doll < 0
@@ -162,6 +164,7 @@ bool unpackUi(const u8* data, usize size, std::vector<u8>* scratch, UiFrame* out
         return false;
     }
     out->dollBefore = u16(doll);
+    out->panorama = u16(panorama);
     const usize count = usize(quads) * 4;
     if (in.remaining() != usize(textures) * 4 + usize(batches) * 4 + count * kVertexBytes) {
         return false;

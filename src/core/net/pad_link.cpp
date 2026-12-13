@@ -21,6 +21,7 @@ enum class Kind : u8 {
     Input = 45,
     Away = 46,
     Bye = 47,
+    ClosePairing = 48,
 };
 
 constexpr link::Msg msg(Kind kind)
@@ -32,6 +33,9 @@ constexpr usize kMaxName = 32;
 constexpr usize kMaxReason = 120;
 constexpr usize kMaxVersion = 32;
 constexpr usize kMaxPack = 200;
+// Model and player, and the two colours.
+constexpr usize kSeatBytes = 2 + 2 * 3;
+constexpr u8 kMenuUpBit = 1, kPairingBit = 2;
 constexpr usize kSampleBytes = 4 + 4 * 2 + 1 + 2 * 2;
 
 // A length byte and the text, which came off the air.
@@ -141,13 +145,31 @@ void encode(const State& value, std::vector<u8>* out)
     out->clear();
     out->push_back(u8(value.player));
     out->push_back(u8(value.style));
-    out->push_back(value.menuUp ? 1 : 0);
+    out->push_back(u8((value.menuUp ? kMenuUpBit : 0) | (value.pairing ? kPairingBit : 0)));
     out->push_back(value.styles);
     out->push_back(u8(value.screen >> 8));
     out->push_back(u8(value.screen));
     out->push_back(value.world);
     out->push_back(value.distance);
     putText(value.pack, kMaxPack, out);
+    out->push_back(value.seat);
+    u8 here = 0;
+    for (int i = 0; i < kMaxPads; ++i) {
+        here |= value.seats[i].here ? u8(1u << i) : u8(0);
+    }
+    out->push_back(here);
+    for (const Seat& seat : value.seats) {
+        if (!seat.here) {
+            continue;
+        }
+        out->push_back(u8(seat.model));
+        out->push_back(u8(seat.player));
+        for (const u32 colour : seat.colour) {
+            out->push_back(u8(colour >> 16));
+            out->push_back(u8(colour >> 8));
+            out->push_back(u8(colour));
+        }
+    }
 }
 
 bool decode(const u8* body, usize size, State* out)
@@ -157,15 +179,35 @@ bool decode(const u8* body, usize size, State* out)
         return false;
     }
     ByteReader rest(body + 8, size - 8);
-    if (!getText(&rest, kMaxPack, &out->pack)) {
+    u8 here = 0;
+    if (!getText(&rest, kMaxPack, &out->pack) || !rest.getU8(&out->seat)
+        || out->seat >= kMaxPads || !rest.getU8(&here) || (here >> kMaxPads) != 0) {
         return false;
+    }
+    for (int i = 0; i < kMaxPads; ++i) {
+        Seat seat;
+        seat.here = (here >> i & 1) != 0;
+        const u8* bytes = nullptr;
+        if (seat.here) {
+            if (!rest.getBytes(kSeatBytes, &bytes)) {
+                return false;
+            }
+            seat.model = bytes[0] == u8(Model::Switch2) ? Model::Switch2 : Model::Switch1;
+            seat.player = i8(bytes[1]);
+            for (int c = 0; c < 2; ++c) {
+                const u8* rgb = bytes + 2 + c * 3;
+                seat.colour[c] = u32(rgb[0]) << 16 | u32(rgb[1]) << 8 | rgb[2];
+            }
+        }
+        out->seats[i] = seat;
     }
     out->screen = u16(u16(body[4]) << 8 | body[5]);
     out->world = body[6];
     out->distance = body[7];
     out->player = i8(body[0]);
     out->style = style;
-    out->menuUp = (body[2] & 1) != 0;
+    out->menuUp = (body[2] & kMenuUpBit) != 0;
+    out->pairing = (body[2] & kPairingBit) != 0;
     out->styles = u8(body[3] & ((1u << kStyleCount) - 1u));
     return true;
 }
@@ -372,6 +414,9 @@ void PadHost::onMessage(void* ctx, link::Msg kind, const u8* body, usize size)
         }
         break;
     }
+    case Kind::ClosePairing:
+        self.closeAsked_ = self.open_;
+        break;
     case Kind::Bye:
         pad.leaving = true;
         break;
@@ -483,6 +528,27 @@ void PadHost::lose(Pad& pad, u32 nowMs)
     pad.input.reset();
 }
 
+// Everybody is told of everybody.
+void PadHost::seatEverybody()
+{
+    Seat seats[kMaxPads];
+    for (int i = 0; i < kMaxPads; ++i) {
+        if (pads_[i].phase == Phase::Here && !pads_[i].leaving) {
+            const Hello& hello = pads_[i].hello;
+            seats[i] = {true, hello.model, pads_[i].state.player,
+                        {hello.colour[0], hello.colour[1]}};
+        }
+    }
+    for (int i = 0; i < kMaxPads; ++i) {
+        State& state = pads_[i].state;
+        state.pairing = open_;
+        state.seat = u8(i);
+        for (int k = 0; k < kMaxPads; ++k) {
+            state.seats[k] = seats[k];
+        }
+    }
+}
+
 void PadHost::pump(u32 nowMs, link::Datagrams& datagrams)
 {
     nowMs_ = nowMs;
@@ -519,6 +585,7 @@ void PadHost::pump(u32 nowMs, link::Datagrams& datagrams)
         }
     }
 
+    seatEverybody();
     for (Pad& pad : pads_) {
         if (pad.phase == Phase::Lost && u32(nowMs - pad.lostMs) >= kReturnMs) {
             pad.phase = Phase::Free;
@@ -662,6 +729,7 @@ void PadClient::start(u16 node, const Hello& hello, u32 nowMs)
     historyCount_ = 0;
     newest_ = 0;
     styleWanted_ = false;
+    closeWanted_ = false;
     peer_.reset(nowMs);
     Hello mine = hello;
     mine.attempt = ++attempt_;
@@ -775,6 +843,9 @@ void PadClient::pump(u32 nowMs, link::Datagrams& datagrams)
         if (styleWanted_) {
             const u8 style = u8(wanted_);
             styleWanted_ = !peer_.queue(msg(Kind::Style), &style, 1, true);
+        }
+        if (closeWanted_) {
+            closeWanted_ = !peer_.queue(msg(Kind::ClosePairing), nullptr, 0, true);
         }
         if (historyCount_ > 0) {
             encodeInput(newest_, history_, historyCount_, &body_);

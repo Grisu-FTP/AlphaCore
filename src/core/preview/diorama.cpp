@@ -307,6 +307,31 @@ void dioramaOrigin(i32* blockX, i32* blockZ, i32 tileX, i32 tileZ, i32 anchorBlo
     *blockZ = map::tileOriginBlock(map::tileOfBlock(anchorBlockZ) - 1 + tileZ);
 }
 
+bool openDiorama(io::FileSystem& fs, const std::string& worldPath, world::WorldPeek* peek,
+                 DioramaGrid* grid)
+{
+    if (!peek->open(worldPath)) {
+        grid->reset(0, 0);
+        std::fill(grid->chunks.begin(), grid->chunks.end(), DioramaChunk::Absent);
+        return false;
+    }
+    settings::WorldSettings worldSettings;
+    settings::loadWorldSettings(fs, worldPath, &worldSettings);
+    // **Anchored on a place the world actually has**, which by default is spawn:
+    // that is where a1.1.2 put the player and therefore where the generated chunks
+    // are. See settings::PanoramaAnchor and the measurements in the header.
+    i32 anchorX = 0;
+    i32 anchorZ = 0;
+    dioramaAnchorBlock(worldSettings.panoramaAnchor, dioramaAnchorsOf(peek->level()), &anchorX,
+                       &anchorZ);
+    i32 x = 0;
+    i32 z = 0;
+    dioramaOrigin(&x, &z, worldSettings.panoramaTileX, worldSettings.panoramaTileZ, anchorX,
+                  anchorZ);
+    grid->reset(x, z);
+    return true;
+}
+
 void foldChunk(const world::ChunkColumn& column, int chunkX, int chunkZ, DioramaGrid* grid)
 {
     if (grid->empty() || chunkX < 0 || chunkZ < 0 || chunkX >= kDioramaChunks

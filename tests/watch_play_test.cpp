@@ -249,7 +249,7 @@ TEST(a_watched_world_has_the_ground_the_blocks_and_the_animals_of_the_host)
     room.run(60);
     ground = room.streamer.residentColumn(0, 0);
     CHECK_EQ(int(ground->block(5, kGround - 1, 6)), 0);
-    play::EntityScene scene = room.watch->scene(room.view, room.view.camera);
+    play::EntityScene scene = room.watch->scene(room.view, 0.0f);
     CHECK(scene.mobs != nullptr);
     CHECK_EQ(scene.mobs->count(), 1);
 
@@ -270,21 +270,32 @@ TEST(the_one_who_is_watched_is_drawn_only_from_outside)
     room.server.setHostSkin(page.data(), page.size());
     room.run(200);
 
-    play::EntityScene scene = room.watch->scene(room.view, room.view.camera);
+    play::EntityScene scene = room.watch->scene(room.view, 0.0f);
     CHECK(scene.self == nullptr);
     CHECK(scene.players != nullptr);
     CHECK_EQ(scene.players->playerCount(), 1);
     CHECK(scene.players->player(0).hidden);
 
-    // Behind the shoulder: the body, where the camera's frame has it and not
-    // where the steps between two reports are.
+    // Behind the shoulder: the body, where and how the view has it and not where
+    // the steps between two reports are.
     room.view.thirdPerson = true;
-    play::Camera camera = room.view.camera;
-    camera.x += 0.25;
-    scene = room.watch->scene(room.view, camera);
+    room.view.feetX += 0.25;
+    net::RemotePlayer self;
+    self.prevRenderYaw = 350.0f;
+    self.renderYaw = 370.0f;
+    self.yaw = self.prevYaw = 30.0f;
+    self.limbSwing = 5.0f;
+    self.limbAmount = 1.0f;
+    play::describeBody(self, 0.5f, &room.view);
+    scene = room.watch->scene(room.view, 0.3f);
     CHECK(scene.self != nullptr);
     CHECK(!scene.self->hidden);
-    CHECK_EQ(scene.self->renderX(0.3f), room.view.feetX + 0.25);
+    CHECK_EQ(scene.self->renderX(0.3f), room.view.feetX);
+    CHECK_EQ(scene.self->renderYaw, 360.0f);
+    CHECK_EQ(scene.self->prevYaw, 30.0f);
+    CHECK_EQ(scene.self->prevLimbAmount, 0.5f);
+    // Whatever this console's own tick is at, the phase is the host's.
+    CHECK(std::fabs(scene.self->limbSwing - scene.self->limbAmount * 0.7f - 4.5f) < 1e-4f);
     CHECK_EQ(scene.self->renderY(0.9f), double(kGround));
     CHECK(scene.players->player(0).hidden);
 

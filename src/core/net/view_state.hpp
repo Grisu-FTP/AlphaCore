@@ -34,6 +34,13 @@ struct ViewState {
     // compass.
     double feetX = 0.0, feetY = 0.0, feetZ = 0.0;
 
+    // **The player's own body, seen from outside** (`thirdPerson`): how it is turned
+    // and how far its limbs are into their swing. Frame by frame with the camera,
+    // or the two part whenever the player turns. What it wears and holds is the
+    // world's to say.
+    float bodyYaw = 0.0f, headYaw = 0.0f, headPitch = 0.0f;
+    float limbSwing = 0.0f, limbAmount = 0.0f, armSwing = 0.0f;
+
     bool handShown = false;
     i32 handItem = 0;
     float handEquipped = 0.0f;
@@ -65,7 +72,7 @@ void encode(const ViewState& value, std::vector<u8>* out);
 // False when it is short or says something that cannot be drawn.
 bool decode(const u8* body, usize size, ViewState* out);
 
-// **Where the camera is right now**, between the samples that have come and, for
+// **Where the camera is right now, and the body in front of it**, between the samples that have come and, for
 // a moment, past the newest. Drawing the newest as it is would stand still for a
 // frame and then jump two whenever the two consoles' frames drift past each
 // other.
@@ -75,7 +82,9 @@ public:
     void add(const ViewState& state, u32 nowUs);
     bool any() const { return count_ > 0; }
     const ViewState& newest() const { return samples_[count_ - 1]; }
-    play::Camera camera(u32 nowUs) const;
+    // The newest, with the camera, the feet and the body as they are now.
+    ViewState at(u32 nowUs) const;
+    play::Camera camera(u32 nowUs) const { return at(nowUs).camera; }
 
     // Behind the quickest sample by this much, which is about where half of them
     // come before they are needed and half after.

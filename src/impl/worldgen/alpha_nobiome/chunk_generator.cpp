@@ -653,8 +653,9 @@ u32 ChunkGenerator::retire(const Centre* centres, int count, int radius)
         }
         bool keep = false;
         for (int i = 0; i < count && !keep; ++i) {
-            keep = std::abs(e.x - centres[i].chunkX) <= r
-                   && std::abs(e.z - centres[i].chunkZ) <= r;
+            const int reach = centres[i].radius < 0 ? r : centres[i].radius;
+            keep = std::abs(e.x - centres[i].chunkX) <= reach
+                   && std::abs(e.z - centres[i].chunkZ) <= reach;
         }
         if (keep) {
             continue;

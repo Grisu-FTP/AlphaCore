@@ -312,10 +312,14 @@ public:
     struct Centre {
         i32 chunkX = 0;
         i32 chunkZ = 0;
+        // Its own radius, where it is not the call's: what is made around a guest
+        // may reach further than what is made around the camera, and what is kept
+        // around either must not exceed what the cache was sized for.
+        int radius = -1;
     };
 
     // **The same, for a world with more than one player in it.** A column is
-    // kept when it is within `radius` of *any* of the centres, so a host
+    // kept when it is within its radius of *any* of the centres, so a host
     // serving ground to a guest on the other side of the map does not retire
     // the guest's neighbourhood every time it sweeps for its own -- which
     // would be correct (a region always goes as a unit) and would generate

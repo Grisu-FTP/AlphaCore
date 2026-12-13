@@ -40,6 +40,7 @@ MemoryPlan planMemory(usize freeBytes, usize totalBytes, int meshDistance)
 
     MemoryPlan plan;
     plan.usableBytes = usable;
+    plan.servedColumns = int(safe / 2 / kColumnBytes);
 
     // The columns: the grid, a quarter of slack for the ones arriving while the
     // old ones leave. A ceiling for the streamer, never below a floor that holds
@@ -68,6 +69,16 @@ MemoryPlan planMemory(usize freeBytes, usize totalBytes, int meshDistance)
     plan.meshBudgetBytes = plan.meshArenaBytes - plan.meshArenaBytes / 8;
     plan.cleanCacheBytes = maxOf(kMinCleanCache, cache);
     return plan;
+}
+
+int servedDistance(int servedColumns, int players)
+{
+    // The square they see and a ring round it: `net::WorldServer::viewCentres`.
+    int distance = 1;
+    while ((2 * (distance + 2) + 1) * (2 * (distance + 2) + 1) * players <= servedColumns) {
+        ++distance;
+    }
+    return distance;
 }
 
 }  // namespace mc

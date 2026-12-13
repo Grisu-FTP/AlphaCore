@@ -4,6 +4,8 @@
 
 #include "core/entity/mob.hpp"
 
+#include <cmath>
+
 namespace mc::play {
 
 namespace {
@@ -108,18 +110,38 @@ const net::RemotePlayer* WatchPlay::host() const
     return nullptr;
 }
 
-EntityScene WatchPlay::scene(const net::ViewState& view, const Camera& camera)
+// What `render::buildRemotePlayer` makes of `self` at `partial`, worked out here.
+void describeBody(const net::RemotePlayer& self, float partial, net::ViewState* out)
+{
+    out->bodyYaw =
+        self.prevRenderYaw + std::remainder(self.renderYaw - self.prevRenderYaw, 360.0f) * partial;
+    out->headYaw = self.prevYaw + std::remainder(self.yaw - self.prevYaw, 360.0f) * partial;
+    out->headPitch = self.prevPitch + (self.pitch - self.prevPitch) * partial;
+    out->limbAmount = self.prevLimbAmount + (self.limbAmount - self.prevLimbAmount) * partial;
+    out->limbSwing = self.limbSwing - self.limbAmount * (1.0f - partial);
+    out->armSwing = self.swingProgress(partial);
+}
+
+EntityScene WatchPlay::scene(const net::ViewState& view, float partial)
 {
     EntityScene out = entities_.scene(streamer_.worldTick());
     const net::RemotePlayer* body = host();
     if (view.thirdPerson && body != nullptr) {
+        // **Where and how the view has it**, and not where the walk toward the last
+        // reported position is: the camera comes with every frame, and that walk
+        // would trail behind it. Nothing is left between two ticks.
         self_ = *body;
         self_.hidden = false;
-        // **Where the camera's own frame has it**, and not where the walk toward
-        // the last position is: the two would shake against each other.
-        self_.x = self_.prevX = view.feetX + (camera.x - view.camera.x);
-        self_.y = self_.prevY = view.feetY + (camera.y - view.camera.y);
-        self_.z = self_.prevZ = view.feetZ + (camera.z - view.camera.z);
+        self_.x = self_.prevX = view.feetX;
+        self_.y = self_.prevY = view.feetY;
+        self_.z = self_.prevZ = view.feetZ;
+        self_.renderYaw = self_.prevRenderYaw = view.bodyYaw;
+        self_.yaw = self_.prevYaw = view.headYaw;
+        self_.pitch = self_.prevPitch = view.headPitch;
+        self_.limbAmount = self_.prevLimbAmount = view.limbAmount;
+        self_.swing = self_.prevSwing = view.armSwing;
+        // The mesh walks the phase back by what is left of the tick.
+        self_.limbSwing = view.limbSwing + view.limbAmount * (1.0f - partial);
         self_.burning = view.burning;
         out.self = &self_;
     }

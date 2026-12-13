@@ -20,6 +20,7 @@ void NetPlay::pump(render::WorldStreamer& world, render::ChunkRenderer& chunks, 
             if (extensions_ && ownSkin_.size() == net::kSkinPageBytes) {
                 session_.send(net::makePlayerSkin(entityId_, ownSkin_.data()));
             }
+            askDistance();
             break;
         case net::PacketChannel::Event::Kind::Column:
             world.supplyColumn(std::move(event_.column));
@@ -37,6 +38,22 @@ void NetPlay::pump(render::WorldStreamer& world, render::ChunkRenderer& chunks, 
             apply(event_.packet, world, chunks, player, chat, fontWidths);
             break;
         }
+    }
+}
+
+void NetPlay::wantDistance(int chunks)
+{
+    if (chunks != wantedDistance_) {
+        wantedDistance_ = chunks;
+        askDistance();
+    }
+}
+
+void NetPlay::askDistance()
+{
+    // Before the Login there is nobody to ask; it asks then.
+    if (extensions_ && wantedDistance_ > 0 && entityId_ != 0) {
+        session_.send(net::makeEntityAction(wantedDistance_, net::kActionViewDistance));
     }
 }
 
@@ -89,6 +106,14 @@ void NetPlay::apply(const net::Packet& p, render::WorldStreamer& world,
             session_.send(net::makeFlying(false));
         }
         placed_ = placed_ || teleport.hasPosition;
+        return;
+    }
+
+    // Named by no entity, so before them.
+    if (p.id == net::packet::EntityAction && p.integer(1) == net::kActionViewDistance) {
+        if (wantedDistance_ > 0 && p.integer(0) > 0) {
+            world.setServerViewRadius(int(p.integer(0)));
+        }
         return;
     }
 

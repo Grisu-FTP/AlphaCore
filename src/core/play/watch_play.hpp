@@ -27,6 +27,9 @@
 
 namespace mc::play {
 
+// The host's own body as it is drawn this frame, for who watches.
+void describeBody(const net::RemotePlayer& self, float partial, net::ViewState* out);
+
 class WatchPlay final : private LocalPlayer {
 public:
     WatchPlay(render::WorldStreamer& streamer, render::ChunkRenderer& chunks);
@@ -44,9 +47,10 @@ public:
     // World ticks that are due. `view` is the newest one.
     void tick(const net::ViewState& view, int ticks);
 
-    // What there is to draw, for `camera` -- the one that is drawn with, which is
-    // not quite the newest view's.
-    EntityScene scene(const net::ViewState& view, const Camera& camera);
+    // What there is to draw. `view` is the one that is drawn with, which is
+    // `net::ViewPath::at` and not quite the newest; `partial` is this console's
+    // own, between two of its ticks.
+    EntityScene scene(const net::ViewState& view, float partial);
 
     // There is ground where the host stands.
     bool placed() const { return net_.placed(); }

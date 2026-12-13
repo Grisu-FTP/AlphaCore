@@ -73,6 +73,12 @@ void encode(const ViewState& v, std::vector<u8>* out)
     w.putF64(v.feetY);
     w.putF64(v.feetZ);
     w.putI16(i16(v.insideTile));
+    if (v.thirdPerson) {
+        for (const float f : {v.bodyYaw, v.headYaw, v.headPitch, v.limbSwing, v.limbAmount,
+                              v.armSwing}) {
+            w.putF32(f);
+        }
+    }
     if (v.handShown) {
         w.putI32(v.handItem);
         w.putF32(v.handEquipped);
@@ -136,6 +142,14 @@ bool decode(const u8* body, usize size, ViewState* out)
     v.thirdPerson = (flags & kThirdPerson) != 0;
     v.paused = (flags & kPaused) != 0;
     v.burning = (flags & kBurning) != 0;
+    if (v.thirdPerson) {
+        for (float* f : {&v.bodyYaw, &v.headYaw, &v.headPitch, &v.limbSwing, &v.limbAmount,
+                         &v.armSwing}) {
+            if (!in.getF32(f) || !sane(*f)) {
+                return false;
+            }
+        }
+    }
     if ((flags & kHand) != 0) {
         v.handShown = true;
         if (!in.getI32(&v.handItem) || !in.getF32(&v.handEquipped) || !in.getF32(&v.handSwing)
@@ -223,14 +237,14 @@ void ViewPath::add(const ViewState& state, u32 nowUs)
     samples_[count_++] = state;
 }
 
-play::Camera ViewPath::camera(u32 nowUs) const
+ViewState ViewPath::at(u32 nowUs) const
 {
     if (count_ == 0) {
-        return play::Camera{};
+        return ViewState{};
     }
     const ViewState& last = newest();
     if (count_ == 1) {
-        return last.camera;
+        return last;
     }
     const u32 at = nowUs - offsetUs_ - u32(kBehindUs);
     int i = count_ - 2;
@@ -251,14 +265,16 @@ play::Camera ViewPath::camera(u32 nowUs) const
     const double dy = b.camera.y - a.camera.y;
     const double dz = b.camera.z - a.camera.z;
     if (a.thirdPerson != b.thirdPerson || dx * dx + dy * dy + dz * dz > kJump * kJump) {
-        return last.camera;
+        return last;
     }
     // A second between two samples was a pause, and not a slow walk to go on with.
     if (into > span && span > 100000) {
         into = span;
     }
     const float t = float(into) / float(span);
-    play::Camera c = b.camera;
+    ViewState out = last;
+    play::Camera& c = out.camera;
+    c = b.camera;
     c.x = a.camera.x + dx * double(t);
     c.y = a.camera.y + dy * double(t);
     c.z = a.camera.z + dz * double(t);
@@ -266,7 +282,17 @@ play::Camera ViewPath::camera(u32 nowUs) const
     c.pitch = blend(a.camera.pitch, b.camera.pitch, t);
     c.pitch = c.pitch > 90.0f ? 90.0f : (c.pitch < -90.0f ? -90.0f : c.pitch);
     c.bobWalk = blend(a.camera.bobWalk, b.camera.bobWalk, t);
-    return c;
+    // **Out of the same two samples as the camera.** A body from the newest one
+    // runs round the camera whenever the player turns.
+    out.feetX = a.feetX + (b.feetX - a.feetX) * double(t);
+    out.feetY = a.feetY + (b.feetY - a.feetY) * double(t);
+    out.feetZ = a.feetZ + (b.feetZ - a.feetZ) * double(t);
+    out.bodyYaw = blendTurn(a.bodyYaw, b.bodyYaw, t);
+    out.headYaw = blendTurn(a.headYaw, b.headYaw, t);
+    out.headPitch = blend(a.headPitch, b.headPitch, t);
+    out.limbSwing = blend(a.limbSwing, b.limbSwing, t);
+    out.limbAmount = blend(a.limbAmount, b.limbAmount, t);
+    return out;
 }
 
 }  // namespace mc::net

@@ -287,22 +287,24 @@ public:
     // the wrong dependency for a world.
     static constexpr int kMaxPlayers = 4;
 
-    // Chunks each way. Smaller than the console's own render distance on
-    // purpose: every column in it is a deflate and 1,400-byte datagrams on a
-    // shared radio, and a guest that can see eight chunks in every direction
-    // has spent a minute of the link getting there.
+    // Chunks each way, for a guest who has not asked for another. Smaller than the
+    // console's own render distance on purpose: every column in it is a deflate
+    // and 1,400-byte datagrams on a shared radio.
     static constexpr int kViewDistance = 6;
+
+    // **How far a guest may ask to see**: see `kActionViewDistance`. What this
+    // console has the memory for, so the platform says; `kViewDistance` until then.
+    void setMaxGuestDistance(int chunks);
 
     // **Somebody who watches the host play**: another console used as a gamepad,
     // which draws this world for itself. Sent what a guest is sent, around the
     // host's own player, and otherwise not there -- no body, no name, no save,
-    // nothing it can pick up or be hit by, no ground loaded for it, and nothing
+    // nothing it can pick up or be hit by, and nothing
     // it says is listened to. Numbered from here in `SendFn`, well clear of the
     // players.
     static constexpr int kMaxViewers = 4;
     static constexpr u8 kFirstViewerId = 0x80;
-    // How far one may ask to see, in chunks each way. What the host has not
-    // loaded stays owed.
+    // How far one may ask to see, in chunks each way, and a guest too.
     static constexpr int kMaxViewerDistance = 32;
 
     // Where a player's bytes go. False when the link could not take them now,
@@ -488,15 +490,20 @@ public:
     //
     // A guest whose Position & Look has not been echoed yet has no view and is
     // left out: there is nowhere to load around until they say where they are.
+    //
+    // **Whoever watches the host is in it once**, all of them together, if one sees
+    // past `hostDistance`, which is as far as the host's own grid goes.
     struct ViewCentre {
         i32 chunkX = 0;
         i32 chunkZ = 0;
+        // What they are sent plus the ring of slack `rebuildView` keeps -- a
+        // column the tracker still holds must still be answerable, or the guest
+        // loses ground it is standing on.
+        int radius = 0;
     };
-    int viewCentres(ViewCentre* out, int max) const;
+    int viewCentres(ViewCentre* out, int max, int hostDistance) const;
 
-    // The radius those centres want, which is what `WorldGenFlowers` sends plus the ring of
-    // slack `rebuildView` keeps -- a column the tracker still holds must still
-    // be answerable, or the guest loses ground it is standing on.
+    // The radius of a guest who asked for nothing.
     static constexpr int kServedRadius = kViewDistance + 1;
 
 private:
@@ -551,7 +558,8 @@ private:
         // the current ones are owed. See `broadcastMove`.
         bool movesOwed = false;
 
-        // Chunks each way, and the centre the sent set was built around.
+        // Chunks each way -- for a guest, what it asked for and was given -- and
+        // the centre the sent set was built around.
         int distance = kViewDistance;
         i32 viewX = 0, viewZ = 0;
         bool viewSet = false;
@@ -642,6 +650,7 @@ private:
 
     void login(Player& player);
     void rebuildView(Player& player);
+    void setDistance(Player& player, int distance);
     // Every viewer where the host is, and "you are standing on something" once
     // the ground there has gone out.
     void followHost();
@@ -728,6 +737,7 @@ private:
 
     // The host, the guests, and the viewers behind them.
     static constexpr int kSlots = kMaxPlayers + kMaxViewers;
+    int maxGuestDistance_ = kViewDistance;
     Player players_[kSlots];
     std::vector<i64> sortedHolds_;  // `rebuildView`'s, reused
     ColumnOven oven_;

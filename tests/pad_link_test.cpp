@@ -492,3 +492,73 @@ TEST(a_gamepad_is_told_which_screen_and_world_it_is_sent)
     CHECK_EQ(room.pads.arrivals(0), arrivals + 1);
     CHECK_EQ(int(g.client.state().screen), 0);
 }
+
+TEST(every_gamepad_is_told_who_else_is_in)
+{
+    Room room;
+    Room::Gamepad& one = room.add(1);
+    one.hello.model = Model::Switch2;
+    one.hello.colour[0] = 0x00C3E3;
+    one.hello.colour[1] = 0xFF4554;
+    one.client.start(1, one.hello, room.now);
+    room.run(100);
+    Room::Gamepad& two = room.add(2);
+    room.run(100);
+    room.pads.setPlace(0, 2, true);
+    room.run(100);
+    for (Room::Gamepad* g : {&one, &two}) {
+        const State& state = g->client.state();
+        CHECK_EQ(int(state.seat), g == &one ? 0 : 1);
+        CHECK(state.seats[0].here);
+        CHECK(state.seats[0].model == Model::Switch2);
+        CHECK_EQ(state.seats[0].colour[0], 0x00C3E3u);
+        CHECK_EQ(state.seats[0].colour[1], 0xFF4554u);
+        CHECK_EQ(int(state.seats[0].player), 2);
+        CHECK(state.seats[1].here);
+        CHECK_EQ(int(state.seats[1].player), -1);
+        CHECK(!state.seats[2].here && !state.seats[3].here);
+    }
+    two.client.leave(room.now, two.ear);
+    room.run(100);
+    CHECK(!one.client.state().seats[1].here);
+}
+
+TEST(a_gamepad_nobody_plays_on_can_close_the_pairing_screen)
+{
+    Room room;
+    Room::Gamepad& g = room.add(1);
+    room.run(100);
+    CHECK(g.client.state().pairing);
+    CHECK(!room.pads.takeCloseRequest());
+    g.client.requestClosePairing();
+    room.run(100);
+    CHECK(room.pads.takeCloseRequest());
+    CHECK(!room.pads.takeCloseRequest());  // once
+    room.pads.setOpen(false);
+    room.run(100);
+    CHECK(!g.client.state().pairing);
+    CHECK(g.client.phase() == Phase::Here);
+
+    // Asked again with nothing to close, and it is not kept for the next time.
+    g.client.requestClosePairing();
+    room.run(100);
+    room.pads.setOpen(true);
+    CHECK(!room.pads.takeCloseRequest());
+}
+
+TEST(a_state_cut_short_is_not_a_state)
+{
+    State whole;
+    whole.pack = "P";
+    whole.seats[3].here = true;
+    whole.seats[3].player = 1;
+    std::vector<u8> bytes;
+    encode(whole, &bytes);
+    State back;
+    CHECK(decode(bytes.data(), bytes.size(), &back));
+    CHECK(back == whole);
+    for (usize size = 0; size < bytes.size(); ++size) {
+        const std::vector<u8> cut(bytes.begin(), bytes.begin() + std::ptrdiff_t(size));
+        CHECK(!decode(cut.data(), cut.size(), &back));
+    }
+}

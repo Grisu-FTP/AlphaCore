@@ -16,9 +16,14 @@ enum Channel : u8 { kView = 1, kUi = 2, kTextures = 3, kWorld = 4, kMap = 5 };
 constexpr link::Msg kTextureStart = link::Msg(50);
 constexpr link::Msg kTextureData = link::Msg(51);
 constexpr link::Msg kHeard = link::Msg(52);  // empty; what matters is the header
+constexpr link::Msg kTileStart = link::Msg(53);
+constexpr link::Msg kTileData = link::Msg(54);
 
 constexpr usize kTextureStartBytes = 2 + 2 + 1 + 2 + 2 + 4;
 constexpr usize kTextureChunk = 1300;
+constexpr usize kTileStartBytes = 2 + 1 + 4;
+// Packed, one is some ten kilobytes; this is more than it is unpacked.
+constexpr usize kMaxTileBytes = 256u << 10;
 // Compressed. A 4096 square of noise would be more, and no GUI sheet is one.
 constexpr usize kMaxTextureBytes = 24u << 20;
 constexpr usize kMaxTextures = 256;
@@ -237,8 +242,78 @@ void ScreenHost::clearTextures()
     }
 }
 
+void ScreenHost::setPanorama(int picture, u16 id, const FrameBytes* tiles)
+{
+    panoramaPicture_ = id != 0 && tiles != nullptr ? picture : -1;
+    panorama_.id = panoramaPicture_ >= 0 ? id : u16(0);
+    for (int i = 0; i < kPanoramaTiles; ++i) {
+        panorama_.tiles[i] = panorama_.id != 0 ? tiles[i] : nullptr;
+    }
+}
+
+// A tile that has begun goes on to its end, whatever is under the cursor by then.
+void ScreenHost::feedPanorama(Pad& pad)
+{
+    for (;;) {
+        if (pad.tile == nullptr) {
+            if (panorama_.id == 0 || pad.picture != panoramaPicture_) {
+                return;
+            }
+            auto had = std::find_if(pad.tables.begin(), pad.tables.end(),
+                                    [&](const HasTiles& h) { return h.id == panorama_.id; });
+            // The middle one first, as they are read.
+            constexpr int kOrder[kPanoramaTiles] = {4, 1, 3, 5, 7, 0, 2, 6, 8};
+            for (const int tile : kOrder) {
+                const bool has = had != pad.tables.end() && (had->tiles >> tile & 1) != 0;
+                if (!has && panorama_.tiles[tile] != nullptr
+                    && !panorama_.tiles[tile]->empty()
+                    && panorama_.tiles[tile]->size() <= kMaxTileBytes) {
+                    pad.tile = panorama_.tiles[tile];
+                    pad.tileOf = panorama_.id;
+                    pad.tileAt = u8(tile);
+                    pad.tileSent = 0;
+                    pad.tileAnnounced = false;
+                    break;
+                }
+            }
+            if (pad.tile == nullptr) {
+                return;
+            }
+        }
+        if (!pad.tileAnnounced) {
+            body_.clear();
+            ByteWriter w(&body_);
+            w.putI16(i16(pad.tileOf));
+            w.putU8(pad.tileAt);
+            w.putI32(i32(pad.tile->size()));
+            if (!pad.textures.queue(kTileStart, body_, true)) {
+                return;
+            }
+            pad.tileAnnounced = true;
+        }
+        while (pad.tileSent < pad.tile->size()) {
+            const usize take = std::min(kTextureChunk, pad.tile->size() - pad.tileSent);
+            if (!pad.textures.queue(kTileData, pad.tile->data() + pad.tileSent, take, true)) {
+                return;
+            }
+            pad.tileSent += take;
+        }
+        auto had = std::find_if(pad.tables.begin(), pad.tables.end(),
+                                [&](const HasTiles& h) { return h.id == pad.tileOf; });
+        if (had == pad.tables.end()) {
+            if (pad.tables.size() == usize(kPanoramasKept)) {
+                pad.tables.erase(pad.tables.begin());
+            }
+            pad.tables.push_back({pad.tileOf, 0});
+            had = pad.tables.end() - 1;
+        }
+        had->tiles = u16(had->tiles | 1u << pad.tileAt);
+        pad.tile.reset();
+    }
+}
+
 // The next of what this one lacks, until its window is full.
-void ScreenHost::feedTextures(Pad& pad)
+bool ScreenHost::feedTextures(Pad& pad)
 {
     for (;;) {
         if (pad.sending == nullptr) {
@@ -263,7 +338,7 @@ void ScreenHost::feedTextures(Pad& pad)
                 break;
             }
             if (pad.sending == nullptr) {
-                return;
+                return true;
             }
         }
         if (!pad.announced) {
@@ -276,14 +351,14 @@ void ScreenHost::feedTextures(Pad& pad)
             w.putI16(i16(pad.sendingWhat.height));
             w.putI32(i32(pad.sending->size()));
             if (!pad.textures.queue(kTextureStart, body_, true)) {
-                return;
+                return false;
             }
             pad.announced = true;
         }
         while (pad.sent < pad.sending->size()) {
             const usize take = std::min(kTextureChunk, pad.sending->size() - pad.sent);
             if (!pad.textures.queue(kTextureData, pad.sending->data() + pad.sent, take, true)) {
-                return;
+                return false;
             }
             pad.sent += take;
         }
@@ -367,7 +442,9 @@ void ScreenHost::pump(u32 nowMs, link::Datagrams& datagrams, int bulk)
                 break;
             }
         }
-        feedTextures(*pad);
+        if (feedTextures(*pad)) {
+            feedPanorama(*pad);
+        }
     }
     viewFresh_ = false;
 
@@ -436,6 +513,9 @@ void ScreenClient::follow(u16 screen, u8 world, u32 nowMs)
         textures_.clear();
         in_.clear();
         inSize_ = 0;
+        panoramas_.clear();
+        tileIn_.clear();
+        tileSize_ = 0;
         ++uiSerial_;
         world_ = 0;
     }
@@ -513,6 +593,10 @@ void ScreenClient::onWorld(void* ctx, link::Msg kind, const u8* body, usize size
 void ScreenClient::onTexture(void* ctx, link::Msg kind, const u8* body, usize size)
 {
     ScreenClient& self = *static_cast<ScreenClient*>(ctx);
+    if (kind == kTileStart || kind == kTileData) {
+        self.onTile(kind, body, size);
+        return;
+    }
     if (kind == kTextureStart) {
         ByteReader in(body, size);
         i16 id = 0, serial = 0, width = 0, height = 0;
@@ -543,6 +627,56 @@ void ScreenClient::onTexture(void* ctx, link::Msg kind, const u8* body, usize si
         self.inSize_ = 0;
         self.in_.clear();
     }
+}
+
+void ScreenClient::onTile(link::Msg kind, const u8* body, usize size)
+{
+    if (kind == kTileStart) {
+        ByteReader in(body, size);
+        i16 id = 0;
+        u8 tile = 0;
+        i32 total = 0;
+        tileSize_ = 0;
+        tileIn_.clear();
+        if (size < kTileStartBytes || !in.getI16(&id) || !in.getU8(&tile) || !in.getI32(&total)
+            || tile >= kPanoramaTiles || total <= 0 || usize(total) > kMaxTileBytes) {
+            return;
+        }
+        tileOf_ = u16(id);
+        tileAt_ = tile;
+        tileSize_ = usize(total);
+        return;
+    }
+    if (tileSize_ == 0 || tileIn_.size() + size > tileSize_) {
+        return;
+    }
+    tileIn_.insert(tileIn_.end(), body, body + size);
+    if (tileIn_.size() < tileSize_) {
+        return;
+    }
+    auto at = std::find_if(panoramas_.begin(), panoramas_.end(),
+                           [&](const PanoramaWorld& p) { return p.id == tileOf_; });
+    if (at == panoramas_.end()) {
+        if (panoramas_.size() == usize(kPanoramasKept)) {
+            panoramas_.erase(panoramas_.begin());
+        }
+        panoramas_.emplace_back();
+        at = panoramas_.end() - 1;
+        at->id = tileOf_;
+    }
+    at->tiles[tileAt_] = std::make_shared<std::vector<u8>>(std::move(tileIn_));
+    tileIn_ = std::vector<u8>();
+    tileSize_ = 0;
+}
+
+const PanoramaWorld* ScreenClient::panorama(u16 id) const
+{
+    for (const PanoramaWorld& world : panoramas_) {
+        if (world.id == id) {
+            return &world;
+        }
+    }
+    return nullptr;
 }
 
 ScreenClient::Texture* ScreenClient::find(u16 id)

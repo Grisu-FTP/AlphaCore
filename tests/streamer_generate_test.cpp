@@ -1106,6 +1106,113 @@ TEST(a_served_area_at_a_full_view_distance_does_not_overrun_the_generator)
     streamer.close(kNow);
 }
 
+// A guest with a wide view who walks on, which is where a frontier leaves columns
+// behind at its sides; and the nearest of their ground is there before the rest.
+TEST(a_wide_served_area_that_walks_does_not_overrun_the_generator)
+{
+    TempDir temp;
+    CHECK(temp.path[0] != '\0');
+    const std::string dir = temp.world("WideFrontier");
+    {
+        io::PosixFileSystem fs;
+        mcver::Storage storage(fs);
+        CHECK(storage.create(dir.c_str(), 777002LL, kNow) == world::OpenResult::Ok);
+        CHECK(storage.close(kNow));
+    }
+
+    TestAllocator allocator;
+    ChunkRenderer renderer;
+    ChunkRendererConfig config;
+    config.meshDistance = 3;
+    config.budget = {0, 8 * 1024 * 1024};
+    config.meshBudgetPerFrame = 8;
+    renderer.reset(&allocator, config);
+
+    WorldStreamer streamer;
+    streamer.setGenerateMissing(true);
+    CHECK(streamer.open(dir.c_str(), 3, kNow));
+    streamer.setServedColumnLimit(4000);
+
+    WorldStreamer::Budget budget;
+    budget.columnsPerFrame = 8;
+    budget.generatedPerFrame = 1;
+    budget.meshesPerFrame = 8;
+    CHECK(runUntilSettled(streamer, renderer, 0, 0, budget, 40000) < 40000);
+
+    WorldStreamer::ServedArea area;
+    area.chunkX = 200;
+    area.chunkZ = 200;
+    area.radius = 11;
+    const int wanted = (area.radius * 2 + 1) * (area.radius * 2 + 1);
+    bool nearFirst = true;
+    for (int step = 0; step < 4; ++step) {
+        area.chunkX = 200 + step * 6;
+        streamer.setServedAreas(&area, 1);
+        int frames = 0;
+        for (; frames < 100000; ++frames) {
+            frame(streamer, renderer, u32(frames), 0, 0, budget);
+            if (streamer.servedColumn(area.chunkX + 11, area.chunkZ + 11) != nullptr
+                && streamer.servedColumn(area.chunkX + 3, area.chunkZ) == nullptr) {
+                nearFirst = false;
+            }
+            if (streamer.servedOwed() == 0) {
+                break;
+            }
+            std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        }
+        CHECK(frames < 100000);
+        CHECK_EQ(streamer.servedColumns(), wanted);
+    }
+    CHECK(nearFirst);
+    const WorldStreamer::Stats& stats = streamer.stats();
+    std::printf("      wide frontier: peakLive=%u evictedLive=%u failures=%u\n",
+                stats.generatorPeakLive, stats.generatorEvictedLive, stats.generationFailures);
+    CHECK_EQ(int(stats.generatorEvictedLive), 0);
+    CHECK_EQ(int(stats.generationFailures), 0);
+    CHECK_EQ(int(stats.generationIncomplete), 0);
+    CHECK_EQ(int(stats.generationUnlightable), 0);
+
+    // Somebody else arrives while a horizon is still being made, and does not wait
+    // for it.
+    WorldStreamer::ServedArea both[2];
+    both[0] = area;
+    both[0].chunkX += 60;
+    both[1].chunkX = -200;
+    both[1].chunkZ = -200;
+    both[1].radius = 3;
+    streamer.setServedAreas(both, 2);
+    int frames = 0;
+    for (; frames < 100000; ++frames) {
+        frame(streamer, renderer, u32(frames), 0, 0, budget);
+        if (streamer.servedColumn(-197, -197) != nullptr) {
+            break;
+        }
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    }
+    CHECK(frames < 100000);
+    CHECK(streamer.servedOwed() > 0);
+    CHECK(streamer.servedColumn(both[0].chunkX + 11, 211) == nullptr);
+
+    // And round the camera, outside what its own grid holds.
+    area.chunkX = 0;
+    area.chunkZ = 0;
+    area.radius = streamer.loadRadius() + 3;
+    streamer.setServedAreas(&area, 1);
+    for (frames = 0; frames < 100000; ++frames) {
+        frame(streamer, renderer, u32(frames), 0, 0, budget);
+        if (streamer.servedOwed() == 0) {
+            break;
+        }
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    }
+    CHECK(frames < 100000);
+    CHECK(streamer.servedColumn(area.radius, -area.radius) != nullptr);
+    CHECK(streamer.servedColumn(0, 0) == nullptr);
+    CHECK_EQ(int(streamer.stats().generatorEvictedLive), 0);
+
+    streamer.close(kNow);
+}
+
 TEST(closing_while_a_served_area_is_still_arriving_is_safe)
 {
     TempDir temp;

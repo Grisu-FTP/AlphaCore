@@ -242,10 +242,14 @@ public:
     // its neighbour has to wait, or the faces would be culled against air and
     // never fixed. Outside it, no column is coming, and waiting would leave a
     // permanently unmeshed ring at exactly the distance the player is looking.
-    // Set it before `openRemote`; a session that never sets it gets ten.
+    // Set it before `openRemote`, and again when the server has answered another
+    // distance; a session that never sets it gets ten.
     void setServerViewRadius(int chunks)
     {
-        serverViewRadius_ = chunks > 0 ? chunks : kServerViewRadius;
+        const int radius = chunks > 0 ? chunks : kServerViewRadius;
+        // What waited for a column past the new edge waits for nothing now.
+        republish_ = republish_ || radius < serverViewRadius_;
+        serverViewRadius_ = radius;
     }
 
     int serverViewRadius() const { return serverViewRadius_; }
@@ -591,23 +595,26 @@ public:
     };
     static constexpr int kMaxServedAreas = 8;
 
-    // **What the whole set may cost**, over every area together.
+    // **What the whole set may cost**, over every area together, until somebody
+    // with more memory says otherwise (`setServedColumnLimit`).
     //
-    // 225 is one guest's whole view square at the host's own view distance
-    // (`WorldServer::kServedRadius`), so this is that with room to spare: a
-    // single guest exploring -- which is the case the whole feature is for --
-    // is never cut short by it. Several guests far apart *do* hit it, and what
-    // happens then is honest rather than clever: the walk fills in scan order,
-    // stops at the cap, and asks again about what it could not take as they
-    // move, so the ground under each of them arrives and ground behind them
-    // may not be held. There is no nearest-first fairness here and this comment
-    // is not claiming any.
+    // 225 is one guest's whole view square at `WorldServer::kServedRadius`, so this
+    // is that with room to spare: a single guest exploring is never cut short by
+    // it. Past the limit nothing more is taken in, and what is there already is the
+    // nearest of it, because that is the order it came in.
     //
     // A hard count and not a byte budget, because `enforceMemoryBudget` shrinks
     // the *grid* and knows nothing about these: a budget that could not act
-    // would be a number that lied. The host's own grid is 361 columns at render
-    // distance 8, so this is the same order again and no more.
+    // would be a number that lied.
     static constexpr int kMaxServedColumns = 256;
+    void setServedColumnLimit(int columns)
+    {
+        servedColumnLimit_ = columns > 0 ? columns : kMaxServedColumns;
+    }
+
+    // The ground within this of a guest comes before anything further out of
+    // anybody else's, whoever's turn it is to have theirs made.
+    static constexpr int kServedNearRadius = 7;
 
     // **How much more the generator has to remember for one served area, and
     // why only one of them may generate at a time.**
@@ -646,9 +653,15 @@ public:
     // make room would come back as bare terrain with its neighbours' trees
     // missing. Re-run that test before changing this formula, the way
     // `cacheColumnsFor` says to re-run `--generate` before changing its own.
+    //
+    // **A wider area gets what a camera of its radius would**: the perimeter alone
+    // was only ever measured for a guest who stands still at the radius above, and
+    // the generator's own formula is the one fitted to a centre that walks.
     static constexpr int servedGeneratorSlack(int radius)
     {
-        return 8 * (radius < 0 ? 0 : radius) + 64;
+        return radius > kServedNearRadius
+                   ? mcver::ChunkGenerator::cacheColumnsFor(radius)
+                   : 8 * (radius < 0 ? 0 : radius) + 64;
     }
 
     void setServedAreas(const ServedArea* areas, int count);
@@ -1384,6 +1397,7 @@ private:
     // What the server this session is actually talking to sends. Ten for a
     // Java server; see `setServerViewRadius` for why it is not always ten.
     int serverViewRadius_ = kServerViewRadius;
+    bool republish_ = false;
 
     struct RemoteOp {
         i32 x;
@@ -1417,8 +1431,11 @@ private:
         std::unique_ptr<world::ChunkColumn> column;
         bool dirty = false;
         bool owed = false;
+        // The world has none and nobody here makes any.
+        bool never = false;
     };
     std::unordered_map<i64, ServedColumn> served_;
+    int servedColumnLimit_ = kMaxServedColumns;
     ServedArea servedAreas_[kMaxServedAreas] = {};
     // What `setServedAreas` was last given, and the demanded areas beside it;
     // `servedAreas_` is the two together, host's first.
@@ -1436,38 +1453,42 @@ private:
     void applyServedAreas();
     int servedAreaCount_ = 0;
     int servedOwed_ = 0;
-    // Counted over the current pass; published into `servedOwed_` when it wraps.
-    int servedOwedScan_ = 0;
     // **Which served area may put columns on the slate**, and the only one
     // whose centre is published to `ChunkGenerator::retire`. See
     // `servedGeneratorSlack`. -1 is none.
     int servedGenerating_ = -1;
-    // Per area, how many of its chunks this console does not hold yet --
-    // counted over a whole pass and published with `servedOwed_`. The turn
-    // passes only when the area holding it wants **nothing**: not merely no
-    // column the generator owes, but none it has still to ask storage about.
-    // Passing on the narrower test made two guests swap the turn every few
-    // frames early on, and every swap retires and re-derives a frontier.
-    int servedAreaPending_[kMaxServedAreas] = {};
-    int servedAreaPendingScan_[kMaxServedAreas] = {};
+    // **Per area, how many of its chunks are held, counted from the middle out**
+    // (`ringOffset`) up to the first that is not. Held ground is so looked at once
+    // and not every frame, and the nearest hole is always where the walk goes on.
+    // Back to zero when the area or the grid moves.
+    int servedFilled_[kMaxServedAreas] = {};
+    // Per area, how many it still wants. Those the walk has not come to yet count
+    // as wanted, so it is zero exactly when every one is held.
+    int servedPending_[kMaxServedAreas] = {};
+    // How much an area wants what it wants, which is what a turn goes by.
+    enum class Want : u8 { Nothing, Far, Near };
+    Want servedWant_[kMaxServedAreas] = {};
+    // Whose ground is looked at first; another's every frame.
+    int servedFirst_ = 0;
+    // Something moved, so some of what is held may no longer be wanted.
+    bool servedMoved_ = false;
+    i32 servedGridX_ = 0, servedGridZ_ = 0;
+    int servedGridRadius_ = -1;
+    void resetServed();
     // The slack the served areas currently want, in columns. Folded into
     // `wantedGeneratorColumns_` by `publishRetireCentre`.
     int servedGeneratorGrown_ = 0;
-    // Where the ring walk got to last frame, so a frame's budget picks up where
-    // the last one left off instead of re-asking about the same near columns.
-    int servedCursor_ = 0;
-
     // Whether (chunkX, chunkZ) is inside any served area.
     bool inServedArea(i32 chunkX, i32 chunkZ) const;
     // Chebyshev distance to the nearest served centre, or -1 for none.
     int servedDistance(i32 chunkX, i32 chunkZ) const;
     // One frame's share of reading, generating, evicting and capping.
     void pumpServed(int budget);
+    bool holdServed(i32 chunkX, i32 chunkZ, int* budget);
     // `Cell::tickDirty` for a served column.
     void markServedModified(i32 chunkX, i32 chunkZ);
-    // Whether this area still wants ground this console does not hold. Drives
-    // whose turn it is to generate; see `servedGeneratorSlack`.
-    bool servedAreaWants(int index) const;
+    // Gives the generator to whoever wants it most; see `servedGeneratorSlack`.
+    void passServedTurn();
     // Hands a served column back: its session state written in, the column
     // saved if it changed, and the whole entry dropped.
     void releaseServed(ServedColumn& entry, bool save);

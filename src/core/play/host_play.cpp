@@ -311,6 +311,18 @@ void HostPlay::close(const std::string& reason)
     server_.close();
 }
 
+void HostPlay::serveAreas(render::WorldStreamer& world)
+{
+    constexpr int kMost = render::WorldStreamer::kMaxServedAreas;
+    net::WorldServer::ViewCentre centres[kMost];
+    const int count = server_.viewCentres(centres, kMost, world.loadRadius());
+    render::WorldStreamer::ServedArea areas[kMost];
+    for (int i = 0; i < count; ++i) {
+        areas[i] = {centres[i].chunkX, centres[i].chunkZ, centres[i].radius};
+    }
+    world.setServedAreas(areas, count);
+}
+
 void HostPlay::pump(render::WorldStreamer& world, render::ChunkRenderer& chunks,
                     const item::Effects& effects, entity::ItemEntitySystem& drops,
                     entity::FallingBlockSystem& falling, entity::PrimedTntSystem& tnt,
@@ -322,6 +334,7 @@ void HostPlay::pump(render::WorldStreamer& world, render::ChunkRenderer& chunks,
         drops_ = &drops;
         falling_ = &falling;
         tnt_ = &tnt;
+        serveAreas(world);
         server_.pump(serverMillis());
         streamer_ = nullptr;
         effects_ = nullptr;
@@ -369,18 +382,7 @@ void HostPlay::pump(render::WorldStreamer& world, render::ChunkRenderer& chunks,
     // Set every frame, cheaply: it is at most four small integers, and a guest
     // whose Position & Look has not come back yet is not in the list, so
     // nothing is loaded around a player who has not said where they are.
-    {
-        net::WorldServer::ViewCentre centres[render::WorldStreamer::kMaxServedAreas];
-        const int count = server_.viewCentres(
-            centres, render::WorldStreamer::kMaxServedAreas);
-        render::WorldStreamer::ServedArea areas[render::WorldStreamer::kMaxServedAreas];
-        for (int i = 0; i < count; ++i) {
-            areas[i].chunkX = centres[i].chunkX;
-            areas[i].chunkZ = centres[i].chunkZ;
-            areas[i].radius = net::WorldServer::kServedRadius;
-        }
-        world.setServedAreas(areas, count);
-    }
+    serveAreas(world);
 
     // ...and then the world goes out. `pump` is where every packet to a guest
     // is decided, and it is bracketed by the same borrowed pointers, because

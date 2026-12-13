@@ -33,6 +33,10 @@ enum class UiKind : u8 {
     Page,        // a second screen's page, which covers everything
     Map,         // ...with room for the map, which the console draws itself
     MapFocused,  // ...and its sticks and d-pad move it
+    // A page with a world's diorama on it, which the console draws itself: after
+    // the first `UiFrame::dollBefore` batches, and which one is
+    // `UiFrame::panorama`.
+    Panorama,
 };
 
 struct UiFrame {
@@ -45,6 +49,7 @@ struct UiFrame {
     // The batch before which the figure of `ViewState::doll` is drawn; the number
     // of batches when nothing follows it, and 0 when this GUI has no place for one.
     u16 dollBefore = 0;
+    u16 panorama = 0;  // `pad::PanoramaWorld::id`, 0 for a table with no world on it
     std::vector<UiTexture> textures;
     std::vector<UiBatch> batches;
     std::vector<mesh::DetailVertex> vertices;  // four a quad, batch after batch

@@ -61,6 +61,7 @@
 // on the console's worker and in the host suite.
 
 #include "core/block/block_def.hpp"
+#include "core/io/file_system.hpp"
 #include "core/map/map_sample.hpp"
 #include "core/map/map_store.hpp"
 #include "core/mesh/vertex.hpp"
@@ -71,6 +72,7 @@
 
 #include "version_config.hpp"
 
+#include <string>
 #include <vector>
 
 namespace mc::preview {
@@ -219,6 +221,15 @@ bool dioramaAnchorBlock(settings::PanoramaAnchor anchor, const DioramaAnchors& a
 // terminates.
 settings::PanoramaAnchor nextDioramaAnchor(settings::PanoramaAnchor anchor, int step,
                                            const DioramaAnchors& anchors);
+
+// **Opens a world to stand its table**: `grid` is `reset` to where the world's own
+// `alpha.ini` puts it. False for a folder that is not a world this can read, whose
+// table is then whole and has nothing on it.
+//
+// The settings are read here rather than handed in because it is a card read, and
+// this is called on a thread that may make one.
+bool openDiorama(io::FileSystem& fs, const std::string& worldPath, world::WorldPeek* peek,
+                 DioramaGrid* grid);
 
 // Folds one chunk into its cells and their light, every height of it.
 // `chunkX`/`chunkZ` are relative to the origin, 0..kDioramaChunks-1. Leaves

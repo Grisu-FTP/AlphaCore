@@ -534,10 +534,18 @@ void WorldServer::setViewerDistance(int viewer, int distance)
     if (viewer < 0 || viewer >= kMaxViewers || !players_[kMaxPlayers + viewer].used) {
         return;
     }
-    Player& player = players_[kMaxPlayers + viewer];
-    const int wanted = std::clamp(distance, 1, kMaxViewerDistance);
-    if (player.distance != wanted) {
-        player.distance = wanted;
+    setDistance(players_[kMaxPlayers + viewer], std::clamp(distance, 1, kMaxViewerDistance));
+}
+
+void WorldServer::setMaxGuestDistance(int chunks)
+{
+    maxGuestDistance_ = std::clamp(chunks, 1, kMaxViewerDistance);
+}
+
+void WorldServer::setDistance(Player& player, int distance)
+{
+    if (player.distance != distance) {
+        player.distance = distance;
         if (player.viewSet) {
             rebuildView(player);
         }
@@ -906,7 +914,9 @@ void WorldServer::streamColumns()
         // has not loaded and the entry stays where it is to be asked about
         // again next frame.
         const int limit = std::min(int(player.owed.size()),
-                                   player.viewer ? kViewerScanLimit : kOwedScanLimit);
+                                   player.viewer || player.distance > kViewDistance
+                                       ? kViewerScanLimit
+                                       : kOwedScanLimit);
         for (int scan = 0; scan < limit; ++scan) {
             const Pending owed = player.owed[usize(scan)];
             if (world_->column(owed.chunkX, owed.chunkZ) == nullptr) {
@@ -1022,7 +1032,7 @@ void WorldServer::placeStragglers()
     }
 }
 
-int WorldServer::viewCentres(ViewCentre* out, int max) const
+int WorldServer::viewCentres(ViewCentre* out, int max, int hostDistance) const
 {
     if (out == nullptr || max <= 0) {
         return 0;
@@ -1036,6 +1046,21 @@ int WorldServer::viewCentres(ViewCentre* out, int max) const
         }
         out[count].chunkX = player.viewX;
         out[count].chunkZ = player.viewZ;
+        out[count].radius = player.distance + 1;
+        ++count;
+    }
+    const Player* furthest = nullptr;
+    for (int i = kMaxPlayers; i < kSlots; ++i) {
+        const Player& viewer = players_[i];
+        if (viewer.used && viewer.viewSet && viewer.distance > hostDistance
+            && (furthest == nullptr || viewer.distance > furthest->distance)) {
+            furthest = &viewer;
+        }
+    }
+    if (furthest != nullptr && count < max) {
+        out[count].chunkX = furthest->viewX;
+        out[count].chunkZ = furthest->viewZ;
+        out[count].radius = furthest->distance + 1;
         ++count;
     }
     return count;
@@ -2916,6 +2941,12 @@ void WorldServer::onPacket(Player& player, const Packet& p)
         // Ours; see `packet::EntityAction`. Field 0 is the guest's own id, and
         // the frame already said who it was. A corpse does not crouch.
         const int action = int(p.integer(1));
+        if (action == kActionViewDistance) {
+            setDistance(player,
+                        int(std::clamp(i64(p.integer(0)), i64(1), i64(maxGuestDistance_))));
+            write(player, makeEntityAction(player.distance, kActionViewDistance));
+            break;
+        }
         if (player.dead || (action != kActionCrouch && action != kActionUncrouch)) {
             break;
         }
