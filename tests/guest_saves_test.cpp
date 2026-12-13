@@ -549,3 +549,32 @@ TEST(one_worlds_guests_are_not_written_into_the_next_world_opened)
     CHECK(fs.exists(first.guests().c_str()));
     CHECK(!fs.exists(second.guests().c_str()));
 }
+
+TEST(a_kicked_guest_is_told_so_and_the_rest_of_the_lobby_stays)
+{
+    WorldDir dir;
+    createWorld(dir.path, world::WorldFormat::Folder);
+    Evening evening(dir.path);
+    Visitor& first = evening.visit(2, console(1));
+    Visitor& second = evening.visit(3, console(2));
+    CHECK_EQ(evening.host->guests(), 2);
+
+    evening.host->kick(net::link::kHostPlayerId);  // nobody
+    evening.host->kick(first.session.playerId());
+    evening.run();
+    CHECK(first.session.state() == net::link::GuestSession::State::Finished);
+    CHECK_EQ(first.session.reason(), std::string("The host removed you from the session."));
+    CHECK(second.session.state() == net::link::GuestSession::State::Playing);
+    std::vector<net::link::Player> players;
+    evening.host->players(&players);
+    CHECK_EQ(int(players.size()), 2);
+    CHECK_EQ(int(players[1].playerId), int(second.session.playerId()));
+    CHECK_EQ(int(second.session.players().size()), 2);
+
+    // The place is free again, and a kick is not a ban.
+    Visitor& back = evening.visit(2, console(1));
+    CHECK(back.session.state() == net::link::GuestSession::State::Playing);
+    CHECK_EQ(evening.host->guests(), 2);
+    evening.host.reset();
+    evening.streamer.close(2000);
+}

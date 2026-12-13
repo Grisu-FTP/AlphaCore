@@ -113,6 +113,11 @@ public:
     // The names in the session, host first, for a screen that lists them.
     void players(std::vector<net::link::Player>* out) const;
 
+    // **Sends a guest away**, in the lobby or in the world, on the next pump.
+    // `playerId` is one of `players`'; the host's own does nothing. It is not a
+    // ban: a guest who still has the code can join again.
+    void kick(u8 playerId);
+
     // What the streamer installs so the generator can find terrain a guest
     // made. Valid for the life of this object.
     render::WorldStreamer::TerrainSource terrainSource();

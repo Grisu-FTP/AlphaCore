@@ -183,6 +183,11 @@ void HostPlay::players(std::vector<net::link::Player>* out) const
     session_.players(out);
 }
 
+void HostPlay::kick(u8 playerId)
+{
+    session_.dismiss(playerId, "The host removed you from the session.");
+}
+
 void HostPlay::blockWatcher(void* context, i32 x, int y, i32 z)
 {
     static_cast<HostPlay*>(context)->server_.blockChanged(x, y, z);
