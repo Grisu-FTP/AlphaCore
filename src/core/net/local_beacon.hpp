@@ -8,6 +8,9 @@
 //   '3' 'D' 'A' 'L'   u16 protocol (big-endian)   u8 players   u8 maxPlayers
 //   u8 kind   u8 length, world name   u8 length, host name
 //
+// and after it, only when there is something to say, one byte of flags that
+// 3DAlpha neither writes nor reads.
+//
 // The radio under it is the platform's -- the 3DS's UDS, the Switch's LDN -- and
 // those two cannot hear each other. What is shared is what the Join list shows.
 //
@@ -27,6 +30,9 @@ namespace mc::net {
 enum class LocalKind : u8 {
     Session = 0,
     WorldOffer = 1,
+    // No world at all: a console that others connect to as its controllers.
+    // See core/net/pad_link.hpp.
+    Pairing = 2,
 };
 
 struct LocalBeacon {
@@ -35,6 +41,8 @@ struct LocalBeacon {
     std::string hostName;
     u8 players = 0;
     u8 maxPlayers = 0;
+    // **It takes consoles as controllers right now**, whichever kind it is.
+    bool pairing = false;
     // Whether the host speaks this build's link protocol. Filled in by
     // `decode`; an incompatible session is still listed, so that the player is
     // told why it cannot be joined.

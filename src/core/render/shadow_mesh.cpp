@@ -178,6 +178,9 @@ void forEachCaster(const ShadowScene& scene, float partial, Visit visit)
     if (scene.players != nullptr) {
         for (int i = 0; i < scene.players->playerCount(); ++i) {
             const net::RemotePlayer& pl = scene.players->player(i);
+            if (pl.hidden) {
+                continue;
+            }
             visit(ShadowCaster{pl.renderX(partial), pl.renderY(partial), pl.renderZ(partial),
                                0.0f, kPlayerShadowSize, 1.0f});
         }

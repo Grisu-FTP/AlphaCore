@@ -9,6 +9,7 @@ void StackDrag::reset()
     splitting_ = false;
     byTouch_ = false;
     touchOne_ = false;
+    from_ = over_ = -1;
     last_ = -1;
     count_ = 0;
 }
@@ -26,6 +27,21 @@ StackDrag::Result StackDrag::update(const Frame& in, item::ContainerSession& ses
     if (session.cursor().empty() && !splitting_) {
         last_ = -1;
         touchOne_ = false;
+    }
+
+    // **Carried by a finger**: the press is the ordinary click that picks it up,
+    // and the lift the one that puts it down.
+    if (in.touched) {
+        from_ = session.cursor().empty() && !in.quick ? in.clicked : -1;
+        over_ = from_;
+    } else if (from_ >= 0 && in.touchHeld) {
+        over_ = in.here;
+    } else if (from_ >= 0) {
+        if (in.dropOnLift && over_ >= 0 && over_ != from_
+            && session.takesOne(inventory, over_)) {
+            out.changed = session.click(world, inventory, over_, 0).changed;
+        }
+        from_ = over_ = -1;
     }
 
     // **One in each, by finger.** The press itself is the ordinary right click

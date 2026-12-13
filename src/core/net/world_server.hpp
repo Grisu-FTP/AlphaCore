@@ -293,6 +293,18 @@ public:
     // has spent a minute of the link getting there.
     static constexpr int kViewDistance = 6;
 
+    // **Somebody who watches the host play**: another console used as a gamepad,
+    // which draws this world for itself. Sent what a guest is sent, around the
+    // host's own player, and otherwise not there -- no body, no name, no save,
+    // nothing it can pick up or be hit by, no ground loaded for it, and nothing
+    // it says is listened to. Numbered from here in `SendFn`, well clear of the
+    // players.
+    static constexpr int kMaxViewers = 4;
+    static constexpr u8 kFirstViewerId = 0x80;
+    // How far one may ask to see, in chunks each way. What the host has not
+    // loaded stays owed.
+    static constexpr int kMaxViewerDistance = 32;
+
     // Where a player's bytes go. False when the link could not take them now,
     // which is ordinary back-pressure: what was refused is kept and offered
     // again next frame. `playerId` is always one player -- broadcasting is
@@ -339,6 +351,13 @@ public:
     // play: see core/net/guest_saves.hpp.
     void addPlayer(u8 playerId, const std::string& name, const GuestIdentity& who = {});
     void removePlayer(u8 playerId);
+
+    // `viewer` is 0 to `kMaxViewers` - 1. Joins at the next `pump` that knows
+    // where the host stands; adding one that is there starts it over.
+    void addViewer(int viewer, int distance);
+    void removeViewer(int viewer);
+    void setViewerDistance(int viewer, int distance);
+    int viewerCount() const;
 
     // **Who is already playing the save `who` would be given**, or 0. Two
     // consoles on one save would each hold the whole pack, and whichever spoke
@@ -484,6 +503,7 @@ private:
 
     struct Player {
         bool used = false;
+        bool viewer = false;  // see `kMaxViewers`
         u8 id = 0;
         i32 entityId = 0;
         std::string name;
@@ -531,12 +551,12 @@ private:
         // the current ones are owed. See `broadcastMove`.
         bool movesOwed = false;
 
-        // The centre the sent set was built around.
+        // Chunks each way, and the centre the sent set was built around.
+        int distance = kViewDistance;
         i32 viewX = 0, viewZ = 0;
         bool viewSet = false;
 
-        // Columns this guest holds, and the ones still owed. Both are small:
-        // (2 * kViewDistance + 1)^2 is 169 at six.
+        // Columns this guest holds, and the ones still owed: 169 at six.
         std::vector<i64> holds;
         std::vector<Pending> owed;
 
@@ -622,6 +642,12 @@ private:
 
     void login(Player& player);
     void rebuildView(Player& player);
+    // Every viewer where the host is, and "you are standing on something" once
+    // the ground there has gone out.
+    void followHost();
+    void placeViewers();
+    // The Position & Look that puts a player where this server has them.
+    void sendPlacement(Player& player);
     void streamColumns();
     void takeOven();
     void sendBlockChanges();
@@ -700,7 +726,10 @@ private:
     LocalSink localSink_ = nullptr;
     void* localCtx_ = nullptr;
 
-    Player players_[kMaxPlayers];
+    // The host, the guests, and the viewers behind them.
+    static constexpr int kSlots = kMaxPlayers + kMaxViewers;
+    Player players_[kSlots];
+    std::vector<i64> sortedHolds_;  // `rebuildView`'s, reused
     ColumnOven oven_;
 
     std::vector<DirtyColumn> dirty_;

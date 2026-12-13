@@ -113,3 +113,32 @@ TEST(a_local_beacon_cut_short_never_reads_past_its_end)
     CHECK(decodeLocalBeacon(bytes.data(), bytes.size(), &out));
     CHECK(out.worldName.empty());
 }
+
+TEST(a_console_that_takes_gamepads_says_so)
+{
+    LocalBeacon beacon;
+    beacon.kind = LocalKind::Pairing;
+    beacon.hostName = "Grisu";
+    beacon.pairing = true;
+    std::vector<u8> bytes;
+    encodeLocalBeacon(beacon, &bytes);
+    LocalBeacon out;
+    CHECK(decodeLocalBeacon(bytes.data(), bytes.size(), &out));
+    CHECK(out.kind == LocalKind::Pairing);
+    CHECK(out.pairing);
+    CHECK(out.hostName == "Grisu");
+
+    // A world that is hosted and takes them as well is still a world, and a
+    // host without the flag writes the bytes it always did.
+    beacon = sample();
+    encodeLocalBeacon(beacon, &bytes);
+    const usize plain = bytes.size();
+    CHECK(decodeLocalBeacon(bytes.data(), bytes.size(), &out));
+    CHECK(!out.pairing);
+    beacon.pairing = true;
+    encodeLocalBeacon(beacon, &bytes);
+    CHECK_EQ(bytes.size(), plain + 1);
+    CHECK(decodeLocalBeacon(bytes.data(), bytes.size(), &out));
+    CHECK(out.pairing);
+    CHECK(out.kind == LocalKind::Session);
+}

@@ -80,6 +80,9 @@ constexpr i64 kPlacementPatienceMs = 12000;
 // front; this only stops a guest at the edge of the loaded area from walking
 // all 169 of them every frame.
 constexpr int kOwedScanLimit = 24;
+// A viewer's edge is the host's own, where a whole side of the square may still
+// be loading with ground behind it in the list that is there.
+constexpr int kViewerScanLimit = 256;
 
 // The two coordinates in one integer. Built out of unsigned halves because a
 // negative chunk coordinate shifted left is undefined, and half the world has
@@ -362,7 +365,7 @@ void WorldServer::close()
 
 WorldServer::Player* WorldServer::find(u8 playerId)
 {
-    for (int i = 1; i < kMaxPlayers; ++i) {
+    for (int i = 1; i < kSlots; ++i) {
         if (players_[i].used && players_[i].id == playerId) {
             return &players_[i];
         }
@@ -486,7 +489,7 @@ void WorldServer::addPlayer(u8 playerId, const std::string& name, const GuestIde
 void WorldServer::removePlayer(u8 playerId)
 {
     Player* player = find(playerId);
-    if (player == nullptr) {
+    if (player == nullptr || player->viewer) {
         return;
     }
     remember(*player);
@@ -500,6 +503,93 @@ void WorldServer::removePlayer(u8 playerId)
     *player = Player{};
 }
 
+// ---- the viewers -----------------------------------------------------------
+
+void WorldServer::addViewer(int viewer, int distance)
+{
+    if (world_ == nullptr || viewer < 0 || viewer >= kMaxViewers) {
+        return;
+    }
+    Player& player = players_[kMaxPlayers + viewer];
+    player = Player{};
+    player.used = true;
+    player.viewer = true;
+    player.id = u8(kFirstViewerId + viewer);
+    // Nobody's: every entity in the world counts up from one.
+    player.entityId = -1 - viewer;
+    player.distance = std::clamp(distance, 1, kMaxViewerDistance);
+    // It is this build, so it knows every packet there is.
+    player.extended = true;
+}
+
+void WorldServer::removeViewer(int viewer)
+{
+    if (viewer >= 0 && viewer < kMaxViewers) {
+        players_[kMaxPlayers + viewer] = Player{};
+    }
+}
+
+void WorldServer::setViewerDistance(int viewer, int distance)
+{
+    if (viewer < 0 || viewer >= kMaxViewers || !players_[kMaxPlayers + viewer].used) {
+        return;
+    }
+    Player& player = players_[kMaxPlayers + viewer];
+    const int wanted = std::clamp(distance, 1, kMaxViewerDistance);
+    if (player.distance != wanted) {
+        player.distance = wanted;
+        if (player.viewSet) {
+            rebuildView(player);
+        }
+    }
+}
+
+int WorldServer::viewerCount() const
+{
+    int n = 0;
+    for (int i = kMaxPlayers; i < kSlots; ++i) {
+        n += players_[i].used ? 1 : 0;
+    }
+    return n;
+}
+
+void WorldServer::followHost()
+{
+    const Player& self = players_[0];
+    for (int i = kMaxPlayers; i < kSlots; ++i) {
+        Player& player = players_[i];
+        if (!player.used) {
+            continue;
+        }
+        player.x = self.x;
+        player.feetY = self.feetY;
+        player.eyeY = self.eyeY;
+        player.z = self.z;
+        player.yaw = self.yaw;
+        player.pitch = self.pitch;
+        if (player.viewSet
+            && (i32(std::floor(player.x / 16.0)) != player.viewX
+                || i32(std::floor(player.z / 16.0)) != player.viewZ)) {
+            rebuildView(player);
+        }
+    }
+}
+
+void WorldServer::placeViewers()
+{
+    for (int i = kMaxPlayers; i < kSlots; ++i) {
+        Player& player = players_[i];
+        // **What it holds, not what just left the oven**: the host may have
+        // walked onto a column that went out a moment ago.
+        if (player.used && player.loggedIn && !player.placed
+            && std::find(player.holds.begin(), player.holds.end(),
+                         columnKey(player.viewX, player.viewZ))
+                   != player.holds.end()) {
+            sendPlacement(player);
+        }
+    }
+}
+
 // ---- writing ---------------------------------------------------------------
 
 void WorldServer::write(Player& player, const Packet& packet)
@@ -509,7 +599,7 @@ void WorldServer::write(Player& player, const Packet& packet)
 
 void WorldServer::broadcast(const Packet& packet, u8 exceptPlayerId)
 {
-    for (int i = 1; i < kMaxPlayers; ++i) {
+    for (int i = 1; i < kSlots; ++i) {
         Player& player = players_[i];
         if (!player.used || !player.loggedIn || player.id == exceptPlayerId) {
             continue;
@@ -520,7 +610,7 @@ void WorldServer::broadcast(const Packet& packet, u8 exceptPlayerId)
 
 void WorldServer::broadcastMove(const Packet& packet, u8 exceptPlayerId)
 {
-    for (int i = 1; i < kMaxPlayers; ++i) {
+    for (int i = 1; i < kSlots; ++i) {
         Player& player = players_[i];
         if (!player.used || !player.loggedIn || player.id == exceptPlayerId) {
             continue;
@@ -650,7 +740,8 @@ void WorldServer::login(Player& player)
     // **What they were carrying when they last left.** The server's only push
     // of an inventory in this protocol is exactly this one, at login; after it
     // the client owns the pack again and pushes its own changes back.
-    if (const GuestSave* saved = guestSaves_.find(player.saveKey)) {
+    const GuestSave* saved = player.viewer ? nullptr : guestSaves_.find(player.saveKey);
+    if (saved != nullptr) {
         if (saved->haveInventory) {
             write(player, makeInventory(kInventoryMain, saved->main.data(),
                                         int(saved->main.size())));
@@ -664,6 +755,9 @@ void WorldServer::login(Player& player)
     // in a column this guest has not got yet is harmless -- `RemoteEntities`
     // keeps a place, not a block -- and doing it here means nobody has to
     // remember to do it later.
+    //
+    // A viewer is told what each looks like too; a guest is once it has shown it
+    // would understand (`acceptSkin`).
     for (int i = 0; i < kMaxPlayers; ++i) {
         Player& other = players_[i];
         if (!other.used || other.id == player.id || !other.loggedIn) {
@@ -683,6 +777,9 @@ void WorldServer::login(Player& player)
         } else if (other.sneaking) {
             write(player, makeEntityAction(other.entityId, kActionCrouch));
         }
+        if (player.viewer && other.skin.size() == kSkinPageBytes) {
+            write(player, makePlayerSkin(other.entityId, other.skin.data()));
+        }
     }
 
     // **"The host is in nothing"**, which is also how a guest learns this host
@@ -693,11 +790,13 @@ void WorldServer::login(Player& player)
     write(player, makeUseEntity(host().entityId, kNoVehicle, false));
 
     // ...and everyone else hears about this one.
-    fillNamedSpawn(player);
-    announce(packet_, player.id);
-    player.spawned = true;
-    if (wearsAnything(player.worn)) {
-        announce(makeWorn(player.entityId, player.worn), player.id);
+    if (!player.viewer) {
+        fillNamedSpawn(player);
+        announce(packet_, player.id);
+        player.spawned = true;
+        if (wearsAnything(player.worn)) {
+            announce(makeWorn(player.entityId, player.worn), player.id);
+        }
     }
 
     // **Everything alive, again.** `knownItems_` and `knownMobs_` record what
@@ -741,7 +840,7 @@ void WorldServer::rebuildView(Player& player)
     // **Let go of what is behind them.** One ring of slack past the view, so a
     // player pacing over a chunk border does not make the host resend the
     // column they just left.
-    constexpr i32 kKeep = kViewDistance + 1;
+    const i32 kKeep = player.distance + 1;
     for (usize i = 0; i < player.holds.size();) {
         const i64 key = player.holds[i];
         const i32 cx = i32(u32(u64(key) >> 32));
@@ -759,11 +858,12 @@ void WorldServer::rebuildView(Player& player)
         player.holds.pop_back();
     }
 
-    // What is owed, nearest first. Rebuilt rather than patched: it is 169
-    // entries and this runs when a player crosses a chunk border, not every
-    // frame.
+    // What is owed, nearest first. Rebuilt rather than patched: this runs when a
+    // player crosses a chunk border, not every frame.
+    sortedHolds_ = player.holds;
+    std::sort(sortedHolds_.begin(), sortedHolds_.end());
     player.owed.clear();
-    for (int radius = 0; radius <= kViewDistance; ++radius) {
+    for (int radius = 0; radius <= player.distance; ++radius) {
         for (int dz = -radius; dz <= radius; ++dz) {
             for (int dx = -radius; dx <= radius; ++dx) {
                 if (std::max(std::abs(dx), std::abs(dz)) != radius) {
@@ -772,8 +872,7 @@ void WorldServer::rebuildView(Player& player)
                 const i32 cx = centreX + dx;
                 const i32 cz = centreZ + dz;
                 const i64 key = columnKey(cx, cz);
-                if (std::find(player.holds.begin(), player.holds.end(), key)
-                    != player.holds.end()) {
+                if (std::binary_search(sortedHolds_.begin(), sortedHolds_.end(), key)) {
                     continue;
                 }
                 player.owed.push_back(Pending{cx, cz});
@@ -784,7 +883,7 @@ void WorldServer::rebuildView(Player& player)
 
 void WorldServer::streamColumns()
 {
-    for (int i = 1; i < kMaxPlayers; ++i) {
+    for (int i = 1; i < kSlots; ++i) {
         Player& player = players_[i];
         if (!player.used || !player.loggedIn) {
             continue;
@@ -806,7 +905,8 @@ void WorldServer::streamColumns()
         // holds.** The list is nearest-first, so a gap in it is ground the host
         // has not loaded and the entry stays where it is to be asked about
         // again next frame.
-        const int limit = std::min(int(player.owed.size()), kOwedScanLimit);
+        const int limit = std::min(int(player.owed.size()),
+                                   player.viewer ? kViewerScanLimit : kOwedScanLimit);
         for (int scan = 0; scan < limit; ++scan) {
             const Pending owed = player.owed[usize(scan)];
             if (world_->column(owed.chunkX, owed.chunkZ) == nullptr) {
@@ -868,24 +968,30 @@ void WorldServer::takeOven()
         // client closes its Downloading Terrain screen on the first Position &
         // Look, so sending it before there is anything to stand on drops the
         // player through the world.
-        if (!player->placed && chunkX == player->viewX && chunkZ == player->viewZ) {
+        if (!player->viewer && !player->placed && chunkX == player->viewX
+            && chunkZ == player->viewZ) {
             // **The lift, here and nowhere else.** This is the first and only
             // moment the ground under this player is known to be loaded, which
             // is what `Entity`'s method needs to be able to answer at all.
             player->feetY = world_->settleFeet(player->x, player->feetY, player->z);
             player->eyeY = player->feetY + 1.62;
-            packet_.reset(packet::PlayerPositionLook);
-            packet_.pushReal(player->x);
-            packet_.pushReal(player->eyeY);
-            packet_.pushReal(player->feetY);
-            packet_.pushReal(player->z);
-            packet_.pushReal(double(player->yaw));
-            packet_.pushReal(double(player->pitch));
-            packet_.pushInt(0);
-            write(*player, packet_);
-            player->placed = true;
+            sendPlacement(*player);
         }
     }
+}
+
+void WorldServer::sendPlacement(Player& player)
+{
+    packet_.reset(packet::PlayerPositionLook);
+    packet_.pushReal(player.x);
+    packet_.pushReal(player.eyeY);
+    packet_.pushReal(player.feetY);
+    packet_.pushReal(player.z);
+    packet_.pushReal(double(player.yaw));
+    packet_.pushReal(double(player.pitch));
+    packet_.pushInt(0);
+    write(player, packet_);
+    player.placed = true;
 }
 
 void WorldServer::placeStragglers()
@@ -951,7 +1057,7 @@ void WorldServer::blockChanged(i32 x, int y, i32 z)
     // Nobody to tell. This is the fluid's path -- hundreds of calls a tick --
     // so the single-player cost of hosting nothing has to be one compare.
     bool anyone = false;
-    for (int i = 1; i < kMaxPlayers; ++i) {
+    for (int i = 1; i < kSlots; ++i) {
         if (players_[i].used && players_[i].loggedIn) {
             anyone = true;
             break;
@@ -1005,7 +1111,7 @@ void WorldServer::sendBlockChanges()
 
         // **A column somebody is waiting on is now out of date.** Marked here
         // and discarded when the oven hands it back; see `Player::stale`.
-        for (int i = 1; i < kMaxPlayers; ++i) {
+        for (int i = 1; i < kSlots; ++i) {
             Player& player = players_[i];
             if (!player.used
                 || std::find(player.inOven.begin(), player.inOven.end(), key)
@@ -1020,7 +1126,7 @@ void WorldServer::sendBlockChanges()
 
         if (column.overflowed || held == nullptr) {
             // Send it again from scratch, to whoever had it.
-            for (int i = 1; i < kMaxPlayers; ++i) {
+            for (int i = 1; i < kSlots; ++i) {
                 Player& player = players_[i];
                 if (!player.used || !player.loggedIn) {
                     continue;
@@ -1065,7 +1171,7 @@ void WorldServer::sendBlockChanges()
             }
         }
 
-        for (int i = 1; i < kMaxPlayers; ++i) {
+        for (int i = 1; i < kSlots; ++i) {
             Player& player = players_[i];
             if (!player.used || !player.loggedIn) {
                 continue;
@@ -1213,7 +1319,7 @@ void WorldServer::acceptSkin(Player& player, const Packet& p)
 
 void WorldServer::broadcastExtended(const Packet& packet, u8 exceptPlayerId)
 {
-    for (int i = 1; i < kMaxPlayers; ++i) {
+    for (int i = 1; i < kSlots; ++i) {
         Player& player = players_[i];
         if (!player.used || !player.loggedIn || !player.extended || player.id == exceptPlayerId) {
             continue;
@@ -2539,7 +2645,7 @@ void WorldServer::syncMobs(i64 nowMillis)
 void WorldServer::feed(u8 playerId, const u8* data, usize size)
 {
     Player* player = find(playerId);
-    if (player == nullptr || size == 0) {
+    if (player == nullptr || player->viewer || size == 0) {
         return;
     }
     if (player->inStart > 0) {
@@ -2902,9 +3008,11 @@ void WorldServer::pump(i64 nowMillis)
     }
     nowMs_ = nowMillis;
 
-    for (int i = 1; i < kMaxPlayers; ++i) {
+    followHost();
+    for (int i = 1; i < kSlots; ++i) {
         Player& player = players_[i];
-        if (player.used && !player.loggedIn) {
+        // A viewer has no place of its own to start from.
+        if (player.used && !player.loggedIn && (!player.viewer || hostPosed_)) {
             login(player);
         }
     }
@@ -2914,10 +3022,11 @@ void WorldServer::pump(i64 nowMillis)
     sendBlockChanges();
     streamColumns();
     takeOven();
+    placeViewers();
     placeStragglers();
     // A guest that was sent no positions while it was behind, and has caught
     // up, is given every current one before anything newer is written.
-    for (int i = 1; i < kMaxPlayers; ++i) {
+    for (int i = 1; i < kSlots; ++i) {
         Player& player = players_[i];
         if (player.used && player.loggedIn && player.movesOwed
             && player.outbox.size() < kMoveLowWater) {
@@ -2940,7 +3049,7 @@ void WorldServer::pump(i64 nowMillis)
         broadcast(packet_, 0);
     }
 
-    for (int i = 1; i < kMaxPlayers; ++i) {
+    for (int i = 1; i < kSlots; ++i) {
         Player& player = players_[i];
         if (player.used && !player.outbox.empty()) {
             flush(player);
@@ -2957,7 +3066,7 @@ bool WorldServer::starved(u8 playerId) const
 u32 WorldServer::columnsQueued() const
 {
     u32 n = 0;
-    for (int i = 1; i < kMaxPlayers; ++i) {
+    for (int i = 1; i < kSlots; ++i) {
         if (players_[i].used) {
             n += u32(players_[i].owed.size());
         }
@@ -2968,7 +3077,7 @@ u32 WorldServer::columnsQueued() const
 usize WorldServer::outboundBytes() const
 {
     usize n = 0;
-    for (int i = 1; i < kMaxPlayers; ++i) {
+    for (int i = 1; i < kSlots; ++i) {
         if (players_[i].used) {
             n += players_[i].outbox.size();
         }

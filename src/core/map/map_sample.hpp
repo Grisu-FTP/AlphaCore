@@ -82,6 +82,11 @@ struct MapChunkSample {
     u8 depth[kChunkSamples] = {};
 };
 
+// Where a chunk is.
+struct ChunkAt {
+    i32 x = 0, z = 0;
+};
+
 // **Does this block show up on a map at all?**
 //
 // Later versions ask `Material`: air, glass, fire and `circuits` -- rails,

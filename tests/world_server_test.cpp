@@ -2841,3 +2841,158 @@ TEST(the_hosts_held_item_reaches_its_guests_once_per_change_and_a_later_joiner)
     CHECK(spawnedHolding);
     server.close();
 }
+
+// ---- the viewers: consoles that watch the host play ------------------------
+
+namespace {
+
+constexpr u8 kViewer = WorldServer::kFirstViewerId;
+
+void addSquare(FakeWorld& world, int radius)
+{
+    for (int x = -radius; x <= radius; ++x) {
+        for (int z = -radius; z <= radius; ++z) {
+            world.add(x, z);
+        }
+    }
+}
+
+}  // namespace
+
+TEST(a_viewer_is_sent_the_ground_around_the_host_as_far_as_it_asked)
+{
+    FakeWorld world;
+    addSquare(world, 4);
+    Sink sink;
+    WorldServer server;
+    server.open(&world, &Sink::send, &sink, "host");
+    server.addViewer(0, 2);
+    settle(server, 20);
+    CHECK(sink.streams[kViewer].empty());  // nobody has said where the host is
+
+    server.setHostPose(8.0, 42.0, 8.0, 0.0f, 0.0f);
+    settle(server);
+    CHECK_EQ(sink.count(kViewer, packet::Login), 1);
+    CHECK_EQ(sink.count(kViewer, packet::MapChunk), 25);
+    CHECK_EQ(sink.count(kViewer, packet::PlayerPositionLook), 1);
+    // The host is somebody to draw, for when the camera is behind them.
+    CHECK_EQ(sink.count(kViewer, packet::NamedEntitySpawn), 1);
+
+    server.setViewerDistance(0, 3);
+    settle(server);
+    CHECK_EQ(sink.count(kViewer, packet::MapChunk), 49);
+
+    // ...and it walks with the host, without a word from the viewer.
+    server.setHostPose(24.0, 42.0, 8.0, 0.0f, 0.0f);
+    settle(server);
+    CHECK_EQ(sink.count(kViewer, packet::MapChunk), 56);
+    CHECK_EQ(sink.count(kViewer, packet::PlayerPositionLook), 1);
+}
+
+TEST(a_viewer_is_nobody_in_the_world)
+{
+    FakeWorld world;
+    addSquare(world, 1);
+    Sink sink;
+    WorldServer server;
+    server.open(&world, &Sink::send, &sink, "host");
+    server.setHostPose(8.0, 42.0, 8.0, 0.0f, 0.0f);
+    server.addPlayer(kGuest, "guest");
+    server.addViewer(3, 1);
+    settle(server);
+
+    CHECK_EQ(server.playerCount(), 1);
+    CHECK_EQ(server.viewerCount(), 1);
+    // The guest hears about the host and not about whoever is watching.
+    CHECK_EQ(sink.count(kGuest, packet::NamedEntitySpawn), 1);
+    // The viewer is shown both.
+    CHECK_EQ(sink.count(u8(kViewer + 3), packet::NamedEntitySpawn), 2);
+
+    WorldServer::ViewCentre centres[8];
+    CHECK_EQ(server.viewCentres(centres, 8), 1);
+    entity::RemoteTarget targets[8];
+    CHECK_EQ(server.arrowTargets(targets, 8), 1);
+
+    // It cannot say anything, and cannot be taken out as a player.
+    const u8 id = u8(kViewer + 3);
+    feedPacket(server, id, makeDig(3, 8, 41, 8, 1));
+    movePlayer(server, id, 100.0, 100.0);
+    CHECK(world.broke.empty());
+    server.removePlayer(id);
+    CHECK_EQ(server.viewerCount(), 1);
+
+    std::vector<u8> saves;
+    server.rememberEverybody();
+    CHECK(server.guestSaves().encode(&saves));
+    const std::string text(saves.begin(), saves.end());
+    CHECK(text.find("guest") != std::string::npos);
+
+    server.removeViewer(3);
+    CHECK_EQ(server.viewerCount(), 0);
+    const usize before = sink.streams[id].size();
+    settle(server, 100);
+    CHECK_EQ(sink.streams[id].size(), before);
+}
+
+TEST(a_viewer_leaves_every_guest_slot_free_and_there_is_room_for_four)
+{
+    FakeWorld world;
+    world.add(0, 0);
+    Sink sink;
+    WorldServer server;
+    server.open(&world, &Sink::send, &sink, "host");
+    server.setHostPose(8.0, 42.0, 8.0, 0.0f, 0.0f);
+    for (int i = -1; i <= WorldServer::kMaxViewers; ++i) {
+        server.addViewer(i, 1);
+    }
+    for (int i = 1; i < WorldServer::kMaxPlayers; ++i) {
+        server.addPlayer(u8(i + 1), "guest");
+    }
+    settle(server);
+    CHECK_EQ(server.viewerCount(), WorldServer::kMaxViewers);
+    CHECK_EQ(server.playerCount(), WorldServer::kMaxPlayers - 1);
+    for (int i = 0; i < WorldServer::kMaxViewers; ++i) {
+        CHECK_EQ(sink.count(u8(kViewer + i), packet::MapChunk), 1);
+    }
+}
+
+TEST(a_block_changed_by_the_host_reaches_a_viewer)
+{
+    FakeWorld world;
+    world.add(0, 0);
+    Sink sink;
+    WorldServer server;
+    server.open(&world, &Sink::send, &sink, "host");
+    server.setHostPose(8.0, 42.0, 8.0, 0.0f, 0.0f);
+    server.addViewer(0, 1);
+    settle(server);
+
+    world.mutableColumn(0, 0)->setBlock(3, 41, 4, block::BlockId(4));
+    server.blockChanged(3, 41, 4);
+    settle(server, 10);
+    const Packet change = sink.last(kViewer, packet::BlockChange);
+    CHECK_EQ(int(change.id), int(packet::BlockChange));
+    CHECK_EQ(change.integer(3), i64(4));
+
+    // Coming back starts it over, with the ground again.
+    server.addViewer(0, 1);
+    settle(server);
+    CHECK_EQ(sink.count(kViewer, packet::Login), 2);
+    CHECK_EQ(sink.count(kViewer, packet::MapChunk), 2);
+}
+
+TEST(a_viewer_draws_the_hosts_skin)
+{
+    FakeWorld world;
+    world.add(0, 0);
+    Sink sink;
+    WorldServer server;
+    server.open(&world, &Sink::send, &sink, "host");
+    server.setHostPose(8.0, 42.0, 8.0, 0.0f, 0.0f);
+    const std::vector<u8> page = skinPage(90);
+    server.setHostSkin(page.data(), page.size());
+    server.addViewer(0, 1);
+    settle(server, 40);
+    CHECK_EQ(sink.count(kViewer, packet::PlayerSkin), 1);
+    CHECK_EQ(sink.last(kViewer, packet::PlayerSkin).integer(0), i64(kFirstPlayerEntityId));
+}

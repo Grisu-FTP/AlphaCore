@@ -1,0 +1,75 @@
+#pragma once
+
+// **Who a local player is**, for a console that several people play on at once.
+//
+// The first player is the one the console started the game for, and everything
+// global is theirs: the render distance, the texture pack, the volumes. A player
+// beside them brings only what is about *them* -- how their stick and mouse
+// feel, their skin, and who they are online -- read out of the settings file
+// they have on this console as a first player. A guest has no file, and plays
+// with the defaults and without an online identity.
+
+#include "core/io/file_system.hpp"
+#include "core/settings/settings_file.hpp"
+#include "core/util/types.hpp"
+
+#include <string>
+
+namespace mc::play {
+
+// A name for a user that costs nothing to copy or compare: one of the guests, or
+// one of the console's accounts under whatever 16 bytes the port knows it by.
+struct UserRef {
+    enum class Kind : u8 { None, Guest, Account };
+
+    Kind kind = Kind::None;
+    u8 number = 0;  // a guest's, from 1
+    u8 account[16] = {};
+
+    static UserRef guest(int number);
+    static UserRef fromAccount(const u8* id16);
+
+    bool operator==(const UserRef& o) const;
+    bool operator!=(const UserRef& o) const { return !(*this == o); }
+};
+
+// "Guest 2".
+std::string guestName(int number);
+
+// **The part of `GameSettings` that is one player's own.** Same names, same
+// meanings and same "not chosen yet" values as there.
+struct PlayerSettings {
+    int lookSensitivity = -1;
+    bool invertLook = false;
+    bool swapSticks = false;
+    settings::MouseMode mouseMode = settings::MouseMode::Off;
+    int mouseSensitivity = -1;
+    std::string skin;
+    // Online: where they connect, and the account the server last said this is.
+    std::string serverUrl;
+    settings::OnlinePrivacy onlinePrivacy = settings::OnlinePrivacy::CodeOnly;
+    std::string accountHandle;
+    std::string accountName;
+};
+
+PlayerSettings playerSettingsOf(const settings::GameSettings& settings);
+
+struct PlayerProfile {
+    UserRef user;
+    std::string name;
+    PlayerSettings settings;
+    // As `OnlinePlatform` gives them for the first player. Empty for a guest,
+    // who cannot log in.
+    std::string identity;
+    std::string identityKeyPath;
+
+    bool canGoOnline() const { return !identity.empty() && !identityKeyPath.empty(); }
+};
+
+PlayerProfile guestProfile(int number);
+
+// Fills `profile->settings` from a user's own settings file. False when they have
+// none, which leaves the defaults: they have never started the game themselves.
+bool loadPlayerSettings(io::FileSystem& fs, const std::string& path, PlayerProfile* profile);
+
+}  // namespace mc::play

@@ -181,7 +181,16 @@ RemotePlayer* RemoteEntities::addPlayer(i32 id)
     player = RemotePlayer{};
     player.id = id;
     player.used = true;
+    player.hidden = id == hidden_;
     return &player;
+}
+
+void RemoteEntities::hide(i32 entityId)
+{
+    hidden_ = entityId;
+    for (RemotePlayer& player : players_) {
+        player.hidden = player.used && player.id == entityId;
+    }
 }
 
 void RemoteEntities::removePlayer(i32 id)

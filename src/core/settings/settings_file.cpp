@@ -37,6 +37,13 @@ bool loadSettings(io::FileSystem& fs, const char* path, GameSettings* out)
             }
             continue;
         }
+        if (key == "gamepad_distance") {
+            int distance = 0;
+            if (parseInt(value, &distance)) {
+                out->gamepadDistance = distance;
+            }
+            continue;
+        }
         if (key == "autosave_seconds") {
             int seconds = 0;
             if (parseInt(value, &seconds)) {
@@ -244,6 +251,8 @@ bool saveSettings(io::FileSystem& fs, const char* path, const GameSettings& sett
     std::snprintf(line, sizeof(line), "render_distance=%d\n", settings.renderDistance);
     text += line;
 
+    std::snprintf(line, sizeof(line), "gamepad_distance=%d\n", settings.gamepadDistance);
+    text += line;
     std::snprintf(line, sizeof(line), "autosave_seconds=%d\n", settings.autosaveSeconds);
     text += line;
     std::snprintf(line, sizeof(line), "chunk_cache_mb=%d\n", settings.chunkCacheMB);

@@ -181,7 +181,7 @@ int buildRemotePlayers(const net::RemoteEntities& entities, double originX, doub
     const int before = passes->bodyCount;
     for (int index = 0; index < entities.playerCount(); ++index) {
         const net::RemotePlayer& player = entities.player(index);
-        if (!player.used) {
+        if (!player.used || player.hidden) {
             continue;
         }
         const double rx = player.renderX(partial) - originX;
@@ -247,7 +247,7 @@ int buildNameTags(const net::RemoteEntities& entities, const texture::FontImage&
     int written = 0;
     for (int index = 0; index < entities.playerCount(); ++index) {
         const net::RemotePlayer& player = entities.player(index);
-        if (!player.used || player.name[0] == '\0') {
+        if (!player.used || player.hidden || player.name[0] == '\0') {
             continue;
         }
 

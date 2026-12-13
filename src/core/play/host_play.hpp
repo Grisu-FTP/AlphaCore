@@ -99,6 +99,29 @@ public:
     // is the other way round -- there is no menu, and `pump` does both.
     void pumpLobby();
 
+    // **No session at all: a world served only to the consoles that watch it**
+    // (`net::WorldServer::kMaxViewers`), which is what single player needs for a
+    // console used as a gamepad. May be called in the middle of a game. There is
+    // no link, nobody can join, and no save is read or written.
+    void openForViewers(const std::string& hostName);
+
+    // **One of those consoles**, with or without a session beside it. `send` has
+    // the meaning `net::WorldServer::SendFn` gives it and is called inside
+    // `pump`. Adding one that is there starts it over.
+    using ViewerSend = bool (*)(void* ctx, int viewer, const u8* data, usize size);
+    void setViewerSend(ViewerSend send, void* ctx)
+    {
+        viewerSend_ = send;
+        viewerCtx_ = ctx;
+    }
+    void addViewer(int viewer, int distance) { server_.addViewer(viewer, distance); }
+    void removeViewer(int viewer) { server_.removeViewer(viewer); }
+    void setViewerDistance(int viewer, int distance)
+    {
+        server_.setViewerDistance(viewer, distance);
+    }
+    int viewerCount() const { return server_.viewerCount(); }
+
     // Whether `openLobby` ran and `open` has not yet: a session with guests in
     // it and no world behind it.
     bool inLobby() const { return lobby_; }
@@ -367,6 +390,9 @@ private:
     net::link::HostSession session_;
     net::link::TerrainPool pool_;
     net::WorldServer server_;
+    ViewerSend viewerSend_ = nullptr;
+    void* viewerCtx_ = nullptr;
+    bool viewersOnly_ = false;  // see `openForViewers`
     std::string hostName_;
     bool everOpened_ = false;
     // A session with a player list and no world behind it yet. See `openLobby`.

@@ -55,6 +55,7 @@ TEST(settings_round_trip)
 
     GameSettings written;
     written.renderDistance = 10;
+    written.gamepadDistance = 4;
     written.texturePack = "minecraft-a1.1.2_01-client.zip";
     written.skin = "file:Steve.png";
     written.lookSensitivity = 135;
@@ -64,6 +65,7 @@ TEST(settings_round_trip)
     GameSettings read;
     CHECK(settings::loadSettings(fs, path.c_str(), &read));
     CHECK_EQ(read.renderDistance, 10);
+    CHECK_EQ(read.gamepadDistance, 4);
     CHECK_EQ(read.lookSensitivity, 135);
     // The Controls row is a word in the file rather than a number, so the round
     // trip is through `controlSchemeToken` -- and a file that was written by

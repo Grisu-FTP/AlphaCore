@@ -200,6 +200,9 @@ struct RemotePlayer {
     // `dead` is a 3 in an Entity Status, and `deathTime` then counts the
     // twenty ticks `EntityLiving`'s method gives a body to fall over before it goes in a
     // puff: `EntityPlayer` overrides none of it, so a player dies the way an animal does.
+    // **Not to be drawn**: the one whose eyes this console looks through. See
+    // `RemoteEntities::hide`.
+    bool hidden = false;
     bool sneaking = false;
     // a field of another original class: sitting in a boat, a cart or on a pig. a1.1.2's client registers
     // no Attach Entity (0x27), so against a Java server a visitor is never told
@@ -314,6 +317,11 @@ public:
     // names this player is told from one about somebody else. Zero -- a host,
     // or a guest that has not logged in -- never drives anything.
     void setSelf(i32 entityId) { self_ = entityId; }
+
+    // The player with this id is kept up to date and drawn nowhere -- no body, no
+    // name, no shadow. Ids start at one; 0 hides nobody. For a console that
+    // watches through somebody's eyes (core/play/watch_play.hpp).
+    void hide(i32 entityId);
 
     // **The boat or cart this console's player is steering**, which the host
     // put them in. Run here, by this console's own physics and its player's
@@ -511,6 +519,7 @@ private:
     i32 nextProvisionalId_ = -1;
     u32 revertedDrops_ = 0;
     i32 self_ = 0;
+    i32 hidden_ = 0;
     bool hostRides_ = false;
     IncomingBlast blast_;
     // The host put this player in something this console could not take the

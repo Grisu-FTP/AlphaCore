@@ -7,6 +7,9 @@
 //     crosses and shares the stack out evenly between them, live.
 //   * The *one* button held (or a finger with it held) drops one item into every
 //     slot the cursor enters; entering a slot again drops another.
+//   * A finger that picked a stack up and carried it to another slot puts it
+//     down there as it lifts (`dropOnLift`). Over nothing, or over something
+//     else, the stack stays on the cursor.
 //
 // A press that never leaves its slot ends up as the ordinary click would. The
 // port keeps the cursor, the pointer and the pad; this is told which slot they
@@ -29,6 +32,9 @@ public:
         bool quick = false;   // ...as a shift-click
         bool touched = false;    // a finger landed this frame
         bool touchHeld = false;  // a finger is down
+        // The finger has gone far enough to mean another slot; looked at on the
+        // frame it lifts. A port that leaves it out carries stacks by two taps.
+        bool dropOnLift = false;
         bool placePressed = false, placeHeld = false;
         bool onePressed = false, oneHeld = false;
     };
@@ -57,6 +63,8 @@ private:
     bool splitting_ = false;
     bool byTouch_ = false;   // the split is a finger's, not the button's
     bool touchOne_ = false;  // a finger is dropping one per slot
+    int from_ = -1;          // where the finger that is down picked a stack up
+    int over_ = -1;          // ...and the slot it is over now
     int last_ = -1;          // the slot the last single item went into
     int count_ = 0;
     int slots_[kMaxSlots] = {};

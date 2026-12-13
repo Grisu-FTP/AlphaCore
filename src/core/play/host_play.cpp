@@ -163,6 +163,14 @@ void HostPlay::openLobby(SessionLink& link, const std::string& worldName,
     lobby_ = true;
 }
 
+void HostPlay::openForViewers(const std::string& hostName)
+{
+    viewersOnly_ = true;
+    hostName_ = hostName;
+    entities_.clear();
+    server_.open(this, &HostPlay::sendToGuest, this, hostName_);
+}
+
 void HostPlay::announceAway(u32 expectedMs)
 {
     if (link_ != nullptr && link_->active()) {
@@ -196,6 +204,11 @@ void HostPlay::blockWatcher(void* context, i32 x, int y, i32 z)
 bool HostPlay::sendToGuest(void* context, u8 playerId, const u8* data, usize size)
 {
     auto* self = static_cast<HostPlay*>(context);
+    if (playerId >= net::WorldServer::kFirstViewerId) {
+        return self->viewerSend_ != nullptr
+               && self->viewerSend_(self->viewerCtx_,
+                                    int(playerId) - net::WorldServer::kFirstViewerId, data, size);
+    }
     return self->session_.sendGamePacket(playerId, data, size);
 }
 
@@ -274,6 +287,13 @@ void HostPlay::close(const std::string& reason)
         savesWorld_->setGuestSavesSource(nullptr, nullptr);
         savesWorld_ = nullptr;
     }
+    if (viewersOnly_) {
+        viewersOnly_ = false;
+        streamer_ = nullptr;
+        entities_.clear();
+        server_.close();
+        return;
+    }
     if (link_ == nullptr || !link_->active()) {
         return;
     }
@@ -296,6 +316,20 @@ void HostPlay::pump(render::WorldStreamer& world, render::ChunkRenderer& chunks,
                     entity::FallingBlockSystem& falling, entity::PrimedTntSystem& tnt,
                     gui::ChatLog& chat, const u8* fontWidths)
 {
+    if (viewersOnly_) {
+        streamer_ = &world;
+        effects_ = &effects;
+        drops_ = &drops;
+        falling_ = &falling;
+        tnt_ = &tnt;
+        server_.pump(serverMillis());
+        streamer_ = nullptr;
+        effects_ = nullptr;
+        drops_ = nullptr;
+        falling_ = nullptr;
+        tnt_ = nullptr;
+        return;
+    }
     if (link_ == nullptr) {
         return;
     }
@@ -430,15 +464,16 @@ void HostPlay::pump(render::WorldStreamer& world, render::ChunkRenderer& chunks,
 
 void HostPlay::swing()
 {
-    if (link_ == nullptr || !link_->active() || session_.guestCount() == 0) {
-        return;
+    const bool guests = link_ != nullptr && link_->active() && session_.guestCount() > 0;
+    if (guests || server_.viewerCount() > 0) {
+        server_.hostSwing();
     }
-    server_.hostSwing();
 }
 
 void HostPlay::reportPose(const entity::PlayerBody& body, const Camera& camera)
 {
-    if (link_ == nullptr || !link_->active()) {
+    const bool session = link_ != nullptr && link_->active();
+    if (!session && !viewersOnly_) {
         return;
     }
 
@@ -451,7 +486,7 @@ void HostPlay::reportPose(const entity::PlayerBody& body, const Camera& camera)
     // already in them. See `turn` above.
     server_.setHostPose(body.x, body.box.minY, body.z, camera.yaw, camera.pitch);
 
-    if (session_.guestCount() == 0) {
+    if (!session || session_.guestCount() == 0) {
         return;
     }
     // **Twenty a second, not sixty.** This is called once a frame, but a1.1.2

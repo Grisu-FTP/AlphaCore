@@ -39,6 +39,11 @@ struct GameSettings {
     // see from here.
     int renderDistance = 0;
 
+    // The same for this console while it is another one's gamepad and draws that
+    // one's world (core/play/watch_play.hpp). Switch only; every port keeps the
+    // key, so a file carried over loses nothing.
+    int gamepadDistance = 0;
+
     // The pack's file name inside the packs folder, or empty for the built-in
     // Dev Art. A name rather than a path, so moving the card's alpha folder
     // does not orphan the setting.

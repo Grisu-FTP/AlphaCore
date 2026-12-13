@@ -152,3 +152,39 @@ TEST(a_finger_drags_both_ways_without_a_button_of_its_own)
     CHECK_EQ(g.in(2), 1);
     CHECK_EQ(g.cursor(), 4);
 }
+
+// Picked up, carried over and let go, in one go.
+TEST(a_finger_puts_a_stack_down_where_it_lifts)
+{
+    const auto carry = [](Held& h, int to, bool far) {
+        StackDrag::Frame f;
+        f.touched = f.touchHeld = true;
+        f.here = f.clicked = h.at(0);
+        h.step(f);
+        h.session.click(nullptr, h.inventory, h.at(0), 0);
+        f = StackDrag::Frame{};
+        f.touchHeld = true;
+        f.here = to;
+        h.step(f);
+        f = StackDrag::Frame{};
+        f.here = to;
+        f.dropOnLift = far;
+        return h.step(f).changed;
+    };
+    const auto fresh = [](Held& h) { h.session.click(nullptr, h.inventory, h.at(0), 0); };
+
+    Held h(6);
+    fresh(h);
+    CHECK(carry(h, h.at(4), true));
+    CHECK_EQ(h.in(4), 6);
+    CHECK_EQ(h.cursor(), 0);
+
+    // A tap leaves it in the hand, as do a finger that only slipped and one
+    // that lifts over nothing.
+    for (const int where : {0, 1, 2}) {
+        Held g(6);
+        fresh(g);
+        CHECK(!carry(g, where == 0 ? g.at(0) : where == 1 ? g.at(4) : -1, where != 1));
+        CHECK_EQ(g.cursor(), 6);
+    }
+}

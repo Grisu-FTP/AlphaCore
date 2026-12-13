@@ -11,9 +11,10 @@ namespace mc::net {
 namespace {
 
 constexpr u8 kMagic[4] = {'3', 'D', 'A', 'L'};
+constexpr u8 kFlagPairing = 0x01;
 constexpr usize kFixedSize = sizeof(kMagic) + 5;
 
-static_assert(kFixedSize + 2 * (1 + kMaxLocalBeaconName) <= kMaxLocalBeacon,
+static_assert(kFixedSize + 2 * (1 + kMaxLocalBeaconName) + 1 <= kMaxLocalBeacon,
               "a beacon with two full names must fit the smallest radio");
 
 void putName(std::string_view name, std::vector<u8>* out)
@@ -63,6 +64,9 @@ void encodeLocalBeacon(const LocalBeacon& beacon, std::vector<u8>* out)
     out->push_back(u8(beacon.kind));
     putName(beacon.worldName, out);
     putName(beacon.hostName, out);
+    if (beacon.pairing) {
+        out->push_back(kFlagPairing);
+    }
 }
 
 bool decodeLocalBeacon(const u8* data, usize size, LocalBeacon* out)
@@ -76,13 +80,18 @@ bool decodeLocalBeacon(const u8* data, usize size, LocalBeacon* out)
     out->compatible = protocol == link::kProtocol;
     out->players = data[pos++];
     out->maxPlayers = data[pos++];
-    out->kind = data[pos++] == u8(LocalKind::WorldOffer) ? LocalKind::WorldOffer
-                                                         : LocalKind::Session;
+    const u8 kind = data[pos++];
+    out->kind = kind == u8(LocalKind::WorldOffer) ? LocalKind::WorldOffer
+                : kind == u8(LocalKind::Pairing)  ? LocalKind::Pairing
+                                                  : LocalKind::Session;
+    out->pairing = false;
     if (!takeName(data, size, &pos, &out->worldName)
         || !takeName(data, size, &pos, &out->hostName)) {
         out->worldName.clear();
         out->hostName.clear();
+        return true;
     }
+    out->pairing = pos < size && (data[pos] & kFlagPairing) != 0;
     return true;
 }
 

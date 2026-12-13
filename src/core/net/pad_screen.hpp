@@ -1,0 +1,234 @@
+#pragma once
+
+// **What a gamepad with a screen is sent**, beside the buttons it sends back
+// (core/net/pad_link.hpp): the world as a guest gets it, the view through the
+// host's eyes, the GUI, and the GUI's textures.
+//
+// Five channels on one port, told apart by the first bytes of each datagram:
+//
+//   View      unreliable, every frame     core/net/view_state.hpp
+//   Ui        the newest, whole           core/net/ui_stream.hpp in a frame_stream
+//   Textures  reliable and in order       a `link::Peer`
+//   World     reliable and in order       a `link::Peer` of its own
+//   Map       asked for, and asked again  a chunk of the map, for ground the
+//                                         world is not sent as far as
+//
+// **So nothing waits for something else**: a burst of chunks does not hold up
+// the hotbar, and the camera waits for nobody.
+//
+// `PadHost` tells the gamepad which screen and which world it is getting
+// (`State::screen`, `State::world`). A datagram from another is dropped, so
+// either can begin again without the two ends agreeing on when.
+
+#include "core/net/frame_stream.hpp"
+#include "core/net/link.hpp"
+#include "core/net/ui_stream.hpp"
+#include "core/map/map_sample.hpp"
+#include "core/net/view_state.hpp"
+#include "core/util/types.hpp"
+
+#include <memory>
+#include <vector>
+
+namespace mc::net::pad {
+
+// channel, screen, world
+inline constexpr usize kScreenHeader = 4;
+inline constexpr usize kMaxScreenDatagram = link::kMaxDatagram + kScreenHeader;
+
+// **Chunks and textures together, for all gamepads, in one `pump`.** Some 1.3
+// MB/s at sixty frames; more at once only overruns a buffer on the way.
+inline constexpr int kBulkPerPump = 16;
+// So many of those are the map's, when it has any: each is one chunk.
+inline constexpr int kMapPerPump = 4;
+// How many chunks of the map a gamepad may ask for in one go, and how many the
+// host keeps in mind for it. What is past that is asked for again.
+inline constexpr int kMaxMapAsk = 64;
+
+// A chunk of the map, or the word that there is none there.
+struct MapChunk {
+    map::ChunkAt at;
+    bool found = false;
+    map::MapChunkSample sample;
+};
+
+// **The host's end, for up to four gamepads.**
+class ScreenHost {
+public:
+    static constexpr int kMax = 4;
+    // **GUIs side by side**: gamepads need not all show the same one. What each
+    // number means is the caller's.
+    static constexpr int kPictures = 3;
+
+    ScreenHost();
+
+    // A gamepad at `node` gets a screen, from nothing. Returns its number, for
+    // `State::screen`; never 0.
+    u16 begin(int pad, u16 node);
+    void end(int pad);
+    bool active(int pad) const { return valid(pad) && pads_[pad] != nullptr; }
+    u16 screen(int pad) const { return active(pad) ? pads_[pad]->screen : u16(0); }
+
+    // Another world, or the same from the start: what is under way of the last is
+    // forgotten. Returns its number, for `State::world`; never 0.
+    u8 beginWorld(int pad);
+    // False when the link is behind; the bytes are then still the caller's.
+    bool sendWorld(int pad, const u8* data, usize size);
+
+    // Which GUI it is sent, 0 to begin with. It keeps the one it has until there
+    // is something of the other.
+    void setPicture(int pad, int picture);
+
+    // For all of them.
+    void setView(const ViewState& view);
+    void clearView() { viewFresh_ = false; }
+    // ...and for those that are sent `picture`. Null is nothing to send any more.
+    void setUi(int picture, FrameBytes packed, u32 nowMs);
+    // A version of a texture: `whole`, and `change` from version `from`, which is
+    // null when there was none.
+    void setTexture(u16 id, u16 serial, int width, int height, FrameBytes whole, u16 from,
+                    FrameBytes change);
+    void clearTextures();
+
+    // **The chunks of the map `pad` waits for**, the first asked first: null when
+    // there is none, or while what it was answered has not gone out yet.
+    const map::ChunkAt* mapAsk(int pad) const;
+    void dropMapAsk(int pad);
+    // `sample` is null for ground that is not there. Not sent again: one that is
+    // lost is asked for again.
+    void sendMap(int pad, map::ChunkAt at, const map::MapChunkSample* sample);
+
+    // Datagrams in and out. Anything that is not from a gamepad with a screen is
+    // dropped. `bulk` is how many may carry textures and chunks: 0 sends what is
+    // looked at and nothing else, for a second go in the same frame.
+    void pump(u32 nowMs, link::Datagrams& datagrams, int bulk = kBulkPerPump);
+
+    u32 rttMs(int pad) const { return active(pad) ? pads_[pad]->world.rttMs() : 0; }
+    const FrameStats& uiStats(int pad) const { return pads_[pad]->ui.stats(); }
+
+private:
+    struct Texture {
+        u16 id = 0;
+        u16 serial = 0, from = 0;
+        int width = 0, height = 0;
+        FrameBytes whole, change;
+    };
+    struct Has {
+        u16 id = 0;
+        u16 serial = 0;
+    };
+    struct Pad {
+        u16 node = 0;
+        u16 screen = 0;
+        u8 worldNumber = 0;
+        link::Peer world;
+        link::Peer textures;
+        FrameSender ui;
+        int picture = 0;
+        bool uiSent = false;
+        std::vector<Has> has;
+        FrameBytes sending;  // a texture on its way, and how far
+        usize sent = 0;
+        bool announced = false;
+        Texture sendingWhat;
+        bool sendingWhole = false;
+        std::vector<map::ChunkAt> mapAsked;
+        std::vector<MapChunk> mapOut;
+    };
+
+    bool valid(int pad) const { return pad >= 0 && pad < kMax; }
+    static void hearMapAsk(Pad& pad, const u8* body, usize size);
+    void feedTextures(Pad& pad);
+    // One datagram with its header. False when the radio would not have it.
+    bool put(Pad& pad, u8 channel, u8 world, usize size, link::Datagrams& datagrams);
+
+    std::unique_ptr<Pad> pads_[kMax];
+    u16 nextScreen_ = 0;
+    u8 nextWorld_ = 0;
+    int turn_ = 0;
+    std::vector<Texture> textures_;
+    FrameBytes ui_[kPictures];
+    std::vector<u8> view_;
+    bool viewFresh_ = false;
+    std::vector<u8> frame_;
+    std::vector<u8> body_;
+};
+
+// **The gamepad's end.**
+class ScreenClient {
+public:
+    ScreenClient();
+
+    // What `State` says. A number that changed starts that part over.
+    void follow(u16 screen, u8 world, u32 nowMs);
+    u16 screen() const { return screen_; }
+    u8 world() const { return world_; }
+
+    // One datagram from the host.
+    void receive(const u8* data, usize size, u32 nowMs, u32 nowUs);
+    // Once a frame, after the datagrams.
+    void pump(u32 nowMs, link::Datagrams& datagrams, u16 node);
+
+    const ViewPath& view() const { return view_; }
+
+    // **The newest GUI whose textures are all here.** Goes up with each.
+    u32 uiSerial() const { return uiSerial_; }
+    const UiFrame& ui() const { return ui_; }
+    // True once for each texture that is new or changed since it was last asked.
+    bool takeTexture(u16* id, const UiImage** image);
+
+    // The world's bytes since the last call.
+    std::vector<u8>& worldBytes() { return worldBytes_; }
+
+    // Asks for `count` chunks of this world's map, with the next `pump`; no more
+    // than `kMaxMapAsk`. And what has come, until it is cleared; another world
+    // clears it too.
+    void askMap(const map::ChunkAt* chunks, int count);
+    std::vector<MapChunk>& mapChunks() { return mapChunks_; }
+
+private:
+    struct Texture {
+        u16 id = 0;
+        u16 serial = 0;
+        bool ready = false;
+        bool fresh = false;
+        UiImage image;
+    };
+
+    static void onWorld(void* ctx, link::Msg kind, const u8* body, usize size);
+    static void onTexture(void* ctx, link::Msg kind, const u8* body, usize size);
+    Texture* find(u16 id);
+    void finishTexture();
+    bool complete(const UiFrame& frame);
+    void tryUi();
+
+    u16 screen_ = 0;
+    u8 world_ = 0;
+    link::Peer worldPeer_;
+    link::Peer texturePeer_;
+    // **Something came, and has to be acknowledged now.** A `Peer` puts that on
+    // what it sends anyway, and this end has nothing else to say.
+    bool worldHeard_ = false, texturesHeard_ = false;
+    FrameReceiver uiParts_;
+    ViewPath view_;
+    // **One GUI waits for its textures and the newest behind it.** With only the
+    // newest, one that changes a texture faster than it arrives would always be
+    // waiting and never be shown.
+    UiFrame ui_, next_, later_;
+    bool nextWaits_ = false, laterWaits_ = false;
+    u32 uiSerial_ = 0;
+    std::vector<std::unique_ptr<Texture>> textures_;
+    // The texture that is arriving.
+    u16 inId_ = 0, inSerial_ = 0;
+    int inWidth_ = 0, inHeight_ = 0;
+    bool inWhole_ = false;
+    usize inSize_ = 0;
+    std::vector<u8> in_;
+    std::vector<u8> worldBytes_;
+    std::vector<map::ChunkAt> mapWanted_;
+    std::vector<MapChunk> mapChunks_;
+    std::vector<u8> scratch_;
+    std::vector<u8> frame_;
+};
+
+}  // namespace mc::net::pad
