@@ -61,7 +61,7 @@ void checkSane(const ContainerSession& session, const ContainerLayout& layout)
 TEST(every_container_screen_lays_out_inside_the_page_band)
 {
     ContainerSession inventory;
-    inventory.openInventory();
+    inventory.openInventory(item::Inventory{});
     ContainerLayout layout;
     gui::buildContainerLayout(inventory, gui::kLayoutPageTop, &layout);
     checkSane(inventory, layout);

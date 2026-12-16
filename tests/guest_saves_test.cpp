@@ -147,6 +147,11 @@ TEST(guest_saves_come_back_from_their_file_whole)
     leaveWith(saves, console(1), 11);
     leaveWith(saves, GuestIdentity{}, 70);
     leaveWith(saves, linked(2, 50, {2}), 40);
+    std::vector<WireStack> grid(static_cast<usize>(kWireCraftingSlots));
+    grid[1].id = 5;
+    grid[1].count = 3;
+    const GuestKey onAccount = saves.enter("Grisu", linked(2, 50, {2}));
+    saves.rememberCrafting(onAccount, "Grisu", grid);
     CHECK(saves.changed());
     std::vector<u8> bytes;
     CHECK(saves.encode(&bytes));
@@ -166,6 +171,15 @@ TEST(guest_saves_come_back_from_their_file_whole)
     CHECK_EQ(int(account->main.size()), kWireMainSlots);
     CHECK_EQ(int(account->main[3].count), 7);
     CHECK_EQ(int(account->main[3].damage), 2);
+    CHECK_EQ(int(account->crafting.size()), kWireCraftingSlots);
+    CHECK_EQ(int(account->crafting[1].count), 3);
+
+    // The same grid again is not a change, nor is an empty one to a guest whose
+    // save has none -- every save from before it was kept.
+    read.rememberCrafting(onAccount, "Grisu", grid);
+    read.rememberCrafting(read.enter("Grisu", console(1)), "Grisu",
+                          std::vector<WireStack>(static_cast<usize>(kWireCraftingSlots)));
+    CHECK(!read.changed());
 
     // **The order survives too**, or "the newest" would be whoever is listed
     // first after the world has been closed once.

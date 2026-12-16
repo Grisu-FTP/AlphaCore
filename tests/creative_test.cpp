@@ -451,14 +451,13 @@ TEST(inventory_round_trips_through_the_save_list)
 
 TEST(inventory_keeps_a_slot_number_this_version_does_not_model)
 {
-    // **The promise, and it is not hypothetical.** The reference a1.1.2 world
-    // in this project's own docs has a stack at slot 81, which is neither a
-    // main slot nor an armour one. `InventoryPlayer.readFromNBT` drops it; this
-    // does not, because dropping it is a load/save cycle destroying data.
+    // **The promise**: 90 is in none of the three arrays.
+    // `InventoryPlayer.readFromNBT` drops it; this does not, because dropping it
+    // is a load/save cycle destroying data.
     ItemStack stranger;
     stranger.id = 263;
     stranger.count = 2;
-    stranger.slot = 81;
+    stranger.slot = 90;
 
     std::vector<ItemStack> stacks;
     stacks.push_back(stranger);
@@ -471,9 +470,37 @@ TEST(inventory_keeps_a_slot_number_this_version_does_not_model)
     std::vector<ItemStack> written;
     inventory.save(&written);
     CHECK_EQ(int(written.size()), 1);
-    CHECK_EQ(int(written[0].slot), 81);
+    CHECK_EQ(int(written[0].slot), 90);
     CHECK_EQ(int(written[0].id), 263);
     CHECK_EQ(int(written[0].count), 2);
+}
+
+TEST(the_crafting_grid_is_saved_at_80_to_83_behind_the_armour)
+{
+    // What a real a1.1.2 save has when something was left in the 2 x 2 grid.
+    ItemStack left;
+    left.id = 263;
+    left.count = 2;
+    left.slot = 81;
+    ItemStack boots;
+    boots.id = 301;
+    boots.count = 1;
+    boots.slot = 100;
+
+    Inventory inventory;
+    inventory.load(std::vector<ItemStack>{left, boots});
+    CHECK_EQ(int(inventory.unmodelled.size()), 0);
+    CHECK_EQ(int(inventory.crafting[1].id), 263);
+    CHECK_EQ(int(inventory.crafting[1].count), 2);
+
+    std::vector<ItemStack> written;
+    inventory.save(&written);
+    CHECK_EQ(int(written.size()), 2);
+    CHECK_EQ(int(written[0].slot), 100);
+    CHECK_EQ(int(written[1].slot), 81);
+
+    inventory.clear();
+    CHECK(inventory.crafting[1].empty());
 }
 
 TEST(inventory_load_forgets_the_last_world)
@@ -485,7 +512,7 @@ TEST(inventory_load_forgets_the_last_world)
     ItemStack stranger;
     stranger.id = 263;
     stranger.count = 1;
-    stranger.slot = 81;
+    stranger.slot = 90;
     inventory.load(std::vector<ItemStack>{stranger});
 
     // Every modelled slot is empty again, and only the stranger came across.

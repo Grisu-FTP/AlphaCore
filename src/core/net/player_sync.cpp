@@ -103,12 +103,16 @@ int InventoryReporter::tick(const item::Inventory& inventory, Packet out[3])
     ticks_ = 0;
 
     WireStack main[kWireMainSlots];
+    WireStack crafting[kWireCraftingSlots];
     WireStack armour[kWireArmourSlots];
-    toWire(inventory, main, armour);
+    toWire(inventory, main, crafting, armour);
 
     bool same = haveSnapshot_;
     for (int i = 0; same && i < kWireMainSlots; ++i) {
         same = sameStack(main[i], main_[i]);
+    }
+    for (int i = 0; same && i < kWireCraftingSlots; ++i) {
+        same = sameStack(crafting[i], crafting_[i]);
     }
     for (int i = 0; same && i < kWireArmourSlots; ++i) {
         same = sameStack(armour[i], armour_[i]);
@@ -117,21 +121,25 @@ int InventoryReporter::tick(const item::Inventory& inventory, Packet out[3])
         return 0;
     }
 
-    const WireStack crafting[kWireCraftingSlots];
     out[0] = makeInventory(kInventoryMain, main, kWireMainSlots);
     out[1] = makeInventory(kInventoryCrafting, crafting, kWireCraftingSlots);
     out[2] = makeInventory(kInventoryArmour, armour, kWireArmourSlots);
 
     for (int i = 0; i < kWireMainSlots; ++i) main_[i] = main[i];
+    for (int i = 0; i < kWireCraftingSlots; ++i) crafting_[i] = crafting[i];
     for (int i = 0; i < kWireArmourSlots; ++i) armour_[i] = armour[i];
     haveSnapshot_ = true;
     return 3;
 }
 
-void toWire(const item::Inventory& inventory, WireStack* main, WireStack* armour)
+void toWire(const item::Inventory& inventory, WireStack* main, WireStack* crafting,
+            WireStack* armour)
 {
     for (int i = 0; i < kWireMainSlots; ++i) {
         main[i] = i < item::kMainSlots ? wireOf(inventory.main[i]) : WireStack{};
+    }
+    for (int i = 0; i < kWireCraftingSlots; ++i) {
+        crafting[i] = i < item::kCraftingSlots ? wireOf(inventory.crafting[i]) : WireStack{};
     }
     wornToWire(inventory, armour);
 }
@@ -167,6 +175,9 @@ bool applyInventory(const Packet& packet, item::Inventory* inventory)
     switch (packet.integer(0)) {
     case kInventoryMain:
         assign(inventory->main, item::kMainSlots, packet.stacks);
+        return true;
+    case kInventoryCrafting:
+        assign(inventory->crafting, item::kCraftingSlots, packet.stacks);
         return true;
     case kInventoryArmour:
         assign(inventory->armour, item::kArmourSlots, packet.stacks);

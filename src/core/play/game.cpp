@@ -628,6 +628,11 @@ void Game::recordHarm(const entity::Harm& harm)
 void Game::respawn()
 {
     vitals_.respawn();
+    // **What was in the 2 x 2 grid is gone**: a death drops the pack and the armour
+    // and not these, and a1.1.2's respawn is a new player with an empty one.
+    for (item::ItemStack& stack : inventory_.crafting) {
+        stack = item::ItemStack{};
+    }
     breaker_.reset();
     // Out of the seat they died in, which would otherwise pull them back to it.
     (void) entities_.dismount();

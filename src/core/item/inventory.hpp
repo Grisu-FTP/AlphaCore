@@ -1,11 +1,12 @@
 #pragma once
 
 // What the player is carrying: nine slots in the hand, twenty-seven behind
-// them, four of armour, and the index of the one being held.
+// them, four of armour, the four of the 2 x 2 crafting grid, and the index of the
+// one being held.
 //
 // **This replaces the nine-slot `Hotbar` that used to be here**, and the reason
 // is the save file rather than the screen. a1.1.2 writes `Player.Inventory` as
-// one list of slot-tagged stacks covering all forty, and `currentItem` indexes
+// one list of slot-tagged stacks covering all of them, and `currentItem` indexes
 // the first nine of them. A hotbar on its own could be drawn but not written:
 // there was nowhere for the other twenty-seven to go and no reason for the nine
 // to be a separate array. So the hotbar is a *view* of slots 0..8 here, exactly
@@ -18,9 +19,8 @@
 // file the real client reads back as something else.
 //
 // **Slots this build does not model are kept, not dropped.** `readFromNBT` in
-// the original throws away any entry whose slot is neither `< 36` nor in
-// `100..103`, and a real a1.1.2 save in this project's own reference world has
-// one at slot 81. Discarding it would be a load/save cycle destroying data,
+// the original throws away any entry whose slot is not `< 36`, in `80..83` or in
+// `100..103`. Discarding it would be a load/save cycle destroying data,
 // which is the thing this project promises not to do anywhere else
 // (core/nbt/preserved.hpp), so those entries sit in `unmodelled` and go back
 // out verbatim.
@@ -48,6 +48,9 @@ inline constexpr int kArmourSlots = mcver::ItemLayout::kArmourSlots;
 // the +100 rule on the screen's side of the seam.
 inline constexpr int kArmourBase = mcver::ItemLayout::kArmourBase;
 
+// The player's own 2 x 2 grid, at 80..83 in the save file.
+inline constexpr int kCraftingSlots = mcver::ItemLayout::kCraftingSlots;
+
 // Slots 9..35: what the Items page draws.
 inline constexpr int kBackpackSlots = kMainSlots - kHotbarSlots;
 
@@ -57,6 +60,13 @@ inline constexpr i8 kPickupAnimationTicks = 5;
 struct Inventory {
     ItemStack main[kMainSlots];
     ItemStack armour[kArmourSlots];
+
+    // **What was left in the inventory screen's 2 x 2 grid**, `x + y * 2`. It is
+    // `InventoryPlayer`'s own array in a1.1.2 and not the screen's: `lo` never
+    // spills it, so it is there when the screen opens again, and after a save and
+    // a load. A death does not drop it either; the respawn makes a new player and
+    // it is gone (`Game::respawn`). The bug is the original's, and kept.
+    ItemStack crafting[kCraftingSlots];
 
     // `InventoryPlayer.currentItem`, an index into the first nine.
     int selected = 0;
@@ -199,7 +209,8 @@ struct Inventory {
     void load(const std::vector<ItemStack>& stacks);
     void save(std::vector<ItemStack>* stacks) const;
 
-    // Whether anything at all is in it. A world whose player was never given
+    // Whether the thirty-six and the armour are empty; the grid is not asked,
+    // because nothing this decides writes over it. A world whose player was never given
     // one gets the palette's opening hand instead of an empty screen.
     bool empty() const;
 };

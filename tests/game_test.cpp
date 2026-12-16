@@ -296,6 +296,9 @@ TEST(a_save_takes_the_inventory_and_the_fall)
     s.load();
     s.run(10);
     s.game->editableInventory().addStack(item::ItemId(mcver::Block::Stone), 5, 0);
+    item::ItemStack& left = s.game->editableInventory().crafting[1];
+    left.id = i16(mcver::Block::Planks);
+    left.count = 2;
     s.game->noteInventoryEdited();
     s.run(1);
     s.game->end();
@@ -306,11 +309,28 @@ TEST(a_save_takes_the_inventory_and_the_fall)
     mcver::Storage storage(fs);
     CHECK(storage.open(s.dir.c_str(), kNow) == world::OpenResult::Ok);
     const world::PlayerData& player = storage.level().player;
-    CHECK_EQ(player.inventory.size(), usize(1));
+    // The stone, and what was left in the crafting grid at the slot a1.1.2 gives it.
+    CHECK_EQ(player.inventory.size(), usize(2));
+    CHECK_EQ(int(player.inventory.back().slot), 81);
     CHECK(player.onGround);
     CHECK_EQ(player.fallDistance, 0.0f);
     CHECK(std::fabs(player.motion[1]) < 0.1);
     CHECK(storage.close(kNow));
+}
+
+TEST(a_respawn_empties_the_crafting_grid_and_spectator_does_not)
+{
+    Session s;
+    s.load();
+    item::ItemStack& left = s.game->editableInventory().crafting[0];
+    left.id = i16(mcver::Block::Planks);
+    left.count = 2;
+    s.game->setRules(settings::Gamemode::Spectator, settings::Difficulty::Normal);
+    s.run(5);
+    s.game->setRules(settings::Gamemode::Survival, settings::Difficulty::Normal);
+    CHECK_EQ(int(s.game->inventory().crafting[0].count), 2);
+    s.game->respawn();
+    CHECK(s.game->inventory().crafting[0].empty());
 }
 
 TEST(leaving_spectator_stands_the_player_up_at_rest)

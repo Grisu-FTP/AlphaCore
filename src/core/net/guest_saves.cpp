@@ -126,6 +126,7 @@ void writeSave(nbt::Writer& w, const GuestSave& save)
     if (save.haveInventory) {
         writeStacks(w, "Inventory", save.main);
         writeStacks(w, "Armour", save.armour);
+        writeStacks(w, "Crafting", save.crafting);
     }
     save.preserved.writeTo(w);
 }
@@ -181,6 +182,9 @@ bool readSave(nbt::Reader& r, GuestSave* save)
             if (!nbt::expectType(r, type, nbt::TagType::List)
                 || !readStacks(r, kWireArmourSlots, &save->armour)) return false;
             save->haveInventory = true;
+        } else if (name == "Crafting") {
+            if (!nbt::expectType(r, type, nbt::TagType::List)
+                || !readStacks(r, kWireCraftingSlots, &save->crafting)) return false;
         } else if (!save->preserved.capture(r, name, type)) {
             return false;
         }
@@ -336,6 +340,22 @@ void GuestSaves::rememberArmour(const GuestKey& key, const std::string& name,
     if (GuestSave* save = touch(key, name)) {
         save->armour = stacks;
         save->haveInventory = true;
+    }
+}
+
+// **It does not make a save have an inventory**: the client sends the main array in
+// front of this one, and a grid alone would hand back an empty pack at the next login.
+void GuestSaves::rememberCrafting(const GuestKey& key, const std::string& name,
+                                  const std::vector<WireStack>& reported)
+{
+    const std::vector<WireStack> stacks = sized(reported, kWireCraftingSlots);
+    const GuestSave* known = find(key);
+    if (known != nullptr
+        && sameStacks(sized(known->crafting, kWireCraftingSlots), stacks)) {
+        return;
+    }
+    if (GuestSave* save = touch(key, name)) {
+        save->crafting = stacks;
     }
 }
 

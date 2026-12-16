@@ -144,7 +144,18 @@ TEST(the_inventory_goes_every_twentieth_tick_and_only_when_it_changed)
     item::Inventory other;
     CHECK(applyInventory(out[0], &other));
     CHECK_EQ(other.at(3).id, i16(4));
-    CHECK(!applyInventory(out[1], &other));
+
+    // The 2 x 2 grid is the third array, and goes both ways like the others.
+    inventory.crafting[2].id = 5;
+    inventory.crafting[2].count = 2;
+    for (int i = 0; i < 19; ++i) {
+        CHECK_EQ(reporter.tick(inventory, out), 0);
+    }
+    CHECK_EQ(reporter.tick(inventory, out), 3);
+    CHECK_EQ(out[1].stacks[2].id, i16(5));
+    CHECK(applyInventory(out[1], &other));
+    CHECK_EQ(int(other.crafting[2].count), 2);
+    CHECK_EQ(other.at(3).id, i16(4));
 
     // **Somebody else's armour is not this console's**: a build that has never
     // heard of a worn report must read it and change nothing. See `isWornReport`.

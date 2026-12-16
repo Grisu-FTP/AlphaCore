@@ -72,6 +72,9 @@ struct GuestSave {
     bool haveInventory = false;
     std::vector<WireStack> main;
     std::vector<WireStack> armour;
+    // The 2 x 2 grid, which keeps what is left in it. Empty in a file from
+    // before 2026-12-16, and an older build carries it through `preserved`.
+    std::vector<WireStack> crafting;
 
     nbt::PreservedTags preserved;
 };
@@ -99,6 +102,8 @@ public:
                       const std::vector<WireStack>& stacks);
     void rememberArmour(const GuestKey& key, const std::string& name,
                         const std::vector<WireStack>& stacks);
+    void rememberCrafting(const GuestKey& key, const std::string& name,
+                          const std::vector<WireStack>& stacks);
 
     // Something here is not in what `encode` last wrote or `decode` last read.
     bool changed() const { return changed_; }

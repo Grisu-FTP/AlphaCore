@@ -393,6 +393,10 @@ void Inventory::clear()
         armour[i] = ItemStack{};
         armour[i].slot = i8(Layout::armourSlot(i));
     }
+    for (int i = 0; i < kCraftingSlots; ++i) {
+        crafting[i] = ItemStack{};
+        crafting[i].slot = i8(Layout::craftingSlot(i));
+    }
     unmodelled.clear();
     selected = 0;
 }
@@ -406,9 +410,10 @@ void Inventory::load(const std::vector<ItemStack>& stacks)
             main[slot] = stack;
         } else if (Layout::isArmour(slot)) {
             armour[Layout::armourIndex(slot)] = stack;
+        } else if (Layout::isCrafting(slot)) {
+            crafting[Layout::craftingIndex(slot)] = stack;
         } else {
-            // Kept rather than dropped. See the header note; the original drops
-            // these and a real save in this project's reference world has one.
+            // Kept rather than dropped. See the header note.
             unmodelled.push_back(stack);
         }
     }
@@ -431,6 +436,13 @@ void Inventory::save(std::vector<ItemStack>* stacks) const
         if (!armour[i].empty()) {
             stacks->push_back(armour[i]);
             stacks->back().slot = i8(Layout::armourSlot(i));
+        }
+    }
+    // After the armour, as `writeToNBT` has it, though its numbers are lower.
+    for (int i = 0; i < kCraftingSlots; ++i) {
+        if (!crafting[i].empty()) {
+            stacks->push_back(crafting[i]);
+            stacks->back().slot = i8(Layout::craftingSlot(i));
         }
     }
     for (const ItemStack& stack : unmodelled) {

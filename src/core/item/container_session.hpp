@@ -28,8 +28,11 @@
 // placed since the last save.
 //
 // **Closing drops what is not the world's**: the stack on the cursor
-// (a method of another original class) and whatever is in a crafting grid (`et`'s and `n`'s own
-// override). A chest's and a furnace's contents stay in them.
+// (a method of another original class) and whatever is in a **workbench's** grid (`et`'s own
+// override, which `hx` calls). A chest's and a furnace's contents stay in them.
+// **The inventory's 2 x 2 keeps its items**, which is a1.1.2's bug and kept: `n`
+// has the same override, but `lo` has no `onGuiClosed` to call it. The cells are
+// `Inventory::crafting`, and every change here is written to them at once.
 
 #include "core/entity/minecart.hpp"
 #include "core/item/container.hpp"
@@ -64,8 +67,9 @@ public:
     ScreenKind kind() const { return kind_; }
     bool isOpen() const { return kind_ != ScreenKind::None; }
 
-    // `lo`. No world: the grid is the player's own.
-    void openInventory();
+    // `lo`. No world: the grid is the player's own, with what was left in it and
+    // the result that makes (`n`'s constructor works it out).
+    void openInventory(const Inventory& inventory);
     // `hx`, at the workbench's position.
     void openWorkbench(i32 x, int y, i32 z);
     // `id` and `ea`. False, and nothing opened, when the block is not the
@@ -191,6 +195,10 @@ private:
     };
     Resolved resolve(Inventory& inventory, int index);
     void push(tick::TickWorld* world);
+    // After a change to the cells: the result again, and the player's own cells
+    // back where they are kept.
+    void gridChanged(Inventory& inventory);
+    void keepGrid(Inventory& inventory) const;
 
     // `quickMove`'s two halves over screen slots `[first, end)`: how much of
     // `stack` would find room, and moving as much of `from` as does.

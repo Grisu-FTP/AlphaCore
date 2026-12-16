@@ -64,7 +64,7 @@ TEST(the_inventory_screens_armour_slots_take_only_their_own_piece)
     Inventory inventory;
     inventory.set(10, item::ItemId(Item::IronBoots), 1);
     ContainerSession s;
-    s.openInventory();
+    s.openInventory(inventory);
     CHECK_EQ(s.containerSlots(), 9);
 
     s.click(nullptr, inventory, backpack(s, 1), 0);  // boots onto the cursor
@@ -172,6 +172,72 @@ TEST(closing_hands_back_the_cursor_and_the_grid)
     CHECK_EQ(s.close(dropped, 10), 2);
     CHECK(!s.isOpen());
     CHECK_EQ(int(dropped[0].count) + int(dropped[1].count), 3);
+    for (const ItemStack& cell : inventory.crafting) {
+        CHECK(cell.empty());  // the workbench's are not the player's own
+    }
+}
+
+// **a1.1.2's bug, and kept**: `lo` has no `onGuiClosed`, and its grid is
+// `InventoryPlayer`'s own array.
+TEST(the_inventorys_own_grid_keeps_its_items_when_it_is_closed)
+{
+    Inventory inventory;
+    inventory.set(9, item::ItemId(Block::Planks), 5);
+    ContainerSession s;
+    s.openInventory(inventory);
+    s.click(nullptr, inventory, backpack(s, 0), 0);
+    s.click(nullptr, inventory, 1, 1);      // cell (0, 0)
+    s.click(nullptr, inventory, 1 + 2, 1);  // cell (0, 1), under it
+    CHECK_EQ(int(s.slotAt(inventory, 0).id), int(Item::Stick));
+    // Kept at once and not at the close, so a save made meanwhile has them.
+    CHECK_EQ(int(inventory.crafting[0].count), 1);
+    CHECK_EQ(int(inventory.crafting[2].count), 1);
+
+    // Only what was on the cursor falls.
+    ItemStack dropped[10];
+    CHECK_EQ(s.close(dropped, 10), 1);
+    CHECK_EQ(int(dropped[0].count), 3);
+
+    // A workbench in between neither shows them nor takes them.
+    s.openWorkbench(kX, kY, kZ);
+    for (int cell = 1; cell <= 9; ++cell) {
+        CHECK(s.slotAt(inventory, cell).empty());
+    }
+    CHECK_EQ(s.close(dropped, 10), 0);
+
+    // Open again: the cells and what they make, and taking that spends them.
+    s.openInventory(inventory);
+    CHECK_EQ(int(s.slotAt(inventory, 1).id), int(Block::Planks));
+    CHECK_EQ(int(s.slotAt(inventory, 0).id), int(Item::Stick));
+    s.click(nullptr, inventory, 0, 0);
+    CHECK_EQ(int(s.cursor().count), 4);
+    for (const ItemStack& cell : inventory.crafting) {
+        CHECK(cell.empty());
+    }
+}
+
+TEST(a_quick_move_out_of_the_inventorys_grid_is_not_there_the_next_time)
+{
+    Inventory inventory;
+    inventory.crafting[0].id = i16(Block::Planks);
+    inventory.crafting[0].count = 2;
+    inventory.crafting[2].id = i16(Block::Planks);
+    inventory.crafting[2].count = 1;
+    ContainerSession s;
+    s.openInventory(inventory);
+    // The result as often as it goes, then the plank that is over.
+    CHECK(s.quickMove(nullptr, inventory, 0).changed);
+    CHECK_EQ(int(inventory.crafting[0].count), 1);
+    CHECK(inventory.crafting[2].empty());
+    CHECK(s.quickMove(nullptr, inventory, 1).changed);
+    CHECK(inventory.crafting[0].empty());
+
+    ItemStack dropped[10];
+    CHECK_EQ(s.close(dropped, 10), 0);
+    s.openInventory(inventory);
+    for (int cell = 0; cell <= 4; ++cell) {
+        CHECK(s.slotAt(inventory, cell).empty());
+    }
 }
 
 // ---------------------------------------------------------------- quickMove
@@ -239,7 +305,7 @@ TEST(a_quick_move_on_a_workbench_fills_the_grid_and_the_inventory_grid_is_left_a
     inventory.set(10, helmet, 1);
 
     ContainerSession plain;
-    plain.openInventory();
+    plain.openInventory(inventory);
     // The inventory's own 2x2 is not a target: the stack crosses to the hotbar.
     CHECK(plain.quickMove(nullptr, inventory, backpack(plain, 0)).changed);
     CHECK(inventory.at(9).empty());
@@ -264,7 +330,7 @@ TEST(a_quick_move_on_a_workbench_fills_the_grid_and_the_inventory_grid_is_left_a
     CHECK_EQ(int(inventory.at(9).count), 10);
 
     // A helmet goes on the head rather than into the grid.
-    s.openInventory();
+    s.openInventory(inventory);
     CHECK(s.quickMove(nullptr, inventory, backpack(s, 1)).changed);
     CHECK(inventory.at(10).empty());
     CHECK_EQ(int(inventory.armour[item::kArmourSlots - 1].id), int(helmet));
@@ -433,7 +499,7 @@ TEST(a_drag_moves_items_between_the_cursor_and_the_slots_it_crosses)
     inventory.set(11, item::ItemId(Block::Dirt), 3);
 
     ContainerSession s;
-    s.openInventory();
+    s.openInventory(inventory);
     CHECK(s.click(nullptr, inventory, backpack(s, 0), 0).changed);  // all ten up
     CHECK_EQ(int(s.cursor().count), 10);
 

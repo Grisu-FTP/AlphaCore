@@ -22,7 +22,7 @@ struct Held {
     explicit Held(int count)
     {
         inventory.set(9, item::ItemId(Block::Cobblestone), count);
-        session.openInventory();
+        session.openInventory(inventory);
         session.click(nullptr, inventory, at(0), 0);
     }
     // The n-th backpack slot, and what it holds.

@@ -115,18 +115,19 @@ private:
     int ticks_ = 0;
     bool haveSnapshot_ = false;
     WireStack main_[kWireMainSlots];
+    WireStack crafting_[kWireCraftingSlots];
     WireStack armour_[kWireArmourSlots];
 };
 
-// The inventory's main and armour arrays in wire form. Crafting is always
-// empty: the 2x2 grid does not persist here.
-void toWire(const item::Inventory& inventory, WireStack* main, WireStack* armour);
+// The inventory's three arrays in wire form.
+void toWire(const item::Inventory& inventory, WireStack* main, WireStack* crafting,
+            WireStack* armour);
 
 // Just the armour half, for a host looking at itself once a tick.
 void wornToWire(const item::Inventory& inventory, WireStack* armour);
 
 // Applies a Player Inventory from the server. False when the type is not one
-// this inventory holds (crafting) or the packet is not a Player Inventory.
+// of the three or the packet is not a Player Inventory.
 bool applyInventory(const Packet& packet, item::Inventory* inventory);
 
 // **What digging tells the server: `nj`, PlayerControllerMP.** The server does

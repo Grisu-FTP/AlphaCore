@@ -7,21 +7,20 @@
 // level format in impl/storage/, because that is the file it is a part of and
 // core/world/level_data.hpp already carries the decoded list. What is version
 // business, and what is here, is the **numbering**: which of those slot indices
-// is the hand, which is the backpack, and which is armour.
+// is the hand, which is the backpack, which is armour, and which is the player's
+// own 2 x 2 crafting grid.
 //
 // **Named b1_2 because the numbering is, not because a1.1.2 is Beta 1.2.**
 // `InventoryPlayer` writes `mainInventory` at its own index and `armorInventory`
 // at index + 100, and that arrangement holds unchanged from the alpha era
-// through Beta 1.2 and past it. The slot is named for the format the way
+// through Beta 1.2 and past it. The grid at index + 80 is read off a1.1.2's jar
+// (`eu`'s two NBT methods) and is not checked for anything later. The slot is named for the format the way
 // `alpha_chunkfiles` is, so a second version that shares it shares this file
 // rather than copying it.
 //
-// **Anything outside these ranges is somebody else's.** A real a1.1.2 save
-// turns out to contain them: the reference world in docs has a stack at slot
-// 81, which `InventoryPlayer.readFromNBT` silently drops on load because it is
-// neither `< 36` nor in `100..103`. Dropping it is what the original does and
-// it is not what this project does -- see core/item/inventory.hpp, which keeps
-// such entries aside and writes them back out untouched.
+// **Anything outside these ranges is somebody else's.** `readFromNBT` silently
+// drops such an entry. This project does not -- see core/item/inventory.hpp,
+// which keeps them aside and writes them back out untouched.
 
 #include "core/util/types.hpp"
 
@@ -37,8 +36,12 @@ struct B1_2Layout {
     static constexpr int kArmourSlots = 4;
     static constexpr int kArmourBase = 100;
 
+    // `InventoryPlayer`'s third array, the 2 x 2 grid, written at slot + 80.
+    static constexpr int kCraftingSlots = 4;
+    static constexpr int kCraftingBase = 80;
+
     // Which array a slot number belongs to, and the index within it. Returns
-    // false for a number in neither, which is the case the caller has to keep
+    // false for a number in none, which is the case the caller has to keep
     // rather than discard.
     static bool isMain(int slot) { return slot >= 0 && slot < kMainSlots; }
     static bool isArmour(int slot)
@@ -47,6 +50,12 @@ struct B1_2Layout {
     }
     static int armourIndex(int slot) { return slot - kArmourBase; }
     static int armourSlot(int index) { return index + kArmourBase; }
+    static bool isCrafting(int slot)
+    {
+        return slot >= kCraftingBase && slot < kCraftingBase + kCraftingSlots;
+    }
+    static int craftingIndex(int slot) { return slot - kCraftingBase; }
+    static int craftingSlot(int index) { return index + kCraftingBase; }
 };
 
 }  // namespace mc::items

@@ -92,7 +92,7 @@ void checkPlayerTail(const ContainerSession& session, const ContainerArt& art, i
 TEST(the_players_own_screen_is_the_jars_own_inventory_window)
 {
     ContainerSession session;
-    session.openInventory();
+    session.openInventory(item::Inventory{});
     ContainerArt art;
     gui::buildContainerArt(session, &art);
     checkSane(session, art);
@@ -274,7 +274,7 @@ TEST(a_chest_taller_than_the_jars_own_window_scrolls_under_it)
 TEST(a_touch_on_the_sockets_bevel_lands_on_its_slot)
 {
     ContainerSession session;
-    session.openInventory();
+    session.openInventory(item::Inventory{});
     ContainerArt art;
     gui::buildContainerArt(session, &art);
 

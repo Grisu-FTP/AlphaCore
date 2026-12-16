@@ -70,4 +70,28 @@ void StickRepeat::reset()
     untilRepeat_ = 0.0f;
 }
 
+StickStep FirmStick::step(float x, float y, float dt)
+{
+    const float ax = magnitude(x);
+    const float ay = magnitude(y);
+    if (!pushed_) {
+        if (ax < kStickFirmRelease && ay < kStickFirmRelease) {
+            rested_ = true;
+        }
+        if (!rested_ || (ax < kStickFirmPush && ay < kStickFirmPush)) {
+            return StickStep::None;
+        }
+        pushed_ = true;
+        across_ = ax >= ay;
+    }
+    if ((across_ ? ax : ay) < kStickFirmRelease) {
+        // Rolled off its axis it is still held, and has to come back to rest.
+        pushed_ = false;
+        rested_ = ax < kStickFirmRelease && ay < kStickFirmRelease;
+        repeat_.reset();
+        return StickStep::None;
+    }
+    return repeat_.step(across_ ? x : 0.0f, across_ ? 0.0f : y, dt);
+}
+
 }  // namespace mc::gui

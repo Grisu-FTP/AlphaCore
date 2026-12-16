@@ -72,4 +72,29 @@ private:
     float untilRepeat_ = 0.0f;
 };
 
+// **The same for a stick whose two axes do different things**, as the Creative
+// palette's right one does: the hand slot across, the page up and down. A step
+// nobody meant costs more there than in a grid, so:
+//
+//   * it has to be at rest once after `reset` before it counts. It is the stick
+//     the player was looking around with when the window opened;
+//   * it takes a firm push, and lets go well below that, so that neither a thumb
+//     resting on it nor one trembling at the edge is a press;
+//   * a push keeps its axis until it is let go, however it is rolled.
+inline constexpr float kStickFirmPush = 0.5f;
+inline constexpr float kStickFirmRelease = 0.3f;
+
+class FirmStick {
+public:
+    // As `StickRepeat::step`.
+    StickStep step(float x, float y, float dt);
+    void reset() { *this = FirmStick{}; }
+
+private:
+    StickRepeat repeat_;
+    bool rested_ = false;
+    bool pushed_ = false;
+    bool across_ = false;
+};
+
 }  // namespace mc::gui

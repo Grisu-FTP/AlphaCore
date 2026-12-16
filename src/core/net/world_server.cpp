@@ -763,6 +763,10 @@ void WorldServer::login(Player& player)
         if (saved->haveInventory) {
             write(player, makeInventory(kInventoryMain, saved->main.data(),
                                         int(saved->main.size())));
+            if (!saved->crafting.empty()) {
+                write(player, makeInventory(kInventoryCrafting, saved->crafting.data(),
+                                            int(saved->crafting.size())));
+            }
             write(player, makeInventory(kInventoryArmour, saved->armour.data(),
                                         int(saved->armour.size())));
             adoptWorn(player, saved->armour.data(), saved->armour.size());
@@ -2809,9 +2813,9 @@ void WorldServer::onPacket(Player& player, const Packet& p)
             guestSaves_.rememberMain(player.saveKey, player.name, p.stacks);
         } else if (type == kInventoryArmour) {
             guestSaves_.rememberArmour(player.saveKey, player.name, p.stacks);
+        } else if (type == kInventoryCrafting) {
+            guestSaves_.rememberCrafting(player.saveKey, player.name, p.stacks);
         }
-        // The crafting grid does not persist here, exactly as it does not
-        // persist in the original.
         break;
     }
 

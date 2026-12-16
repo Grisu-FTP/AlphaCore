@@ -1018,8 +1018,12 @@ TEST(what_a_guest_was_carrying_is_handed_back_when_they_return)
     pack[0].id = 4;
     pack[0].count = 32;
     pack[0].damage = 0;
+    WireStack grid[kWireCraftingSlots];
+    grid[3].id = 5;
+    grid[3].count = 6;
     WireStack worn[kWireArmourSlots];
     feedPacket(server, kGuest, makeInventory(kInventoryMain, pack, kWireMainSlots));
+    feedPacket(server, kGuest, makeInventory(kInventoryCrafting, grid, kWireCraftingSlots));
     feedPacket(server, kGuest, makeInventory(kInventoryArmour, worn, kWireArmourSlots));
 
     server.removePlayer(kGuest);
@@ -1028,6 +1032,7 @@ TEST(what_a_guest_was_carrying_is_handed_back_when_they_return)
     settle(server, 40);
 
     bool handedBack = false;
+    bool gridToo = false;
     for (const Packet& packet : sink.packets(kGuest)) {
         if (packet.id == packet::PlayerInventory && packet.integer(0) == kInventoryMain) {
             CHECK(packet.stacks.size() == usize(kWireMainSlots));
@@ -1035,8 +1040,14 @@ TEST(what_a_guest_was_carrying_is_handed_back_when_they_return)
             CHECK(packet.stacks[0].count == 32);
             handedBack = true;
         }
+        if (packet.id == packet::PlayerInventory && packet.integer(0) == kInventoryCrafting) {
+            CHECK(packet.stacks.size() == usize(kWireCraftingSlots));
+            CHECK(packet.stacks[3].count == 6);
+            gridToo = true;
+        }
     }
     CHECK(handedBack);
+    CHECK(gridToo);
     server.close();
 }
 

@@ -162,3 +162,56 @@ TEST(a_late_frame_does_not_stretch_the_repeat_or_fire_a_burst_to_catch_up)
     CHECK(stalled.step(1.0f, 0.0f, 5.0f) == StickStep::Right);
     CHECK(stalled.step(1.0f, 0.0f, kFrame) == StickStep::None);
 }
+
+// ---- FirmStick: two axes that do different things ---------------------------
+
+TEST(a_firm_stick_held_when_the_window_opened_does_nothing_until_it_has_rested)
+{
+    constexpr float kFrame = 1.0f / 60.0f;
+    FirmStick stick;
+    for (int i = 0; i < 120; ++i) {
+        CHECK(stick.step(1.0f, 0.0f, kFrame) == StickStep::None);
+    }
+    CHECK(stick.step(0.0f, 0.0f, kFrame) == StickStep::None);
+    CHECK(stick.step(1.0f, 0.0f, kFrame) == StickStep::Right);
+    stick.reset();
+    CHECK(stick.step(1.0f, 0.0f, kFrame) == StickStep::None);
+}
+
+TEST(a_firm_stick_wants_a_push_and_one_at_the_edge_is_one_press)
+{
+    constexpr float kFrame = 1.0f / 60.0f;
+    FirmStick stick;
+    CHECK(stick.step(0.0f, 0.0f, kFrame) == StickStep::None);
+    CHECK(stick.step(0.4f, 0.0f, kFrame) == StickStep::None);
+    CHECK(stick.step(0.52f, 0.0f, kFrame) == StickStep::Right);
+    for (int i = 0; i < 10; ++i) {  // less than the first repeat's wait
+        CHECK(stick.step(i % 2 == 0 ? 0.48f : 0.52f, 0.0f, kFrame) == StickStep::None);
+    }
+    // Let go, with the little swing past the middle a spring gives it.
+    CHECK(stick.step(-0.2f, 0.0f, kFrame) == StickStep::None);
+    CHECK(stick.step(0.0f, 0.0f, kFrame) == StickStep::None);
+    // The other way in one frame is a press of its own.
+    CHECK(stick.step(0.9f, 0.0f, kFrame) == StickStep::Right);
+    CHECK(stick.step(-0.9f, 0.0f, kFrame) == StickStep::Left);
+}
+
+TEST(a_firm_stick_keeps_its_axis_until_it_is_let_go)
+{
+    constexpr float kFrame = 1.0f / 60.0f;
+    FirmStick stick;
+    CHECK(stick.step(0.0f, 0.0f, kFrame) == StickStep::None);
+    CHECK(stick.step(0.8f, 0.2f, kFrame) == StickStep::Right);
+    CHECK(stick.step(0.5f, 0.8f, kFrame) == StickStep::None);  // rolled: no page
+    CHECK(stick.step(0.1f, 1.0f, kFrame) == StickStep::None);  // ...all the way
+    CHECK(stick.step(0.0f, 1.0f, kFrame) == StickStep::None);
+    CHECK(stick.step(0.0f, 0.0f, kFrame) == StickStep::None);
+    CHECK(stick.step(0.1f, 1.0f, kFrame) == StickStep::Up);
+
+    // Held, it repeats like the other.
+    int steps = 0;
+    for (int i = 0; i < 60; ++i) {
+        steps += stick.step(0.0f, 1.0f, kFrame) == StickStep::Up ? 1 : 0;
+    }
+    CHECK(steps >= 5 && steps <= 7);
+}

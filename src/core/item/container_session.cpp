@@ -54,12 +54,32 @@ bool pullStacks(const world::TileEntity& tile, ItemStack* into, int slots)
 
 }  // namespace
 
-void ContainerSession::openInventory()
+void ContainerSession::openInventory(const Inventory& inventory)
 {
     kind_ = ScreenKind::Inventory;
     clearStack(cursor_);
     grid_ = CraftingGrid{};
     grid_.width = 2;
+    for (int i = 0; i < kCraftingSlots; ++i) {
+        grid_.cells[i] = inventory.crafting[i];
+    }
+    refreshResult(grid_);
+}
+
+void ContainerSession::keepGrid(Inventory& inventory) const
+{
+    if (kind_ != ScreenKind::Inventory) {
+        return;
+    }
+    for (int i = 0; i < kCraftingSlots; ++i) {
+        inventory.crafting[i] = grid_.cells[i];
+    }
+}
+
+void ContainerSession::gridChanged(Inventory& inventory)
+{
+    refreshResult(grid_);
+    keepGrid(inventory);
 }
 
 void ContainerSession::openWorkbench(i32 x, int y, i32 z)
@@ -319,9 +339,10 @@ SlotClick ContainerSession::click(tick::TickWorld* world, Inventory& inventory, 
     if (where.result && out.pickedUp) {
         // a method of another original class -- the result was taken, so the grid pays for it.
         consumeIngredients(grid_);
+        keepGrid(inventory);
     } else if (where.grid) {
         // a method of another original class telling its container.
-        refreshResult(grid_);
+        gridChanged(inventory);
     }
     if (where.tileBacked) {
         push(world);
@@ -432,7 +453,7 @@ int ContainerSession::adjustDrag(tick::TickWorld* world, Inventory& inventory, i
     }
     changed_ = true;
     if (where.grid) {
-        refreshResult(grid_);
+        gridChanged(inventory);
     }
     if (where.tileBacked) {
         push(world);
@@ -590,7 +611,9 @@ SlotClick ContainerSession::quickMove(tick::TickWorld* world, Inventory& invento
     }
     out.changed = true;
     if (where.grid || intoGrid) {
-        refreshResult(grid_);
+        gridChanged(inventory);
+    } else if (where.result) {
+        keepGrid(inventory);
     }
     if (kind_ == ScreenKind::Furnace || chest) {
         push(world);
@@ -613,12 +636,13 @@ int ContainerSession::close(ItemStack* out, int max)
         clearStack(stack);
     };
     take(cursor_);
-    if (kind_ == ScreenKind::Inventory || kind_ == ScreenKind::Workbench) {
+    // The workbench's only: the player's own cells stay `Inventory::crafting`'s.
+    if (kind_ == ScreenKind::Workbench) {
         for (int i = 0; i < grid_.size(); ++i) {
             take(grid_.cells[i]);
         }
-        clearStack(grid_.result);
     }
+    grid_ = CraftingGrid{};
     kind_ = ScreenKind::None;
     chestParts_ = 0;
     return count;
