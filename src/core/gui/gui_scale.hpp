@@ -37,4 +37,14 @@ constexpr int guiScaleFor(int width, int height, int percent)
     return scale < 1 ? 1 : scale;
 }
 
+// **For a part of a split screen.** The same rule, but not down to one pixel a pixel
+// where two still leave the room a window needs: half of a console in the hand is
+// 1280 x 360, and nobody reads an eight-line font on it.
+constexpr int paneGuiScale(int width, int height, int percent)
+{
+    const int scale = guiScaleFor(width, height, percent);
+    const bool roomForTwo = width / 2 >= kScaledMinWidth && height / 2 >= kScaledMinHeight;
+    return scale < 2 && percent >= 100 && roomForTwo ? 2 : scale;
+}
+
 }  // namespace mc::gui

@@ -36,8 +36,16 @@ bool WatchPlay::begin()
     // fuse that burns are the host's, and come from it.
     entities_.setGuest(true);
     // Always: a body of its own takes its place when the camera is outside it.
-    net_.entities().hide(net::kFirstPlayerEntityId);
+    net_.entities().hide(selfId_);
     return channel_.start();
+}
+
+void WatchPlay::watch(i32 entityId)
+{
+    if (entityId != selfId_) {
+        selfId_ = entityId;
+        net_.entities().hide(entityId);
+    }
 }
 
 void WatchPlay::feed(std::vector<u8>* bytes)
@@ -68,7 +76,8 @@ void WatchPlay::tick(const net::ViewState& view, int ticks)
     if (world == nullptr || ticks <= 0) {
         return;
     }
-    // Where the host is, for whatever asks how near somebody is.
+    watch(view.self);
+    // Where the player is, for whatever asks how near somebody is.
     body_.setFeet(view.feetX, view.feetY, view.feetZ);
     streamer_.stepTicks(chunks_, ticks);
 
@@ -99,11 +108,11 @@ void WatchPlay::tick(const net::ViewState& view, int ticks)
     (void)net_.takeBlast(&blast);
 }
 
-const net::RemotePlayer* WatchPlay::host() const
+const net::RemotePlayer* WatchPlay::watched() const
 {
     const net::RemoteEntities& all = net_.entities();
     for (int i = 0; i < all.playerCount(); ++i) {
-        if (all.player(i).used && all.player(i).id == net::kFirstPlayerEntityId) {
+        if (all.player(i).used && all.player(i).id == selfId_) {
             return &all.player(i);
         }
     }
@@ -124,8 +133,9 @@ void describeBody(const net::RemotePlayer& self, float partial, net::ViewState* 
 
 EntityScene WatchPlay::scene(const net::ViewState& view, float partial)
 {
+    watch(view.self);
     EntityScene out = entities_.scene(streamer_.worldTick());
-    const net::RemotePlayer* body = host();
+    const net::RemotePlayer* body = watched();
     if (view.thirdPerson && body != nullptr) {
         // **Where and how the view has it**, and not where the walk toward the last
         // reported position is: the camera comes with every frame, and that walk
@@ -148,16 +158,16 @@ EntityScene WatchPlay::scene(const net::ViewState& view, float partial)
     return out;
 }
 
-const u8* WatchPlay::hostSkin() const
+const u8* WatchPlay::skin() const
 {
     const net::PlayerSkins& skins = net_.entities().skins();
-    return skins.page(skins.slotOf(net::kFirstPlayerEntityId));
+    return skins.page(skins.slotOf(selfId_));
 }
 
-u32 WatchPlay::hostSkinRevision() const
+u32 WatchPlay::skinRevision() const
 {
     const net::PlayerSkins& skins = net_.entities().skins();
-    return skins.revision(skins.slotOf(net::kFirstPlayerEntityId));
+    return skins.revision(skins.slotOf(selfId_));
 }
 
 }  // namespace mc::play

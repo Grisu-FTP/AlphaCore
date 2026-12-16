@@ -159,6 +159,14 @@ enum class Msg : u8 {
     // Sent before a console hands the CPU to a library applet, which suspends
     // it outright -- see `kMaxAwayMs`. Two bytes of milliseconds.
     Away = 14,
+    // Reliable, all four, and only between two ends that both said `kFeatureSeats`.
+    // **Several players on one console**: each extra one is a whole guest to the
+    // world, with a stream of their own, and all of them share the console's one
+    // connection. See `SeatJoin`.
+    SeatJoin = 15,
+    SeatAnswer = 16,
+    SeatLeave = 17,
+    SeatPacket = 18,
     // Reliable. **The seam for world sync.** A protocol-2 packet, verbatim,
     // so the half of the client that already applies them -- ClientSession's
     // parser, NetPlay, the streamer's `supplyColumn` -- can be pointed at this
@@ -330,6 +338,11 @@ private:
 // that moves moves once. All of them are big-endian through core/net/wire.hpp,
 // which is what the rest of this port's wire code already uses.
 
+// **What an end can do beyond the protocol number**, a bit each, at the very end
+// of the Hello and the Welcome. An older build reads neither and is sent nothing it
+// does not know; a missing byte is none of them.
+inline constexpr u8 kFeatureSeats = 0x01;
+
 struct Hello {
     u16 protocol = kProtocol;
     std::string name;
@@ -338,6 +351,7 @@ struct Hello {
     // arithmetic it would be using. The host compares it with its own and
     // decides whether this console may ever be asked to make terrain.
     std::string generator;
+    u8 features = kFeatureSeats;
 };
 
 // Who generated what, so two consoles can agree they mean the same world
@@ -389,6 +403,7 @@ struct Welcome {
     // not recognise.
     GeneratorId world;
     WorldRules rules;
+    u8 features = kFeatureSeats;
 };
 
 // The body of both `Reject` and `Bye`: why, in words a screen can show without
@@ -420,6 +435,35 @@ struct Player {
     std::string name;
 };
 
+// **An extra player on the console that says so**, asking to be let into the world.
+// `seat` is that console's own number for them, 0 to `kMaxSeats` - 1, and `serial`
+// tells one stay in it from the next: what is still under way of the last must not
+// be read as the new one's. `who` names the person for their save, and is as good as
+// the console's word (see `HostPlay::seatIdentity`).
+inline constexpr int kMaxSeats = 3;
+inline constexpr usize kSeatWhoSize = 16;
+struct SeatJoin {
+    u8 seat = 0;
+    u8 serial = 0;
+    std::string name;
+    u8 who[kSeatWhoSize] = {};
+};
+// The host's answer. `playerId` 0 is a no, and `reason` says why.
+struct SeatAnswer {
+    u8 seat = 0;
+    u8 serial = 0;
+    u8 playerId = 0;
+    std::string reason;
+};
+// They are gone, whoever says it.
+struct SeatLeave {
+    u8 seat = 0;
+    u8 serial = 0;
+    std::string reason;
+};
+// A `SeatPacket` is the seat, the serial and then a piece of that player's stream.
+inline constexpr usize kSeatHeader = 2;
+
 void encode(const Hello& value, std::vector<u8>* out);
 void encode(const Welcome& value, std::vector<u8>* out);
 void encode(const WorldRules& value, std::vector<u8>* out);
@@ -428,6 +472,9 @@ void encode(const Pose& value, std::vector<u8>* out);
 void encode(const Chat& value, std::vector<u8>* out);
 void encode(const Player& value, std::vector<u8>* out);
 void encode(const GeneratorId& value, std::vector<u8>* out);
+void encode(const SeatJoin& value, std::vector<u8>* out);
+void encode(const SeatAnswer& value, std::vector<u8>* out);
+void encode(const SeatLeave& value, std::vector<u8>* out);
 
 // False when the body is short or malformed, which the caller treats as a
 // broken peer. `*out` is untouched on failure.
@@ -439,5 +486,8 @@ bool decode(const u8* body, usize size, Pose* out);
 bool decode(const u8* body, usize size, Chat* out);
 bool decode(const u8* body, usize size, Player* out);
 bool decode(const u8* body, usize size, GeneratorId* out);
+bool decode(const u8* body, usize size, SeatJoin* out);
+bool decode(const u8* body, usize size, SeatAnswer* out);
+bool decode(const u8* body, usize size, SeatLeave* out);
 
 }  // namespace mc::net::link

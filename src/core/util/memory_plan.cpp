@@ -71,6 +71,31 @@ MemoryPlan planMemory(usize freeBytes, usize totalBytes, int meshDistance)
     return plan;
 }
 
+MemoryPlan planSeat(usize freeBytes, usize promisedBytes, int meshDistance)
+{
+    if (meshDistance < 1) {
+        meshDistance = 1;
+    }
+    MemoryPlan plan;
+    const usize taken = promisedBytes + kMinSafeZone;
+    plan.usableBytes = freeBytes > taken ? freeBytes - taken : 0;
+
+    const usize side = usize(2 * meshDistance + 3);
+    const usize view = usize(2 * meshDistance + 1);
+    const usize columnNeed = side * side * kColumnBytes;
+    plan.columnBudgetBytes = columnNeed + columnNeed / 2;
+    // The view and half of it again: enough to turn round in.
+    const usize mesh = view * view * kMeshBytesPerColumn * 3 / 2;
+    plan.meshArenaBytes = alignDown(maxOf(kMinSeatArena, mesh), 192u * 64u);
+    plan.meshBudgetBytes = plan.meshArenaBytes - plan.meshArenaBytes / 8;
+    if (plan.meshArenaBytes * 2 + plan.columnBudgetBytes > plan.usableBytes) {
+        plan.meshArenaBytes = 0;
+        plan.meshBudgetBytes = 0;
+        plan.columnBudgetBytes = 0;
+    }
+    return plan;
+}
+
 int servedDistance(int servedColumns, int players)
 {
     // The square they see and a ring round it: `net::WorldServer::viewCentres`.

@@ -167,6 +167,14 @@ bool loadSettings(io::FileSystem& fs, const char* path, GameSettings* out)
             }
             continue;
         }
+        if (key == "split_layout") {
+            int layout = 0;
+            if (parseInt(value, &layout)) {
+                out->splitLayout =
+                    layout == 1 ? SplitLayout::SideBySide : SplitLayout::TopBottom;
+            }
+            continue;
+        }
         if (key == "show_version") {
             int on = 0;
             if (parseInt(value, &on)) {
@@ -288,6 +296,8 @@ bool saveSettings(io::FileSystem& fs, const char* path, const GameSettings& sett
     std::snprintf(line, sizeof(line), "tv_fps_limit=%d\n", settings.tvFpsLimit);
     text += line;
     std::snprintf(line, sizeof(line), "handheld_fps_limit=%d\n", settings.handheldFpsLimit);
+    text += line;
+    std::snprintf(line, sizeof(line), "split_layout=%d\n", int(settings.splitLayout));
     text += line;
     std::snprintf(line, sizeof(line), "show_version=%d\n", settings.showVersion ? 1 : 0);
     text += line;

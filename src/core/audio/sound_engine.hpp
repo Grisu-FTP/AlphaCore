@@ -85,6 +85,12 @@ float positionalGain(float volume, float distance, float soundVolume);
 // listener is centred.
 float positionalPan(double dx, double dy, double dz, float listenerYawDegrees);
 
+// **Who hears a sound, when several players share the speakers**: the nearest of
+// them. Its distance, and where it sits between the ears -- in the middle for more
+// than one listener, because left of one of them is right of another.
+void heardFrom(const Listener* listeners, int count, double x, double y, double z,
+               float* distance, float* pan);
+
 // Left and right gain for a pan, unity at the centre (a centred sound plays
 // exactly as before) and constant-power across: at hard right the left side is
 // silent and the right is full.
@@ -190,10 +196,13 @@ public:
     // listener is at the origin -- which is a real position, so a game that
     // forgets to call it is quiet rather than silent.
     void setListener(double x, double y, double z);
+    // **Every player on this console at once**, up to `kMaxListeners`, in place of
+    // `setListener`; see `heardFrom`.
+    void setListeners(const Listener* listeners, int count);
     // The listener's facing, a1.1.2 yaw degrees (see `positionalPan`); sounds
     // placed with `playSoundAt` are panned against it.
     // Call before `setListener` each frame: that is what forwards both to the backend.
-    void setListenerYaw(float yawDegrees) { listenerYaw_ = yawDegrees; }
+    void setListenerYaw(float yawDegrees) { listeners_[0].yaw = yawDegrees; }
 
     // How many decoded effects the backend is holding -- the options screen's
     // way of saying whether a click will actually make a noise.
@@ -308,10 +317,22 @@ private:
     double recordX_ = 0.0;
     double recordY_ = 0.0;
     double recordZ_ = 0.0;
-    double listenerX_ = 0.0;
-    double listenerY_ = 0.0;
-    double listenerZ_ = 0.0;
-    float listenerYaw_ = 0.0f;
+    Listener listeners_[kMaxListeners];
+    int listenerCount_ = 1;
+
+    // **What was played a moment ago, with several listeners.** Their worlds are
+    // copies of one, so one blow is heard in two of them: once where it was struck
+    // and once where the news of it arrives, a frame or two later.
+    struct Echo {
+        std::string key;
+        double x = 0.0, y = 0.0, z = 0.0;
+        u32 atMs = 0;
+        bool used = false;
+    };
+    static constexpr int kEchoes = 16;
+    Echo echoes_[kEchoes];
+    int nextEcho_ = 0;
+    bool isEcho(std::string_view key, double x, double y, double z);
 };
 
 }  // namespace mc::audio

@@ -487,7 +487,7 @@ TEST(everything_arrives_over_a_bad_radio)
                 room.host.setUi(0, pack(someUi(5 + i / 40, 8, serial)), room.now);
                 before = after;
             }
-            room.host.setView(viewAt(double(i), room.now * 1000));
+            room.host.setView(2, viewAt(double(i), room.now * 1000));
             room.step();
         }
         CHECK(room.client.worldBytes() == bytes);

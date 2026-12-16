@@ -35,7 +35,7 @@ namespace mc::net::pad {
 
 // Bumped when a body below changes shape. Its own number, because a gamepad
 // and a host need to agree on nothing but this file.
-inline constexpr u16 kProtocol = 5;
+inline constexpr u16 kProtocol = 6;
 
 inline constexpr int kMaxPads = 4;
 // How many samples each input message repeats.

@@ -451,8 +451,7 @@ void WorldServer::addPlayer(u8 playerId, const std::string& name, const GuestIde
         // nametag and the colour on the map agree across consoles that have
         // never exchanged one. Guests are numbered from `kHostPlayerId + 1`,
         // so this is inside the reserved range by construction.
-        player.entityId = playerId < kMaxPlayerEntityIds ? i32(playerId)
-                                                         : nextEntityId_++;
+        player.entityId = playerId < kFirstFreeEntityId ? i32(playerId) : nextEntityId_++;
         player.name = name;
         player.saveKey = guestSaves_.enter(name, who);
 
@@ -505,7 +504,7 @@ void WorldServer::removePlayer(u8 playerId)
 
 // ---- the viewers -----------------------------------------------------------
 
-void WorldServer::addViewer(int viewer, int distance)
+void WorldServer::addViewer(int viewer, int distance, u8 follows)
 {
     if (world_ == nullptr || viewer < 0 || viewer >= kMaxViewers) {
         return;
@@ -514,6 +513,7 @@ void WorldServer::addViewer(int viewer, int distance)
     player = Player{};
     player.used = true;
     player.viewer = true;
+    player.follows = follows;
     player.id = u8(kFirstViewerId + viewer);
     // Nobody's: every entity in the world counts up from one.
     player.entityId = -1 - viewer;
@@ -535,6 +535,13 @@ void WorldServer::setViewerDistance(int viewer, int distance)
         return;
     }
     setDistance(players_[kMaxPlayers + viewer], std::clamp(distance, 1, kMaxViewerDistance));
+}
+
+void WorldServer::setViewerFollows(int viewer, u8 follows)
+{
+    if (viewer >= 0 && viewer < kMaxViewers) {
+        players_[kMaxPlayers + viewer].follows = follows;
+    }
 }
 
 void WorldServer::setMaxGuestDistance(int chunks)
@@ -561,14 +568,17 @@ int WorldServer::viewerCount() const
     return n;
 }
 
-void WorldServer::followHost()
+void WorldServer::followPlayers()
 {
-    const Player& self = players_[0];
     for (int i = kMaxPlayers; i < kSlots; ++i) {
         Player& player = players_[i];
         if (!player.used) {
             continue;
         }
+        // Somebody who has left is watched by nobody: the host, until the caller
+        // has said who is next.
+        const Player* followed = player.follows != 0 ? find(player.follows) : nullptr;
+        const Player& self = followed != nullptr ? *followed : players_[0];
         player.x = self.x;
         player.feetY = self.feetY;
         player.eyeY = self.eyeY;
@@ -891,8 +901,8 @@ void WorldServer::rebuildView(Player& player)
 
 void WorldServer::streamColumns()
 {
-    for (int i = 1; i < kSlots; ++i) {
-        Player& player = players_[i];
+    for (int n = 0; n < kSlots - 1; ++n) {
+        Player& player = players_[1 + (firstServed_ + n) % (kSlots - 1)];
         if (!player.used || !player.loggedIn) {
             continue;
         }
@@ -1046,13 +1056,21 @@ int WorldServer::viewCentres(ViewCentre* out, int max, int hostDistance) const
         }
         out[count].chunkX = player.viewX;
         out[count].chunkZ = player.viewZ;
-        out[count].radius = player.distance + 1;
+        int distance = player.distance;
+        for (int v = kMaxPlayers; v < kSlots; ++v) {
+            const Player& viewer = players_[v];
+            if (viewer.used && viewer.viewSet && viewer.follows == player.id) {
+                distance = std::max(distance, viewer.distance);
+            }
+        }
+        out[count].radius = distance + 1;
         ++count;
     }
     const Player* furthest = nullptr;
     for (int i = kMaxPlayers; i < kSlots; ++i) {
         const Player& viewer = players_[i];
         if (viewer.used && viewer.viewSet && viewer.distance > hostDistance
+            && (viewer.follows == 0 || find(viewer.follows) == nullptr)
             && (furthest == nullptr || viewer.distance > furthest->distance)) {
             furthest = &viewer;
         }
@@ -3039,7 +3057,7 @@ void WorldServer::pump(i64 nowMillis)
     }
     nowMs_ = nowMillis;
 
-    followHost();
+    followPlayers();
     for (int i = 1; i < kSlots; ++i) {
         Player& player = players_[i];
         // A viewer has no place of its own to start from.
@@ -3080,10 +3098,20 @@ void WorldServer::pump(i64 nowMillis)
         broadcast(packet_, 0);
     }
 
-    for (int i = 1; i < kSlots; ++i) {
-        Player& player = players_[i];
+    for (int n = 0; n < kSlots - 1; ++n) {
+        Player& player = players_[1 + (firstServed_ + n) % (kSlots - 1)];
         if (player.used && !player.outbox.empty()) {
             flush(player);
+        }
+    }
+    // **Somebody else first the next time**: the oven is two deep and players on one
+    // console share its link, so one who is still being sent their ground would keep
+    // the others waiting for all of it. Only who is there has a turn: one given to an
+    // empty slot would go to whoever comes after it, every time.
+    for (int n = 1; n < kSlots; ++n) {
+        firstServed_ = (firstServed_ + 1) % (kSlots - 1);
+        if (players_[1 + firstServed_].used) {
+            break;
         }
     }
 }

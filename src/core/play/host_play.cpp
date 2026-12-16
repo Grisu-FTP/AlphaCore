@@ -6,11 +6,14 @@
 #include "items.hpp"  // generated; see tools/configure.py
 
 #include "core/util/clock.hpp"
+#include "core/util/sha512.hpp"
+#include "core/world/sign_store.hpp"
 
 #include <vector>
 
 #include <cmath>
 #include <cstdio>
+#include <cstring>
 
 namespace mc::play {
 
@@ -51,6 +54,21 @@ i32 fixed(double value)
 i8 turn(float degrees)
 {
     return i8(int(degrees * 256.0f / 360.0f) & 0xFF);
+}
+
+// **The save an extra player is given**: one of the console kind, which every build
+// that reads the file knows, under a number nobody else can be given. `where` keeps
+// the players of one console out of the saves of another's.
+net::GuestIdentity seatIdentity(const std::string& where, const u8* who)
+{
+    std::string text = "AlphaCore seat " + where + ' ';
+    text.append(reinterpret_cast<const char*>(who), net::link::kSeatWhoSize);
+    u8 digest[util::kSha512DigestSize];
+    util::sha512(reinterpret_cast<const u8*>(text.data()), text.size(), digest);
+    net::GuestIdentity identity;
+    identity.known = true;
+    std::memcpy(identity.console.bytes, digest, net::kSaveIdSize);
+    return identity;
 }
 
 }  // namespace
@@ -163,12 +181,204 @@ void HostPlay::openLobby(SessionLink& link, const std::string& worldName,
     lobby_ = true;
 }
 
-void HostPlay::openForViewers(const std::string& hostName)
+void HostPlay::openLocal(const std::string& hostName)
 {
-    viewersOnly_ = true;
+    localOnly_ = true;
     hostName_ = hostName;
     entities_.clear();
     server_.open(this, &HostPlay::sendToGuest, this, hostName_);
+    server_.setLocalSink(&HostPlay::applyLocally, this);
+}
+
+// ---- the extra players -----------------------------------------------------
+
+HostPlay::Seat* HostPlay::seatOf(u8 playerId)
+{
+    for (Seat& seat : seats_) {
+        if (seat.playerId != 0 && seat.playerId == playerId) {
+            return &seat;
+        }
+    }
+    return nullptr;
+}
+
+HostPlay::Seat* HostPlay::freeSeat()
+{
+    for (Seat& seat : seats_) {
+        if (seat.playerId == 0) {
+            return &seat;
+        }
+    }
+    return nullptr;
+}
+
+HostPlay::Seat* HostPlay::remoteSeat(u8 console, u8 number)
+{
+    for (Seat& seat : seats_) {
+        if (seat.playerId != 0 && seat.console == console && seat.seat == number) {
+            return &seat;
+        }
+    }
+    return nullptr;
+}
+
+int HostPlay::seatCount() const
+{
+    int count = 0;
+    for (const Seat& seat : seats_) {
+        count += seat.playerId != 0 ? 1 : 0;
+    }
+    return count;
+}
+
+u8 HostPlay::addSeat(render::WorldStreamer& world, const std::string& name, const UserRef& who,
+                     std::string* why)
+{
+    Seat* seat = freeSeat();
+    if (!server_.isOpen() || seat == nullptr) {
+        *why = "This world is full.";
+        return 0;
+    }
+    auto channel = std::make_unique<net::LocalChannel>();
+    if (!channel->start()) {
+        *why = "There is not enough memory for another player.";
+        return 0;
+    }
+    seat->playerId = u8(net::link::kFirstSeatPlayerId + (seat - seats_));
+    seat->console = 0;
+    seat->dismissed = false;
+    seat->name = name;
+    seat->channel = std::move(channel);
+    u8 tag[net::link::kSeatWhoSize];
+    userTag(who, hostName_, tag);
+    // Where a new one starts is read off the world, which is otherwise only here for
+    // the length of a `pump`.
+    render::WorldStreamer* const before = streamer_;
+    streamer_ = &world;
+    server_.addPlayer(seat->playerId, name, seatIdentity("here", tag));
+    streamer_ = before;
+    return seat->playerId;
+}
+
+net::PacketChannel* HostPlay::seatChannel(u8 playerId)
+{
+    Seat* seat = seatOf(playerId);
+    return seat != nullptr ? seat->channel.get() : nullptr;
+}
+
+void HostPlay::removeSeat(u8 playerId)
+{
+    Seat* seat = seatOf(playerId);
+    if (seat == nullptr || seat->console != 0) {
+        return;
+    }
+    // The last of what they said first: what they carry is in it.
+    if (!seat->dismissed) {
+        seatBytes_.clear();
+        seat->channel->takeOutbound(&seatBytes_);
+        server_.feed(playerId, seatBytes_.data(), seatBytes_.size());
+    }
+    server_.removePlayer(playerId);
+    *seat = Seat{};
+}
+
+// Out of the world, whoever asked for it. One who is here keeps their place, with a
+// stream that says why it ended, until `removeSeat`.
+void HostPlay::dropSeat(Seat& seat, const std::string& reason)
+{
+    server_.removePlayer(seat.playerId);
+    if (seat.console == 0) {
+        seat.dismissed = true;
+        seat.channel->closeWith("Session ended", reason);
+        return;
+    }
+    net::link::SeatLeave leave;
+    leave.seat = seat.seat;
+    leave.serial = seat.serial;
+    leave.reason = reason;
+    session_.endSeat(seat.console, leave);
+    seat = Seat{};
+}
+
+void HostPlay::pumpSeats()
+{
+    for (Seat& seat : seats_) {
+        if (seat.playerId == 0) {
+            continue;
+        }
+        if (seat.dismissed) {
+            if (seat.console != 0 || seat.channel->state() != net::PacketChannel::State::Closed) {
+                dropSeat(seat, "The host removed you from the session.");
+            }
+            continue;
+        }
+        if (seat.console == 0) {
+            seatBytes_.clear();
+            seat.channel->takeOutbound(&seatBytes_);
+            server_.feed(seat.playerId, seatBytes_.data(), seatBytes_.size());
+        }
+    }
+}
+
+void HostPlay::onSeatJoin(u8 playerId, const net::link::SeatJoin& join)
+{
+    // Back in a place they had: the last stay in it is over, whatever its goodbye.
+    if (Seat* last = remoteSeat(playerId, join.seat)) {
+        server_.removePlayer(last->playerId);
+        *last = Seat{};
+    }
+    net::link::SeatAnswer answer;
+    answer.seat = join.seat;
+    answer.serial = join.serial;
+    Seat* seat = freeSeat();
+    if (!server_.isOpen()) {
+        answer.reason = "The host has not opened the world yet.";
+    } else if (seat == nullptr) {
+        answer.reason = "This world is full.";
+    } else {
+        seat->playerId = u8(net::link::kFirstSeatPlayerId + (seat - seats_));
+        seat->console = playerId;
+        seat->seat = join.seat;
+        seat->serial = join.serial;
+        seat->dismissed = false;
+        seat->name = join.name;
+        answer.playerId = seat->playerId;
+        // **As far as somebody vouches for the console**: the one the server named, or
+        // any in the room. Who plays on it beside its owner is its own word.
+        const net::GuestIdentity* known =
+            link_ != nullptr ? link_->guestIdentity(session_.nodeOf(playerId)) : nullptr;
+        std::string where = "local";
+        if (known != nullptr && known->known) {
+            where = "console ";
+            where.append(reinterpret_cast<const char*>(known->console.bytes), net::kSaveIdSize);
+        }
+        server_.addPlayer(seat->playerId, seat->name, seatIdentity(where, join.who));
+        if (chat_ != nullptr) {
+            chat_->add(fontWidths_, seat->name + " joined the session");
+        }
+    }
+    session_.answerSeat(playerId, answer);
+}
+
+void HostPlay::onSeatLeave(u8 playerId, const net::link::SeatLeave& leave)
+{
+    Seat* seat = remoteSeat(playerId, leave.seat);
+    if (seat == nullptr || seat->serial != leave.serial) {
+        return;
+    }
+    server_.removePlayer(seat->playerId);
+    if (chat_ != nullptr) {
+        chat_->add(fontWidths_, seat->name + " left the session");
+    }
+    *seat = Seat{};
+}
+
+void HostPlay::onSeatPacket(u8 playerId, u8 number, u8 serial, const u8* data, usize size)
+{
+    const Seat* seat = remoteSeat(playerId, number);
+    if (seat != nullptr && seat->serial == serial && !seat->dismissed) {
+        server_.feed(seat->playerId, data, size);
+    }
 }
 
 void HostPlay::announceAway(u32 expectedMs)
@@ -189,10 +399,19 @@ void HostPlay::pumpLobby()
 void HostPlay::players(std::vector<net::link::Player>* out) const
 {
     session_.players(out);
+    for (const Seat& seat : seats_) {
+        if (seat.playerId != 0 && !seat.dismissed) {
+            out->push_back(net::link::Player{seat.playerId, seat.name});
+        }
+    }
 }
 
 void HostPlay::kick(u8 playerId)
 {
+    if (Seat* seat = seatOf(playerId)) {
+        seat->dismissed = true;  // `pumpSeats` sees to the rest
+        return;
+    }
     session_.dismiss(playerId, "The host removed you from the session.");
 }
 
@@ -208,6 +427,18 @@ bool HostPlay::sendToGuest(void* context, u8 playerId, const u8* data, usize siz
         return self->viewerSend_ != nullptr
                && self->viewerSend_(self->viewerCtx_,
                                     int(playerId) - net::WorldServer::kFirstViewerId, data, size);
+    }
+    if (playerId >= net::link::kFirstSeatPlayerId) {
+        const Seat* seat = self->seatOf(playerId);
+        if (seat == nullptr) {
+            return true;  // gone, and its bytes with it
+        }
+        if (seat->console != 0) {
+            return self->session_.sendSeatPacket(seat->console, seat->seat, seat->serial, data,
+                                                 size);
+        }
+        seat->channel->feed(data, size);
+        return true;
     }
     return self->session_.sendGamePacket(playerId, data, size);
 }
@@ -287,18 +518,19 @@ void HostPlay::close(const std::string& reason)
         savesWorld_->setGuestSavesSource(nullptr, nullptr);
         savesWorld_ = nullptr;
     }
-    if (viewersOnly_) {
-        viewersOnly_ = false;
-        streamer_ = nullptr;
-        entities_.clear();
-        server_.close();
-        return;
+    localOnly_ = false;
+    for (Seat& seat : seats_) {
+        if (seat.playerId != 0 && seat.console == 0) {
+            seat.dismissed = true;
+            seat.channel->closeWith("Session ended", reason);
+        } else {
+            seat = Seat{};  // told with their console, below
+        }
     }
-    if (link_ == nullptr || !link_->active()) {
-        return;
+    if (link_ != nullptr && link_->active()) {
+        session_.close(reason, nowMs(), *link_);
+        link_->leave();
     }
-    session_.close(reason, nowMs(), *link_);
-    link_->leave();
     link_ = nullptr;
     // The world outlives this object by a moment and is about to be torn down;
     // nothing here may reach for it again.
@@ -328,33 +560,20 @@ void HostPlay::pump(render::WorldStreamer& world, render::ChunkRenderer& chunks,
                     entity::FallingBlockSystem& falling, entity::PrimedTntSystem& tnt,
                     gui::ChatLog& chat, const u8* fontWidths)
 {
-    if (viewersOnly_) {
-        streamer_ = &world;
-        effects_ = &effects;
-        drops_ = &drops;
-        falling_ = &falling;
-        tnt_ = &tnt;
-        serveAreas(world);
-        server_.pump(serverMillis());
-        streamer_ = nullptr;
-        effects_ = nullptr;
-        drops_ = nullptr;
-        falling_ = nullptr;
-        tnt_ = nullptr;
-        return;
+    if (link_ != nullptr) {
+        // The host is in the world whenever this runs -- it is the world's own
+        // frame -- so the playtime ping starts here, before the link's frame below
+        // so that the same frame can carry it.
+        link_->notePlaying(nowMs());
+        // The link's own frame first: an internet session has a socket to read, a
+        // keep-alive to send and possibly a punch still in flight, and none of that
+        // happens by itself. Local wireless does nothing here.
+        link_->service(nowMs());
     }
-    if (link_ == nullptr) {
-        return;
-    }
-    // The host is in the world whenever this runs -- it is the world's own
-    // frame -- so the playtime ping starts here, before the link's frame below
-    // so that the same frame can carry it.
-    link_->notePlaying(nowMs());
-    // The link's own frame first: an internet session has a socket to read, a
-    // keep-alive to send and possibly a punch still in flight, and none of that
-    // happens by itself. Local wireless does nothing here.
-    link_->service(nowMs());
-    if (!link_->active()) {
+    const bool linked = link_ != nullptr && link_->active();
+    // **A session that has gone takes nobody on this console with it**: the extra
+    // players and the gamepads need no link.
+    if (!linked && !localOnly_ && seatCount() == 0 && server_.viewerCount() == 0) {
         return;
     }
     chat_ = &chat;
@@ -369,7 +588,10 @@ void HostPlay::pump(render::WorldStreamer& world, render::ChunkRenderer& chunks,
     // **Reading the radio comes first**, because everything below is an answer
     // to it: a guest's move decides which columns it is owed, and a guest's
     // dig is a block this frame has to write before anything draws.
-    session_.pump(nowMs(), *link_);
+    if (linked) {
+        session_.pump(nowMs(), *link_);
+    }
+    pumpSeats();
 
     // **And then the world is told where everybody is.** Between this and
     // `server_.pump` below, the streamer is holding the ground under every
@@ -428,6 +650,12 @@ void HostPlay::pump(render::WorldStreamer& world, render::ChunkRenderer& chunks,
         }
     }
 
+    // **A sign somebody else placed is not for this player to write on**: it came
+    // through their pools, and a store hands the last placement to whoever asks.
+    if (effects.entities.signs != nullptr) {
+        effects.entities.signs->takeJustPlaced();
+    }
+
     streamer_ = nullptr;
     chunks_ = nullptr;
     effects_ = nullptr;
@@ -435,6 +663,10 @@ void HostPlay::pump(render::WorldStreamer& world, render::ChunkRenderer& chunks,
     falling_ = nullptr;
     tnt_ = nullptr;
     chat_ = nullptr;
+
+    if (!linked) {
+        return;
+    }
 
     // Whatever the pool wants, to whichever console can answer soonest. The
     // requests go out with the next datagram rather than immediately, which is
@@ -466,8 +698,7 @@ void HostPlay::pump(render::WorldStreamer& world, render::ChunkRenderer& chunks,
 
 void HostPlay::swing()
 {
-    const bool guests = link_ != nullptr && link_->active() && session_.guestCount() > 0;
-    if (guests || server_.viewerCount() > 0) {
+    if (server_.playerCount() > 0 || server_.viewerCount() > 0) {
         server_.hostSwing();
     }
 }
@@ -475,7 +706,7 @@ void HostPlay::swing()
 void HostPlay::reportPose(const entity::PlayerBody& body, const Camera& camera)
 {
     const bool session = link_ != nullptr && link_->active();
-    if (!session && !viewersOnly_) {
+    if (!server_.isOpen()) {
         return;
     }
 
@@ -522,8 +753,8 @@ void HostPlay::say(const std::string& text)
         // dozen bytes and means a line is never lost to whichever screen the
         // other player happens to be on.
         session_.say(text);
-        server_.say(text);
     }
+    server_.say(text);
 }
 
 void HostPlay::admit(u8 playerId, const std::string& name)
@@ -561,6 +792,13 @@ void HostPlay::onPose(const net::link::Pose& pose)
 void HostPlay::onPlayerLeft(u8 playerId, const std::string& reason)
 {
     server_.removePlayer(playerId);
+    // Whoever played beside them on that console.
+    for (Seat& seat : seats_) {
+        if (seat.playerId != 0 && seat.console == playerId && playerId != 0) {
+            server_.removePlayer(seat.playerId);
+            seat = Seat{};
+        }
+    }
     // **Anything still owed is given up, whoever left.** The pool does not
     // record which console a request went to, and a slot waiting on a console
     // that has gone would never complete; re-asking a few columns costs

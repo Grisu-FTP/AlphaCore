@@ -192,10 +192,21 @@ void ScreenHost::hearMapAsk(Pad& pad, const u8* body, usize size)
     }
 }
 
-void ScreenHost::setView(const ViewState& view)
+void ScreenHost::setView(int index, const ViewState& view)
 {
-    encode(view, &view_);
-    viewFresh_ = true;
+    if (active(index)) {
+        encode(view, &pads_[index]->view);
+        pads_[index]->viewFresh = true;
+    }
+}
+
+void ScreenHost::clearView()
+{
+    for (auto& pad : pads_) {
+        if (pad != nullptr) {
+            pad->viewFresh = false;
+        }
+    }
 }
 
 void ScreenHost::setPicture(int index, int picture)
@@ -428,10 +439,11 @@ void ScreenHost::pump(u32 nowMs, link::Datagrams& datagrams, int bulk)
         if (pad == nullptr) {
             continue;
         }
-        if (viewFresh_ && view_.size() <= room) {
-            std::memcpy(body, view_.data(), view_.size());
-            put(*pad, kView, 0, view_.size(), datagrams);
+        if (pad->viewFresh && pad->view.size() <= room) {
+            std::memcpy(body, pad->view.data(), pad->view.size());
+            put(*pad, kView, 0, pad->view.size(), datagrams);
         }
+        pad->viewFresh = false;
         if (!pad->uiSent && ui_[pad->picture] != nullptr) {
             pad->ui.send(0, ui_[pad->picture], nowMs);  // it came after the last change
             pad->uiSent = true;
@@ -446,7 +458,6 @@ void ScreenHost::pump(u32 nowMs, link::Datagrams& datagrams, int bulk)
             feedPanorama(*pad);
         }
     }
-    viewFresh_ = false;
 
     int left = bulk;
     turn_ = (turn_ + 1) % kMax;

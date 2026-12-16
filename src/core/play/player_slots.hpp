@@ -120,6 +120,8 @@ public:
     // chosen one elsewhere, a guest for a player nobody was chosen for, and
     // nobody (`None`) for an unassigned one.
     UserRef userOf(int id) const;
+    // Whether that was picked by somebody, rather than a guest for want of it.
+    bool userChosen(int id) const { return connected(id) && pads_[id].chosen; }
     // A user chosen for a controller, which then carries it around.
     void chooseUser(int id, const UserRef& user);
     // Whether somebody other than controller `id` is playing as `user`.

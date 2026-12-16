@@ -20,6 +20,10 @@ struct ViewState {
     // The host's clock in microseconds, wrapping. Only differences mean anything.
     u32 stampUs = 0;
 
+    // **Whose eyes**: that player's entity id. The host's own unless somebody else on
+    // its console is the one who is watched.
+    i32 self = 1;
+
     play::Camera camera;
     bool thirdPerson = false;
     // The world stands still: a menu in single player.

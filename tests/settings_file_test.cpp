@@ -463,6 +463,26 @@ TEST(docked_and_handheld_resolution_and_fps_are_separate)
     CHECK_EQ(read.handheldFpsLimit, 90);
 }
 
+// Top and bottom until somebody says otherwise, and for anything this build does not know.
+TEST(the_split_layout_round_trips_and_defaults_to_top_and_bottom)
+{
+    TempDir dir;
+    io::PosixFileSystem fs;
+    const std::string path = dir.at("settings.ini");
+
+    GameSettings written;
+    CHECK(written.splitLayout == settings::SplitLayout::TopBottom);
+    written.splitLayout = settings::SplitLayout::SideBySide;
+    CHECK(settings::saveSettings(fs, path.c_str(), written));
+    GameSettings read;
+    CHECK(settings::loadSettings(fs, path.c_str(), &read));
+    CHECK(read.splitLayout == settings::SplitLayout::SideBySide);
+
+    writeText(fs, path, "split_layout=7\n");
+    CHECK(settings::loadSettings(fs, path.c_str(), &read));
+    CHECK(read.splitLayout == settings::SplitLayout::TopBottom);
+}
+
 // 1440 (Switch 2 docked) and 240 (either screen) are offered heights and survive a round trip.
 TEST(render_heights_1440_and_240_round_trip)
 {

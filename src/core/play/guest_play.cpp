@@ -5,6 +5,7 @@
 #include "core/util/clock.hpp"
 
 #include <algorithm>
+#include <cstring>
 
 namespace mc::play {
 
@@ -75,6 +76,7 @@ void GuestPlay::leave(const std::string& reason)
     // may be halfway through a column and the link's buffers are what it reads
     // out of.
     channel_.stop();
+    endSeats(reason);
     if (link_ != nullptr) {
         link_->leave();
         link_ = nullptr;
@@ -192,6 +194,130 @@ void GuestPlay::flushChannel()
     }
 }
 
+// ---- the extra players -----------------------------------------------------
+
+int GuestPlay::addSeat(const std::string& name, const UserRef& who)
+{
+    for (int i = 0; i < net::link::kMaxSeats; ++i) {
+        Seat& seat = seats_[i];
+        if (seat.channel != nullptr) {
+            continue;
+        }
+        auto channel = std::make_unique<net::LocalChannel>();
+        if (!channel->start()) {
+            return -1;
+        }
+        seat.channel = std::move(channel);
+        seat.join.seat = u8(i);
+        seat.join.serial = ++seatSerial_;
+        seat.join.name = name;
+        userTag(who, name_, seat.join.who);
+        seat.askOwed = true;
+        seat.answered = false;
+        seat.outbound.clear();
+        return i;
+    }
+    return -1;
+}
+
+net::PacketChannel* GuestPlay::seatChannel(int seat)
+{
+    return seat >= 0 && seat < net::link::kMaxSeats ? seats_[seat].channel.get() : nullptr;
+}
+
+void GuestPlay::removeSeat(int index)
+{
+    if (index < 0 || index >= net::link::kMaxSeats || seats_[index].channel == nullptr) {
+        return;
+    }
+    Seat& seat = seats_[index];
+    // The last of what they said, as far as the link takes it: their pack is in it.
+    pumpSeats();
+    if (!seat.askOwed && seat.channel->state() != net::PacketChannel::State::Closed) {
+        seat.leave.seat = u8(index);
+        seat.leave.serial = seat.join.serial;
+        seat.leave.reason = "left the session";
+        seat.leaveOwed = !session_.leaveSeat(seat.leave);
+    }
+    seat.channel.reset();
+    seat.outbound.clear();
+}
+
+void GuestPlay::endSeats(const std::string& reason)
+{
+    for (Seat& seat : seats_) {
+        if (seat.channel != nullptr) {
+            seat.channel->closeWith("Session ended", reason);
+        }
+        seat.leaveOwed = false;
+    }
+}
+
+void GuestPlay::pumpSeats()
+{
+    for (int i = 0; i < net::link::kMaxSeats; ++i) {
+        Seat& seat = seats_[i];
+        if (seat.leaveOwed) {
+            seat.leaveOwed = !session_.leaveSeat(seat.leave);
+        }
+        if (seat.channel == nullptr || seat.leaveOwed) {
+            continue;
+        }
+        if (seat.askOwed) {
+            seat.askOwed = !session_.joinSeat(seat.join);
+            continue;
+        }
+        if (!seat.answered) {
+            continue;
+        }
+        seat.channel->takeOutbound(&seat.outbound);
+        usize offset = 0;
+        while (offset < seat.outbound.size()) {
+            const usize take = std::min(kLinkChunk, seat.outbound.size() - offset);
+            if (!session_.sendSeatPacket(u8(i), seat.join.serial, seat.outbound.data() + offset,
+                                         take)) {
+                break;
+            }
+            offset += take;
+        }
+        seat.outbound.erase(seat.outbound.begin(),
+                            seat.outbound.begin() + std::ptrdiff_t(offset));
+    }
+}
+
+void GuestPlay::onSeatAnswer(const net::link::SeatAnswer& answer)
+{
+    Seat& seat = seats_[answer.seat];
+    if (seat.channel == nullptr || seat.join.serial != answer.serial) {
+        return;  // to somebody who has left again
+    }
+    if (answer.playerId == 0) {
+        seat.channel->closeWith("Could not join", answer.reason.empty()
+                                                      ? std::string("The host said no.")
+                                                      : answer.reason);
+        return;
+    }
+    seat.answered = true;
+}
+
+void GuestPlay::onSeatLeave(u8 playerId, const net::link::SeatLeave& leave)
+{
+    (void)playerId;
+    Seat& seat = seats_[leave.seat];
+    if (seat.channel != nullptr && seat.join.serial == leave.serial) {
+        seat.channel->closeWith("Session ended", leave.reason);
+    }
+}
+
+void GuestPlay::onSeatPacket(u8 playerId, u8 number, u8 serial, const u8* data, usize size)
+{
+    (void)playerId;
+    Seat& seat = seats_[number];
+    if (seat.channel != nullptr && seat.answered && seat.join.serial == serial) {
+        seat.channel->feed(data, size);
+    }
+}
+
 bool GuestPlay::pumpLobby()
 {
     if (link_ == nullptr) {
@@ -249,12 +375,15 @@ void GuestPlay::pump()
     }
 
     flushChannel();
+    pumpSeats();
 
     if (session_.state() == net::link::GuestSession::State::Finished) {
         // The link is what knows why; the channel is what the game is watching.
-        channel_.closeWith("Session ended",
-                           session_.reason().empty() ? std::string("The host closed the world.")
-                                                     : session_.reason());
+        const std::string reason = session_.reason().empty()
+                                       ? std::string("The host closed the world.")
+                                       : session_.reason();
+        channel_.closeWith("Session ended", reason);
+        endSeats(reason);
     }
 }
 

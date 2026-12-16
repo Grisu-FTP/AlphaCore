@@ -70,6 +70,14 @@ inline constexpr int kSimulationDistance = 9;
 // `freeBytes` is what the heap has left now, `totalBytes` its whole size.
 MemoryPlan planMemory(usize freeBytes, usize totalBytes, int meshDistance);
 
+// **Another player's view of a world that is open already** (split screen), out of
+// what `planMemory` left: `freeBytes` is what the heap has now, and `promisedBytes`
+// what the budgets handed out before may still grow into. `meshArenaBytes` is 0 when
+// it does not fit, and then there is no room for them. The world is somebody else's to
+// simulate and to save, so this is the view alone: no cache, nobody served.
+inline constexpr usize kMinSeatArena = 12u << 20;
+MemoryPlan planSeat(usize freeBytes, usize promisedBytes, int meshDistance);
+
 // The furthest that `players` with ground of their own can each see, in chunks,
 // when `servedColumns` is all they may take.
 int servedDistance(int servedColumns, int players);

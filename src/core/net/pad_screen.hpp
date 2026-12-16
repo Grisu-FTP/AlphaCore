@@ -69,7 +69,7 @@ public:
     static constexpr int kMax = 4;
     // **GUIs side by side**: gamepads need not all show the same one. What each
     // number means is the caller's.
-    static constexpr int kPictures = 4;
+    static constexpr int kPictures = 7;
 
     ScreenHost();
 
@@ -90,9 +90,9 @@ public:
     // is something of the other.
     void setPicture(int pad, int picture);
 
-    // For all of them.
-    void setView(const ViewState& view);
-    void clearView() { viewFresh_ = false; }
+    // What `pad` is shown of the world: its own player's eyes.
+    void setView(int pad, const ViewState& view);
+    void clearView();
     // ...and for those that are sent `picture`. Null is nothing to send any more.
     void setUi(int picture, FrameBytes packed, u32 nowMs);
     // A version of a texture: `whole`, and `change` from version `from`, which is
@@ -143,6 +143,8 @@ private:
         link::Peer world;
         link::Peer textures;
         FrameSender ui;
+        std::vector<u8> view;
+        bool viewFresh = false;
         int picture = 0;
         bool uiSent = false;
         std::vector<Has> has;
@@ -177,8 +179,6 @@ private:
     FrameBytes ui_[kPictures];
     PanoramaWorld panorama_;
     int panoramaPicture_ = -1;
-    std::vector<u8> view_;
-    bool viewFresh_ = false;
     std::vector<u8> frame_;
     std::vector<u8> body_;
 };

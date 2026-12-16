@@ -495,3 +495,34 @@ TEST(a_sign_is_drawn_out_to_sixty_four_blocks_and_not_past_them)
     CHECK(diagonal.put(40, 64 + 40, 40, false, 0) >= 0);
     CHECK_EQ(render::buildSignBoards(diagonal, 0.0, 64.0, 0.0, verts, room, nullptr), 0);
 }
+
+TEST(signs_are_mirrored_for_a_second_player_but_for_the_one_they_write_on)
+{
+    world::SignStore host, seat;
+    host.setLine(host.put(1, 64, 1, false, 3), 0, "Home");
+    host.setLine(host.put(2, 64, 2, true, 4), 1, "Away");
+    seat.put(9, 70, 9, false, 0);  // gone from the host's
+    seat.mirror(host, nullptr);
+    CHECK_EQ(seat.count(), 2);
+    CHECK_EQ(seat.find(9, 70, 9), -1);
+    CHECK_EQ(std::string(seat[seat.find(1, 64, 1)].lines[0]), std::string("Home"));
+    CHECK(seat[seat.find(2, 64, 2)].wall);
+    CHECK_EQ(seat.takeJustPlaced(), -1);
+
+    // Being written on here, and the host has not heard of it yet; then it has, blank.
+    const int own = seat.put(5, 64, 5, false, 0);
+    seat.setLine(own, 0, "Mine");
+    seat.mirror(host, &seat[own]);
+    CHECK_EQ(std::string(seat[seat.find(5, 64, 5)].lines[0]), std::string("Mine"));
+    host.put(5, 64, 5, false, 0);
+    seat.mirror(host, &seat[seat.find(5, 64, 5)]);
+    CHECK_EQ(std::string(seat[seat.find(5, 64, 5)].lines[0]), std::string("Mine"));
+    CHECK_EQ(seat.count(), 3);
+
+    // Written over by the host, and broken.
+    host.setLine(host.find(1, 64, 1), 0, "Base");
+    host.erase(2, 64, 2);
+    seat.mirror(host, nullptr);
+    CHECK_EQ(std::string(seat[seat.find(1, 64, 1)].lines[0]), std::string("Base"));
+    CHECK_EQ(seat.count(), 2);
+}

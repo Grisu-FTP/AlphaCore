@@ -98,6 +98,34 @@ void SignStore::setLine(int index, int line, std::string_view text)
     dst[n] = '\0';
 }
 
+void SignStore::mirror(const SignStore& from, const SignText* keep)
+{
+    const bool keeping = keep != nullptr && keep->used;
+    // By value: `keep` is usually one of ours, and what follows moves them about.
+    const SignText kept = keeping ? *keep : SignText{};
+    const auto isKept = [&](const SignText& s) {
+        return keeping && s.x == kept.x && s.y == kept.y && s.z == kept.z;
+    };
+    for (int i = signs_.size() - 1; i >= 0; --i) {
+        const SignText& s = signs_[i];
+        if (!isKept(s) && from.find(s.x, s.y, s.z) < 0) {
+            signs_.swapRemove(i);
+        }
+    }
+    for (int i = 0; i < from.count(); ++i) {
+        const SignText& theirs = from[i];
+        if (!theirs.used || isKept(theirs)) {
+            continue;
+        }
+        const int at = put(theirs.x, theirs.y, theirs.z, theirs.wall, theirs.metadata);
+        if (at >= 0) {
+            std::memcpy(signs_[at].lines, theirs.lines, sizeof(theirs.lines));
+        }
+    }
+    signs_.trim();
+    justPlaced_ = -1;  // none of them was placed here
+}
+
 int readSigns(const ChunkColumn& column, SignStore& store)
 {
     int taken = 0;

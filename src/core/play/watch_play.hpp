@@ -27,7 +27,7 @@
 
 namespace mc::play {
 
-// The host's own body as it is drawn this frame, for who watches.
+// The player's own body as it is drawn this frame, for who watches.
 void describeBody(const net::RemotePlayer& self, float partial, net::ViewState* out);
 
 class WatchPlay final : private LocalPlayer {
@@ -58,10 +58,10 @@ public:
     // The stream made no sense, or the thread gave up.
     bool closed() const { return net_.closed(); }
 
-    // **What the host's player wears**, a skin page or null, and a number that
+    // **What the one who is watched wears**, a skin page or null, and a number that
     // changes with it.
-    const u8* hostSkin() const;
-    u32 hostSkinRevision() const;
+    const u8* skin() const;
+    u32 skinRevision() const;
 
 private:
     // ---- LocalPlayer: nobody ---------------------------------------------
@@ -73,7 +73,8 @@ private:
     item::Inventory& editableInventory() override { return inventory_; }
     void noteInventoryEdited() override {}
 
-    const net::RemotePlayer* host() const;
+    const net::RemotePlayer* watched() const;
+    void watch(i32 entityId);
 
     render::WorldStreamer& streamer_;
     render::ChunkRenderer& chunks_;
@@ -84,7 +85,8 @@ private:
     item::Inventory inventory_;
     gui::ChatLog chat_;
     std::vector<u8> unsaid_;
-    // The host's body, for a camera outside it.
+    // Whose eyes these are (`ViewState::self`), and their body, for a camera outside it.
+    i32 selfId_ = net::kFirstPlayerEntityId;
     net::RemotePlayer self_;
 };
 

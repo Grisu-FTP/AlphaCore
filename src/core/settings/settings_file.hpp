@@ -27,6 +27,9 @@ namespace mc::settings {
 // its number, 0 / 1 / 2.
 enum class MouseMode : u8 { Off = 0, Left = 1, Right = 2 };
 
+// How a screen two or three players share is halved; see core/play/split_screen.hpp.
+enum class SplitLayout : u8 { TopBottom = 0, SideBySide = 1 };
+
 // **Where this port keeps the file.** Not core's to say: each port names its
 // own in src/platform/port/port.cpp -- "sdmc:/alpha/3ds.ini" on a 3DS,
 // "sdmc:/alpha/settings.ini" on a Switch, the same name under
@@ -170,6 +173,10 @@ struct GameSettings {
 
     // **The same, with the console in the hand** (1080p at up to 120 Hz).
     int handheldFpsLimit = 0;
+
+    // **Which way the screen is halved for several players.** Key `split_layout`; a key
+    // with no 3DS counterpart.
+    SplitLayout splitLayout = SplitLayout::TopBottom;
 
     // **"Alpha 1.1.2" in the top left of the overlay**, as the real game draws
     // it. Off by default; a key with no 3DS counterpart.

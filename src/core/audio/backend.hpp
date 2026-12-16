@@ -37,6 +37,13 @@
 
 namespace mc::audio {
 
+// A pair of ears: where they are and which way they face, a1.1.2 yaw degrees.
+struct Listener {
+    double x = 0.0, y = 0.0, z = 0.0;
+    float yaw = 0.0f;
+};
+inline constexpr int kMaxListeners = 4;
+
 class Backend {
 public:
     virtual ~Backend() = default;
@@ -116,6 +123,15 @@ public:
     {
         (void)volume; (void)soundVolume; (void)x; (void)y; (void)z;
         playSamplePanned(id, gain0, pitch, pan0);
+    }
+
+    // **Everybody's ears**, when several players share the one pair of speakers.
+    // See `heardFrom`. A backend without this follows the first of them.
+    virtual void setListeners(const Listener* listeners, int count)
+    {
+        if (count > 0) {
+            setListener(listeners[0].x, listeners[0].y, listeners[0].z, listeners[0].yaw);
+        }
     }
 
     // Where the ears are and which way they face (a1.1.2 yaw degrees), every

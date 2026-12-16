@@ -59,6 +59,7 @@ void encode(const ViewState& v, std::vector<u8>* out)
             | (v.underwater ? kUnderwater : 0) | (v.doll ? kDoll : 0));
     w.putI16(i16(flags));
     w.putI32(i32(v.stampUs));
+    w.putI32(v.self);
     w.putF64(v.camera.x);
     w.putF64(v.camera.y);
     w.putF64(v.camera.z);
@@ -120,7 +121,8 @@ bool decode(const u8* body, usize size, ViewState* out)
     ViewState v;
     i16 flags = 0, inside = 0;
     i32 stamp = 0;
-    if (!in.getI16(&flags) || !in.getI32(&stamp) || !in.getF64(&v.camera.x)
+    if (!in.getI16(&flags) || !in.getI32(&stamp) || !in.getI32(&v.self)
+        || !in.getF64(&v.camera.x)
         || !in.getF64(&v.camera.y) || !in.getF64(&v.camera.z)) {
         return false;
     }

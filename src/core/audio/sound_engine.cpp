@@ -8,6 +8,7 @@
 #include "core/audio/sample.hpp"
 #include "core/audio/sample_stage.hpp"
 #include "core/audio/vorbis_stream.hpp"
+#include "core/util/clock.hpp"
 #include "core/util/worker.hpp"
 
 namespace mc::audio {
@@ -69,6 +70,27 @@ float positionalPan(double dx, double dy, double dz, float listenerYawDegrees)
     const double rightZ = -std::sin(yaw);
     const double pan = (dx * rightX + dz * rightZ) / distance;
     return float(pan < -1.0 ? -1.0 : (pan > 1.0 ? 1.0 : pan));
+}
+
+void heardFrom(const Listener* listeners, int count, double x, double y, double z,
+               float* distance, float* pan)
+{
+    const Listener* nearest = nullptr;
+    double best = 0.0;
+    for (int i = 0; i < count; ++i) {
+        const double dx = x - listeners[i].x;
+        const double dy = y - listeners[i].y;
+        const double dz = z - listeners[i].z;
+        const double squared = dx * dx + dy * dy + dz * dz;
+        if (nearest == nullptr || squared < best) {
+            nearest = &listeners[i];
+            best = squared;
+        }
+    }
+    *distance = float(std::sqrt(best));
+    *pan = count == 1 ? positionalPan(x - nearest->x, y - nearest->y, z - nearest->z,
+                                      nearest->yaw)
+                      : 0.0f;
 }
 
 void panGains(float pan, float* left, float* right)
@@ -307,10 +329,47 @@ void SoundEngine::playSoundFX(std::string_view key, float volume, float pitch)
 
 void SoundEngine::setListener(double x, double y, double z)
 {
-    listenerX_ = x;
-    listenerY_ = y;
-    listenerZ_ = z;
-    backend_.setListener(listenerX_, listenerY_, listenerZ_, listenerYaw_);
+    listeners_[0].x = x;
+    listeners_[0].y = y;
+    listeners_[0].z = z;
+    listenerCount_ = 1;
+    backend_.setListeners(listeners_, 1);
+}
+
+void SoundEngine::setListeners(const Listener* listeners, int count)
+{
+    if (count <= 0) {
+        return;
+    }
+    listenerCount_ = count > kMaxListeners ? kMaxListeners : count;
+    for (int i = 0; i < listenerCount_; ++i) {
+        listeners_[i] = listeners[i];
+    }
+    backend_.setListeners(listeners_, listenerCount_);
+}
+
+bool SoundEngine::isEcho(std::string_view key, double x, double y, double z)
+{
+    // Two frames of a slow game, and as far as a running player gets in them.
+    constexpr u32 kEchoMs = 150;
+    constexpr double kEchoBlocks = 2.0;
+    const u32 now = monotonicMillis32();
+    for (const Echo& echo : echoes_) {
+        if (echo.used && u32(now - echo.atMs) < kEchoMs && echo.key == key
+            && std::fabs(echo.x - x) < kEchoBlocks && std::fabs(echo.y - y) < kEchoBlocks
+            && std::fabs(echo.z - z) < kEchoBlocks) {
+            return true;
+        }
+    }
+    Echo& echo = echoes_[nextEcho_];
+    nextEcho_ = (nextEcho_ + 1) % kEchoes;
+    echo.key.assign(key);
+    echo.x = x;
+    echo.y = y;
+    echo.z = z;
+    echo.atMs = now;
+    echo.used = true;
+    return false;
 }
 
 void SoundEngine::playSoundAt(std::string_view key, double x, double y, double z,
@@ -318,6 +377,9 @@ void SoundEngine::playSoundAt(std::string_view key, double x, double y, double z
 {
     // of.b's first line, and of.a's -- the same test in the same order.
     if (!backend_.available() || soundVolume_ == 0.0f) {
+        return;
+    }
+    if (listenerCount_ > 1 && isEcho(key, x, y, z)) {
         return;
     }
 
@@ -334,17 +396,15 @@ void SoundEngine::playSoundAt(std::string_view key, double x, double y, double z
         return;  // never preloaded: silence, and not an error.
     }
 
-    const double dx = x - listenerX_;
-    const double dy = y - listenerY_;
-    const double dz = z - listenerZ_;
-    const float distance = float(std::sqrt(dx * dx + dy * dy + dz * dz));
+    float distance = 0.0f;
+    float pan = 0.0f;
+    heardFrom(listeners_, listenerCount_, x, y, z, &distance, &pan);
 
     const float gain = positionalGain(volume, distance, soundVolume_);
     if (gain <= 0.0f) {
         return;  // out of range: a voice spent on silence is a voice lost
     }
-    backend_.playSampleAt(id, pitch, volume, soundVolume_, x, y, z, gain,
-                          positionalPan(dx, dy, dz, listenerYaw_));
+    backend_.playSampleAt(id, pitch, volume, soundVolume_, x, y, z, gain, pan);
 }
 
 void SoundEngine::tick(int elapsedTicks)
@@ -419,10 +479,9 @@ float SoundEngine::recordGain() const
     // streaming source's own range -- 16 times 4, four times a one-shot's.
     constexpr float kRecordVolume = 0.5f;
     constexpr float kRecordRange = 16.0f * 4.0f;
-    const double dx = recordX_ - listenerX_;
-    const double dy = recordY_ - listenerY_;
-    const double dz = recordZ_ - listenerZ_;
-    const float distance = float(std::sqrt(dx * dx + dy * dy + dz * dz));
+    float distance = 0.0f;
+    float pan = 0.0f;
+    heardFrom(listeners_, listenerCount_, recordX_, recordY_, recordZ_, &distance, &pan);
     const float fade = distance >= kRecordRange ? 0.0f : 1.0f - distance / kRecordRange;
     return kRecordVolume * clamp01(soundVolume_) * fade;
 }

@@ -40,11 +40,13 @@
 #include "core/gui/chat_log.hpp"
 #include "core/item/use.hpp"
 #include "core/net/entities.hpp"
+#include "core/net/local_channel.hpp"
 #include "core/net/session.hpp"
 #include "core/net/terrain_share.hpp"
 #include "core/net/world_server.hpp"
 #include "core/settings/world_settings.hpp"
 #include "core/render/world_streamer.hpp"
+#include "core/play/player_profile.hpp"
 #include "core/play/session_link.hpp"
 
 #include <memory>
@@ -99,11 +101,31 @@ public:
     // is the other way round -- there is no menu, and `pump` does both.
     void pumpLobby();
 
-    // **No session at all: a world served only to the consoles that watch it**
-    // (`net::WorldServer::kMaxViewers`), which is what single player needs for a
-    // console used as a gamepad. May be called in the middle of a game. There is
-    // no link, nobody can join, and no save is read or written.
-    void openForViewers(const std::string& hostName);
+    // **No session at all: a world served only to this console's own**, the gamepads
+    // that watch it (`net::WorldServer::kMaxViewers`) and the extra players beside
+    // the first. May be called in the middle of a game. There is no link and nobody
+    // can join over one. `bindWorld` first if there may be extra players, whose
+    // saves it reads; without it none are kept.
+    void openLocal(const std::string& hostName);
+    // A world is being served, to whoever may be there.
+    bool isOpen() const { return server_.isOpen(); }
+
+    // ---- The extra players on this console ---------------------------------
+    //
+    // **A guest without a radio**: to the world everything a guest is, with a body, a
+    // pack and a save, and on this side a stream for a `NetPlay` like any other
+    // guest's. With a session or without one; see `openLocal`.
+
+    // Lets one in, in the middle of a game. The player's id, or 0 with `*why` in
+    // words when there is no room. Their save is the one this world has of `who`.
+    u8 addSeat(render::WorldStreamer& world, const std::string& name, const UserRef& who,
+               std::string* why);
+    // Their stream, for as long as they are here. Closed, and not gone, when the host
+    // sends them away or the world ends: `removeSeat` is the caller's either way.
+    net::PacketChannel* seatChannel(u8 playerId);
+    void removeSeat(u8 playerId);
+    // Everybody who is here beside the first player of each console.
+    int seatCount() const;
 
     // **One of those consoles**, with or without a session beside it. `send` has
     // the meaning `net::WorldServer::SendFn` gives it and is called inside
@@ -114,7 +136,12 @@ public:
         viewerSend_ = send;
         viewerCtx_ = ctx;
     }
-    void addViewer(int viewer, int distance) { server_.addViewer(viewer, distance); }
+    // `follows` is the extra player it watches, or 0 for this console's first.
+    void addViewer(int viewer, int distance, u8 follows = 0)
+    {
+        server_.addViewer(viewer, distance, follows);
+    }
+    void setViewerFollows(int viewer, u8 follows) { server_.setViewerFollows(viewer, follows); }
     void removeViewer(int viewer) { server_.removeViewer(viewer); }
     void setViewerDistance(int viewer, int distance)
     {
@@ -133,7 +160,8 @@ public:
     // would be counting a card read against `kTimeoutMs`.
     void announceAway(u32 expectedMs);
 
-    // The names in the session, host first, for a screen that lists them.
+    // The names in the session, host first and extra players last, for a screen that
+    // lists them.
     void players(std::vector<net::link::Player>* out) const;
 
     // **Sends a guest away**, in the lobby or in the world, on the next pump.
@@ -305,6 +333,25 @@ private:
     void onChat(u8 playerId, const std::string& text) override;
     void onTerrainPart(u8 playerId, const u8* body, usize size) override;
     void onGamePacket(u8 playerId, const u8* data, usize size) override;
+    void onSeatJoin(u8 playerId, const net::link::SeatJoin& join) override;
+    void onSeatLeave(u8 playerId, const net::link::SeatLeave& leave) override;
+    void onSeatPacket(u8 playerId, u8 seat, u8 serial, const u8* data, usize size) override;
+
+    // An extra player, here or on a guest's console.
+    struct Seat {
+        u8 playerId = 0;  // 0 is a free one
+        u8 console = 0;   // whose console, as its first player's id; 0 is this one
+        u8 seat = 0;      // that console's number for them, and which stay it is
+        u8 serial = 0;
+        bool dismissed = false;
+        std::string name;
+        std::unique_ptr<net::LocalChannel> channel;  // for one who is here
+    };
+    Seat* seatOf(u8 playerId);
+    Seat* freeSeat();
+    Seat* remoteSeat(u8 console, u8 seat);
+    void dropSeat(Seat& seat, const std::string& reason);
+    void pumpSeats();
 
     // ---- net::ServerWorld ------------------------------------------------
     const world::ChunkColumn* column(i32 chunkX, i32 chunkZ) const override;
@@ -398,7 +445,9 @@ private:
     net::WorldServer server_;
     ViewerSend viewerSend_ = nullptr;
     void* viewerCtx_ = nullptr;
-    bool viewersOnly_ = false;  // see `openForViewers`
+    bool localOnly_ = false;  // see `openLocal`
+    Seat seats_[net::link::kMaxSeatPlayers];
+    std::vector<u8> seatBytes_;  // what one of them says in a frame, reused
     std::string hostName_;
     bool everOpened_ = false;
     // A session with a player list and no world behind it yet. See `openLobby`.

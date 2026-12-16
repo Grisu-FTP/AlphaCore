@@ -282,10 +282,12 @@ private:
 
 class WorldServer {
 public:
-    // The host and three guests -- core/net/session.hpp's cap, restated here
-    // because this side has to size an array with it and core/net/link.hpp is
-    // the wrong dependency for a world.
-    static constexpr int kMaxPlayers = 4;
+    // **Everybody who can be in one world**: the host, the three consoles that can
+    // join it (core/net/session.hpp's cap, restated here because core/net/link.hpp
+    // is the wrong dependency for a world), and the extra players on any of them,
+    // who share one console's screen. As many as there are entity ids for players,
+    // and every console of this family has room for that many bodies.
+    static constexpr int kMaxPlayers = 8;
 
     // Chunks each way, for a guest who has not asked for another. Smaller than the
     // console's own render distance on purpose: every column in it is a deflate
@@ -356,9 +358,12 @@ public:
 
     // `viewer` is 0 to `kMaxViewers` - 1. Joins at the next `pump` that knows
     // where the host stands; adding one that is there starts it over.
-    void addViewer(int viewer, int distance);
+    // `follows` is the id of the player it watches, 0 for the host's own.
+    void addViewer(int viewer, int distance, u8 follows = 0);
     void removeViewer(int viewer);
     void setViewerDistance(int viewer, int distance);
+    // Watches somebody else from the next `pump` on. Nothing it has is sent again.
+    void setViewerFollows(int viewer, u8 follows);
     int viewerCount() const;
 
     // **Who is already playing the save `who` would be given**, or 0. Two
@@ -491,8 +496,9 @@ public:
     // A guest whose Position & Look has not been echoed yet has no view and is
     // left out: there is nowhere to load around until they say where they are.
     //
-    // **Whoever watches the host is in it once**, all of them together, if one sees
-    // past `hostDistance`, which is as far as the host's own grid goes.
+    // **Whoever watches a player is in it with them**, as far as the one of them
+    // who sees furthest; the host's own watchers only past `hostDistance`, which is
+    // as far as the host's own grid goes.
     struct ViewCentre {
         i32 chunkX = 0;
         i32 chunkZ = 0;
@@ -511,6 +517,7 @@ private:
     struct Player {
         bool used = false;
         bool viewer = false;  // see `kMaxViewers`
+        u8 follows = 0;       // ...and whom it watches
         u8 id = 0;
         i32 entityId = 0;
         std::string name;
@@ -651,9 +658,9 @@ private:
     void login(Player& player);
     void rebuildView(Player& player);
     void setDistance(Player& player, int distance);
-    // Every viewer where the host is, and "you are standing on something" once
+    // Every viewer where the player it watches is, and "you are standing on something" once
     // the ground there has gone out.
-    void followHost();
+    void followPlayers();
     void placeViewers();
     // The Position & Look that puts a player where this server has them.
     void sendPlacement(Player& player);
@@ -738,6 +745,7 @@ private:
     // The host, the guests, and the viewers behind them.
     static constexpr int kSlots = kMaxPlayers + kMaxViewers;
     int maxGuestDistance_ = kViewDistance;
+    int firstServed_ = 0;  // who gets the oven and the link first; see `pump`
     Player players_[kSlots];
     std::vector<i64> sortedHolds_;  // `rebuildView`'s, reused
     ColumnOven oven_;

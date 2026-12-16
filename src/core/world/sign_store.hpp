@@ -131,6 +131,11 @@ public:
 
     void clear() { signs_.clear(); }
 
+    // **Makes this the same signs as `from`**, for a second player on the console that
+    // has them all: no packet carries a sign's text. `keep`, if any, is the one this
+    // player is writing on, whose text is theirs and may not be in `from` yet.
+    void mirror(const SignStore& from, const SignText* keep);
+
     int count() const { return signs_.size(); }
     const SignText& operator[](int i) const { return signs_[i]; }
     u32 refused() const { return refused_; }

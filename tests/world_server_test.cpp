@@ -2948,6 +2948,62 @@ TEST(whoever_watches_past_the_hosts_own_ground_has_it_held_for_them)
     server.close();
 }
 
+TEST(a_viewer_of_another_player_is_sent_their_ground_and_holds_it_with_them)
+{
+    constexpr u8 kOther = 8;
+    FakeWorld world;
+    addSquare(world, 12);
+    Sink sink;
+    WorldServer server;
+    server.open(&world, &Sink::send, &sink, "host");
+    server.setHostPose(8.0, 42.0, 8.0, 0.0f, 0.0f);
+    server.addPlayer(kOther, "Ada");
+    server.addViewer(0, 1, kOther);
+    settle(server);
+    // The last of the eight is named by its own number, like everybody else.
+    CHECK_EQ(int(sink.last(kOther, packet::Login).integer(0)), int(kOther));
+
+    movePlayer(server, kOther, 8.0 + 16.0 * 8, 8.0);
+    settle(server);
+    CHECK_EQ(sink.count(kViewer, packet::MapChunk), 18);
+
+    // They see further than the one they watch: it is held once, for both.
+    server.setViewerDistance(0, 9);
+    WorldServer::ViewCentre centres[8];
+    CHECK_EQ(server.viewCentres(centres, 8, 8), 1);
+    CHECK_EQ(int(centres[0].chunkX), 8);
+    CHECK_EQ(centres[0].radius, 10);
+
+    // Whoever they watched has gone: the host it is.
+    server.setViewerDistance(0, 1);
+    server.removePlayer(kOther);
+    settle(server);
+    CHECK_EQ(server.viewCentres(centres, 8, 8), 0);
+    CHECK_EQ(int(sink.last(kViewer, packet::DestroyEntity).integer(0)), int(kOther));
+    server.close();
+}
+
+TEST(everybody_gets_their_ground_at_the_same_pace)
+{
+    FakeWorld world;
+    addSquare(world, 8);
+    Sink sink;
+    WorldServer server;
+    server.open(&world, &Sink::send, &sink, "host");
+    server.setHostPose(8.0, 42.0, 8.0, 0.0f, 0.0f);
+    for (u8 id = 2; id <= 8; ++id) {
+        server.addPlayer(id, "guest");
+    }
+    // Until the first of them has nearly all of it.
+    for (int i = 0; i < 4000 && sink.count(2, packet::MapChunk) < 120; ++i) {
+        settle(server, 1);
+    }
+    for (u8 id = 3; id <= 8; ++id) {
+        CHECK(sink.count(id, packet::MapChunk) > 90);
+    }
+    server.close();
+}
+
 TEST(a_viewer_is_nobody_in_the_world)
 {
     FakeWorld world;

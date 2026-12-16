@@ -131,7 +131,13 @@ public:
     void setRules(settings::Gamemode gamemode, settings::Difficulty difficulty);
     // Where blocks, footsteps and hands make their noise. Null is silence,
     // which is what a card with no `resources/` folder gets.
-    void setSound(audio::SoundEngine* sound);
+    //
+    // **`Own` is for a second player on this console** (split screen), whose world is
+    // a copy of one that the first player's `Game` already gives a voice: only what
+    // this player does themselves is heard, their steps, their splashes, their
+    // blows and their hands, and the world around them is the other one's to play.
+    enum class SoundScope : u8 { World, Own };
+    void setSound(audio::SoundEngine* sound, SoundScope scope = SoundScope::World);
 
     // Look speed as core/settings/sensitivity's gain, and a1.1.2's invert.
     void setLook(float gain, bool invert);
@@ -243,8 +249,9 @@ public:
     bool remote() const { return net_ != nullptr; }
 
     // **The session this world is *served* over**, or null when nobody is
-    // being served. Set before `begin` for the same reason `setNet` is: the
-    // guests' bodies have to be in the scene before the first frame draws one.
+    // being served. Before `begin` for a world that is hosted from the start, or in
+    // the middle of a game when somebody joins one that nobody else was in: from
+    // then on the others' bodies are in the scene and under the crosshair.
     //
     // **A host is not a client of its own server**, so this is not the other
     // half of `setNet` -- the world is still this console's, the player still
@@ -254,7 +261,7 @@ public:
     // standing, how it stands, when its arm swings, and when it swung at
     // somebody. Without them the guests saw a host frozen at the world origin
     // and this console saw no guests at all. See core/play/host_play.hpp.
-    void setHost(HostPlay* host) { host_ = host; }
+    void setHost(HostPlay* host);
     HostPlay* host() const { return host_; }
 
     // **The server put the player here** (a method of another original class): straight to the spot,
@@ -374,6 +381,8 @@ public:
 
 private:
     tick::TickWorld* world() const { return streamer_.worldTick(); }
+    // Tells the pools who the others are: `net_`'s, `host_`'s or nobody.
+    void bindSession();
     entity::PlayerContext context();
     void recordHarm(const entity::Harm& harm);
     void liftIntoTheWorld();
@@ -469,6 +478,8 @@ private:
     // cannot shift the scatter on the next thing thrown.
     JavaRandom pickupRand_;
     audio::SoundEngine* sound_ = nullptr;
+    SoundScope soundScope_ = SoundScope::World;
+    bool handsBusy_ = false;  // inside `editBlocks`, for `SoundScope::Own`
     entity::RayHit aim_;
     // Placement-only target from `entity::bridgeTarget`; see Game::update.
     entity::RayHit bridgeAim_;

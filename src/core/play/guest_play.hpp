@@ -30,7 +30,10 @@
 #include "core/net/terrain_share.hpp"
 #include "core/settings/world_settings.hpp"
 #include "core/util/types.hpp"
+#include "core/play/player_profile.hpp"
 #include "core/play/session_link.hpp"
+
+#include <memory>
 
 #include <string>
 #include <vector>
@@ -73,6 +76,20 @@ public:
 
     net::PacketChannel& channel() { return channel_; }
 
+    // ---- The extra players on this console ---------------------------------
+    //
+    // **Each is another guest to the host**, over this console's one link. See
+    // `net::link::SeatJoin` and `HostPlay::addSeat`, which is the host's half.
+
+    // False when the host's build does not know of them.
+    bool seatsOffered() const { return session_.seatsOffered(); }
+    // Asks for one. Their number here, or -1 when there is no room on this end. The
+    // host's answer comes over their stream: a Login, or the end of it with why.
+    int addSeat(const std::string& name, const UserRef& who);
+    // Their stream, until `removeSeat`; closed when the host or the link ends it.
+    net::PacketChannel* seatChannel(int seat);
+    void removeSeat(int seat);
+
     net::link::GuestSession::State state() const { return session_.state(); }
     const std::string& reason() const { return session_.reason(); }
     const std::string& worldName() const { return session_.worldName(); }
@@ -111,6 +128,21 @@ private:
     void onTerrainRequest(const u8* body, usize size) override;
     void onWorldRules(const net::link::WorldRules& rules) override;
     void onGamePacket(u8 playerId, const u8* data, usize size) override;
+    void onSeatAnswer(const net::link::SeatAnswer& answer) override;
+    void onSeatLeave(u8 playerId, const net::link::SeatLeave& leave) override;
+    void onSeatPacket(u8 playerId, u8 seat, u8 serial, const u8* data, usize size) override;
+
+    struct Seat {
+        std::unique_ptr<net::LocalChannel> channel;  // null is a free one
+        net::link::SeatJoin join;
+        bool askOwed = false;   // the window had no room for the question
+        bool answered = false;  // the host let them in: their stream has begun
+        bool leaveOwed = false;  // ...or for the goodbye of who was here before
+        net::link::SeatLeave leave;
+        std::vector<u8> outbound;
+    };
+    void pumpSeats();
+    void endSeats(const std::string& reason);
 
     // One column for the host, if it has asked for one and this end is willing
     // to spend the time now. True when one was made and sent.
@@ -130,6 +162,8 @@ private:
     net::LocalChannel channel_;
     std::vector<std::string> lines_;
     std::vector<u8> outbound_;
+    Seat seats_[net::link::kMaxSeats];
+    u8 seatSerial_ = 0;
     std::string name_;
     settings::Gamemode gamemode_ = settings::Gamemode::Survival;
     settings::Difficulty difficulty_ = settings::Difficulty::Normal;

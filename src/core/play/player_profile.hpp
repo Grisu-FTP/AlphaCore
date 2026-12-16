@@ -33,6 +33,11 @@ struct UserRef {
     bool operator!=(const UserRef& o) const { return !(*this == o); }
 };
 
+// **A user in 16 bytes that say nothing about them**, for the save a world keeps of
+// an extra player: the account's id hashed, so another console never learns it, or
+// the guest's number on the console called `console`, which has nothing better.
+void userTag(const UserRef& user, const std::string& console, u8 out[16]);
+
 // "Guest 2".
 std::string guestName(int number);
 

@@ -91,3 +91,23 @@ TEST(three_guests_fit_into_what_is_kept_for_them)
     CHECK(servedDistance(planMemory(300 * kMB, 350 * kMB, 4).servedColumns, 3) >= 6);
     CHECK_EQ(servedDistance(0, 3), 1);
 }
+
+TEST(another_players_view_fits_into_what_the_first_ones_plan_left_or_is_refused)
+{
+    // A whole console, at the longest view there is, with every budget full.
+    const usize heap = usize(3200) << 20;
+    const MemoryPlan first = planMemory(heap - (usize(100) << 20), heap, 32);
+    usize left = heap - (usize(100) << 20) - first.meshArenaBytes * 2 - first.columnBudgetBytes
+                 - first.cleanCacheBytes - first.dirtyCacheBytes;
+    for (const int distance : {8, 6, 6}) {
+        const MemoryPlan seat = planSeat(left, 0, distance);
+        CHECK(seat.meshArenaBytes >= kMinSeatArena);
+        CHECK(seat.meshBudgetBytes < seat.meshArenaBytes);
+        left -= seat.meshArenaBytes * 2 + seat.columnBudgetBytes;
+    }
+    CHECK(left > kMinSafeZone);
+
+    // What has been promised is not there to be had, and neither is the safe zone.
+    CHECK_EQ(planSeat(usize(400) << 20, usize(300) << 20, 8).meshArenaBytes, usize(0));
+    CHECK_EQ(planSeat(kMinSafeZone, 0, 2).meshArenaBytes, usize(0));
+}

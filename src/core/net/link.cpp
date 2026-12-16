@@ -75,6 +75,10 @@ const char* nameOf(Msg kind)
     case Msg::TerrainRequest: return "TerrainRequest";
     case Msg::TerrainPart:    return "TerrainPart";
     case Msg::Away:       return "Away";
+    case Msg::SeatJoin:   return "SeatJoin";
+    case Msg::SeatAnswer: return "SeatAnswer";
+    case Msg::SeatLeave:  return "SeatLeave";
+    case Msg::SeatPacket: return "SeatPacket";
     case Msg::GamePacket: return "GamePacket";
     case Msg::WorldOffer:  return "WorldOffer";
     case Msg::WorldAnswer: return "WorldAnswer";
@@ -510,6 +514,7 @@ void encode(const Hello& value, std::vector<u8>* out)
     writer.putI16(i16(value.protocol));
     writer.putString(value.name);
     writer.putString(value.generator);
+    writer.putU8(value.features);
 }
 
 void encode(const Welcome& value, std::vector<u8>* out)
@@ -524,6 +529,7 @@ void encode(const Welcome& value, std::vector<u8>* out)
     writer.putString(value.world.version);
     writer.putU8(value.rules.gamemode);
     writer.putU8(value.rules.difficulty);
+    writer.putU8(value.features);
 }
 
 void encode(const WorldRules& value, std::vector<u8>* out)
@@ -539,6 +545,32 @@ void encode(const GeneratorId& value, std::vector<u8>* out)
     writer.putI64(value.seed);
     writer.putU8(value.options);
     writer.putString(value.version);
+}
+
+void encode(const SeatJoin& value, std::vector<u8>* out)
+{
+    ByteWriter writer(out);
+    writer.putU8(value.seat);
+    writer.putU8(value.serial);
+    writer.putString(value.name);
+    writer.putBytes(value.who, kSeatWhoSize);
+}
+
+void encode(const SeatAnswer& value, std::vector<u8>* out)
+{
+    ByteWriter writer(out);
+    writer.putU8(value.seat);
+    writer.putU8(value.serial);
+    writer.putU8(value.playerId);
+    writer.putString(value.reason);
+}
+
+void encode(const SeatLeave& value, std::vector<u8>* out)
+{
+    ByteWriter writer(out);
+    writer.putU8(value.seat);
+    writer.putU8(value.serial);
+    writer.putString(value.reason);
 }
 
 void encode(const Reject& value, std::vector<u8>* out)
@@ -597,6 +629,8 @@ bool decode(const u8* body, usize size, Hello* out)
     out->protocol = u16(protocol);
     out->name = std::move(name);
     out->generator = std::move(generator);
+    u8 features = 0;
+    out->features = reader.getU8(&features) ? features : u8(0);
     return true;
 }
 
@@ -627,6 +661,8 @@ bool decode(const u8* body, usize size, Welcome* out)
     out->world.version = std::move(version);
     out->rules.gamemode = gamemode;
     out->rules.difficulty = difficulty;
+    u8 features = 0;
+    out->features = reader.getU8(&features) ? features : u8(0);
     return true;
 }
 
@@ -719,6 +755,44 @@ bool decode(const u8* body, usize size, Player* out)
     }
     out->playerId = playerId;
     out->name = std::move(name);
+    return true;
+}
+
+bool decode(const u8* body, usize size, SeatJoin* out)
+{
+    ByteReader reader(body, size);
+    SeatJoin read;
+    const u8* who = nullptr;
+    if (!reader.getU8(&read.seat) || !reader.getU8(&read.serial)
+        || !readString(reader, &read.name) || !reader.getBytes(kSeatWhoSize, &who)) {
+        return false;
+    }
+    std::memcpy(read.who, who, kSeatWhoSize);
+    *out = std::move(read);
+    return true;
+}
+
+bool decode(const u8* body, usize size, SeatAnswer* out)
+{
+    ByteReader reader(body, size);
+    SeatAnswer read;
+    if (!reader.getU8(&read.seat) || !reader.getU8(&read.serial)
+        || !reader.getU8(&read.playerId) || !readString(reader, &read.reason)) {
+        return false;
+    }
+    *out = std::move(read);
+    return true;
+}
+
+bool decode(const u8* body, usize size, SeatLeave* out)
+{
+    ByteReader reader(body, size);
+    SeatLeave read;
+    if (!reader.getU8(&read.seat) || !reader.getU8(&read.serial)
+        || !readString(reader, &read.reason)) {
+        return false;
+    }
+    *out = std::move(read);
     return true;
 }
 

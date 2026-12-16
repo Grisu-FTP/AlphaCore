@@ -72,12 +72,20 @@ Game::~Game() = default;
 // That is what "a cactus never hurts me" was. The damage was landing all along
 // -- see tests/block_contact_test.cpp, and the Cemu run in docs/current-work.md.
 //
-// The engine outlives the world, so the context is the engine rather than the
-// session; `setSound` installs it because that is where the engine arrives.
+// **A second player on this console hears only themselves** (`SoundScope::Own`):
+// what they click, and what comes from exactly where they stand, which is where
+// everything a body does is played and nothing else is.
 void Game::playTickSound(void* ctx, const char* key, double x, double y, double z, float volume,
                          float pitch)
 {
-    static_cast<audio::SoundEngine*>(ctx)->playSoundAt(key, x, y, z, volume, pitch);
+    Game* self = static_cast<Game*>(ctx);
+    if (self->soundScope_ == SoundScope::Own && !self->handsBusy_
+        && (x != self->body_.x || z != self->body_.z)) {
+        return;
+    }
+    if (self->sound_ != nullptr) {
+        self->sound_->playSoundAt(key, x, y, z, volume, pitch);
+    }
 }
 
 // `World`'s method -- World.playRecord, the jukebox's one seam.
@@ -91,7 +99,8 @@ void Game::playRecordSound(void* ctx, const char* track, i32 x, int y, i32 z)
     if (track != nullptr) {
         self->recordMessage_.start(track);
     }
-    if (self->sound_ != nullptr) {
+    // One jukebox, one voice, and the first player's world has it.
+    if (self->sound_ != nullptr && self->soundScope_ == SoundScope::World) {
         self->sound_->playRecord(track, double(x), double(y), double(z));
     }
 }
@@ -323,7 +332,7 @@ void Game::begin()
         tick->setStackSink(remote() ? nullptr : &Game::spawnStack, this);
         // The world's own voice. `setSound` runs before a world is open, so
         // this is where the sinks actually land.
-        tick->setSoundSink(sound_ != nullptr ? &Game::playTickSound : nullptr, sound_);
+        tick->setSoundSink(sound_ != nullptr ? &Game::playTickSound : nullptr, this);
         tick->setRecordSink(&Game::playRecordSound, this);
         tick->setContainerSink(&Game::requestContainer, this);
         tick->setColumnModifiedSink(&Game::markTileEntityColumn, &streamer_);
@@ -352,10 +361,7 @@ void Game::begin()
     // `net::RemoteEntities`. The host's half was missing, which is the whole of
     // why a host saw no guests -- the bodies were there, kept up to date by
     // `WorldServer`'s local sink, and nothing had ever asked for them.
-    entities_.setSession(net_ != nullptr    ? &net_->entities()
-                         : host_ != nullptr ? &host_->entities()
-                                            : nullptr,
-                         net_ != nullptr);
+    bindSession();
     entities_.setPredictPaintings(net_ != nullptr);
     entities_.setGuest(false);
     int carried = 0;
@@ -364,6 +370,20 @@ void Game::begin()
     }
     diag::logPrintf("game: player at %.1f %.1f %.1f, health %d, %d items, %s", body_.x, body_.y,
                  body_.z, int(vitals_.health), carried, player.present ? "saved" : "new");
+}
+
+void Game::bindSession()
+{
+    entities_.setSession(net_ != nullptr    ? &net_->entities()
+                         : host_ != nullptr ? &host_->entities()
+                                            : nullptr,
+                         net_ != nullptr);
+}
+
+void Game::setHost(HostPlay* host)
+{
+    host_ = host;
+    bindSession();
 }
 
 void Game::placeAt(double x, double eyeY, double z, float yaw, float pitch)
@@ -517,11 +537,12 @@ void Game::setRules(settings::Gamemode gamemode, settings::Difficulty difficulty
 // The engine, and the two sinks that carry the world's own sounds into it. It
 // is installed here rather than in `begin` because the engine arrives before
 // the world does and may be null, which is a card with no `resources/`.
-void Game::setSound(audio::SoundEngine* sound)
+void Game::setSound(audio::SoundEngine* sound, SoundScope scope)
 {
     sound_ = sound;
+    soundScope_ = scope;
     if (tick::TickWorld* tick = world()) {
-        tick->setSoundSink(sound != nullptr ? &Game::playTickSound : nullptr, sound);
+        tick->setSoundSink(sound != nullptr ? &Game::playTickSound : nullptr, this);
         tick->setRecordSink(&Game::playRecordSound, this);
     }
 }
@@ -1078,7 +1099,9 @@ void Game::frame(const GameInput& input, float dt, i64 nowTick, float partial)
             entity::bridgeTarget(*tick, ex, ey, ez, lx, ly, lz, fx, fy, fz, blockReach());
     }
 
+    handsBusy_ = true;
     editBlocks(input, nowTick);
+    handsBusy_ = false;
 }
 
 double Game::blockReach() const

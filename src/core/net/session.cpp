@@ -58,6 +58,7 @@ void HostSession::open(const std::string& worldName, const std::string& hostName
         guests_[i]->generates = false;
         guests_[i]->rulesOwed = false;
         guests_[i]->dismissed = false;
+        guests_[i]->seats = false;
         guests_[i]->name.clear();
         guests_[i]->peer.reset(nowMs);
     }
@@ -132,6 +133,10 @@ HostSession::Guest* HostSession::guestForNode(u16 node, u32 nowMs)
         slot->node = node;
         slot->welcomed = false;
         slot->dismissed = false;
+        slot->seats = false;
+        for (int i = 0; i < kMaxSeats; ++i) {
+            slot->leaveOwed[i] = slot->answerOwed[i] = false;
+        }
         slot->name.clear();
         slot->firstHeardMs = nowMs;
         slot->peer.reset(nowMs);
@@ -177,6 +182,74 @@ u16 HostSession::nodeOf(u8 playerId) const
         }
     }
     return 0;
+}
+
+HostSession::Guest* HostSession::guestForPlayer(u8 playerId)
+{
+    for (auto& slot : guests_) {
+        if (slot && slot->welcomed && slot->playerId == playerId) {
+            return slot.get();
+        }
+    }
+    return nullptr;
+}
+
+void HostSession::answerSeat(u8 playerId, const SeatAnswer& answer)
+{
+    Guest* guest = guestForPlayer(playerId);
+    if (guest == nullptr || !guest->seats || answer.seat >= kMaxSeats) {
+        return;
+    }
+    guest->answer[answer.seat] = answer;
+    guest->answerOwed[answer.seat] = true;
+    paySeats(*guest);
+}
+
+void HostSession::endSeat(u8 playerId, const SeatLeave& leave)
+{
+    Guest* guest = guestForPlayer(playerId);
+    if (guest == nullptr || !guest->seats || leave.seat >= kMaxSeats) {
+        return;
+    }
+    guest->leave[leave.seat] = leave;
+    guest->leaveOwed[leave.seat] = true;
+    paySeats(*guest);
+}
+
+// What the window had no room for the last time.
+void HostSession::paySeats(Guest& guest)
+{
+    for (int i = 0; i < kMaxSeats; ++i) {
+        // An answer that has not gone yet is to somebody who came after the one
+        // that left, or is the only word the other end will have of either.
+        if (guest.answerOwed[i]) {
+            body_.clear();
+            encode(guest.answer[i], &body_);
+            if (guest.peer.queue(Msg::SeatAnswer, body_, true)) {
+                guest.answerOwed[i] = false;
+            }
+        }
+        if (guest.leaveOwed[i] && !guest.answerOwed[i]) {
+            body_.clear();
+            encode(guest.leave[i], &body_);
+            if (guest.peer.queue(Msg::SeatLeave, body_, true)) {
+                guest.leaveOwed[i] = false;
+            }
+        }
+    }
+}
+
+bool HostSession::sendSeatPacket(u8 playerId, u8 seat, u8 serial, const u8* data, usize size)
+{
+    Guest* guest = guestForPlayer(playerId);
+    if (guest == nullptr || !guest->seats || seat >= kMaxSeats || guest->answerOwed[seat]) {
+        return false;
+    }
+    body_.clear();
+    body_.push_back(seat);
+    body_.push_back(serial);
+    body_.insert(body_.end(), data, data + size);
+    return guest->peer.queue(Msg::SeatPacket, body_, true);
 }
 
 void HostSession::dismiss(u8 playerId, const std::string& reason)
@@ -242,9 +315,12 @@ void HostSession::onMessage(Guest& guest, Msg kind, const u8* body, usize size)
         // which is what stops a differently-built console writing terrain that
         // is not this world's into the host's save.
         guest.generates = !world_.version.empty() && hello.generator == world_.version;
+        guest.seats = (hello.features & kFeatureSeats) != 0;
 
         out.clear();
-        encode(Welcome{kProtocol, guest.playerId, worldName_, hostName_, world_, rules_}, &out);
+        encode(Welcome{kProtocol, guest.playerId, worldName_, hostName_, world_, rules_,
+                       kFeatureSeats},
+               &out);
         guest.peer.queue(Msg::Welcome, out, true);
 
         // Who is already here, the host first. A guest builds its player list
@@ -308,6 +384,38 @@ void HostSession::onMessage(Guest& guest, Msg kind, const u8* body, usize size)
         guest.peer.grantAway(nowMs_, u32(u32(body[0]) << 8 | body[1]));
         return;
     }
+    case Msg::SeatJoin: {
+        SeatJoin join;
+        if (!decode(body, size, &join) || !guest.welcomed || join.seat >= kMaxSeats) {
+            currentBroken_ = true;
+            currentReason_ = "that console sent something this one could not read";
+            return;
+        }
+        join.name = usernameFrom(join.name, kMaxDisplayNameChars);
+        if (listener_ != nullptr) {
+            listener_->onSeatJoin(guest.playerId, join);
+        }
+        return;
+    }
+    case Msg::SeatLeave: {
+        SeatLeave leave;
+        if (!decode(body, size, &leave) || !guest.welcomed || leave.seat >= kMaxSeats) {
+            currentBroken_ = true;
+            currentReason_ = "that console sent something this one could not read";
+            return;
+        }
+        if (listener_ != nullptr) {
+            listener_->onSeatLeave(guest.playerId, leave);
+        }
+        return;
+    }
+    case Msg::SeatPacket:
+        if (guest.welcomed && listener_ != nullptr && size > kSeatHeader
+            && body[0] < kMaxSeats) {
+            listener_->onSeatPacket(guest.playerId, body[0], body[1], body + kSeatHeader,
+                                    size - kSeatHeader);
+        }
+        return;
     case Msg::GamePacket:
         if (guest.welcomed && listener_ != nullptr) {
             listener_->onGamePacket(guest.playerId, body, size);
@@ -426,6 +534,7 @@ void HostSession::pump(u32 nowMs, Datagrams& datagrams)
             drop(guest, "never finished joining", nowMs, datagrams);
             continue;
         }
+        paySeats(guest);
         if (guest.rulesOwed) {
             body_.clear();
             encode(rules_, &body_);
@@ -552,11 +661,12 @@ void GuestSession::join(const std::string& name, const GeneratorId& world, u32 n
     players_.clear();
     playerId_ = 0;
     broken_ = false;
+    seats_ = false;
     joinedAtMs_ = nowMs;
     peer_.reset(nowMs);
 
     std::vector<u8> body;
-    encode(Hello{kProtocol, name_, own_.version}, &body);
+    encode(Hello{kProtocol, name_, own_.version, kFeatureSeats}, &body);
     peer_.queue(Msg::Hello, body, true);
 }
 
@@ -605,6 +715,7 @@ void GuestSession::onMessage(Msg kind, const u8* body, usize size)
         hostName_ = welcome.hostName;
         world_ = welcome.world;
         rules_ = welcome.rules;
+        seats_ = (welcome.features & kFeatureSeats) != 0;
         state_ = State::Playing;
         if (listener_ != nullptr) {
             listener_->onWorldRules(rules_);
@@ -689,6 +800,34 @@ void GuestSession::onMessage(Msg kind, const u8* body, usize size)
     case Msg::GamePacket:
         if (listener_ != nullptr) {
             listener_->onGamePacket(kHostPlayerId, body, size);
+        }
+        return;
+    case Msg::SeatAnswer: {
+        SeatAnswer answer;
+        if (!decode(body, size, &answer)) {
+            broken_ = true;
+            return;
+        }
+        if (listener_ != nullptr && answer.seat < kMaxSeats) {
+            listener_->onSeatAnswer(answer);
+        }
+        return;
+    }
+    case Msg::SeatLeave: {
+        SeatLeave leave;
+        if (!decode(body, size, &leave)) {
+            broken_ = true;
+            return;
+        }
+        if (listener_ != nullptr && leave.seat < kMaxSeats) {
+            listener_->onSeatLeave(kHostPlayerId, leave);
+        }
+        return;
+    }
+    case Msg::SeatPacket:
+        if (listener_ != nullptr && size > kSeatHeader && body[0] < kMaxSeats) {
+            listener_->onSeatPacket(kHostPlayerId, body[0], body[1], body + kSeatHeader,
+                                    size - kSeatHeader);
         }
         return;
     case Msg::Away:
@@ -798,6 +937,38 @@ void GuestSession::reportPose(const Pose& pose)
 bool GuestSession::sendGamePacket(const u8* data, usize size)
 {
     return state_ == State::Playing && peer_.queue(Msg::GamePacket, data, size, true);
+}
+
+bool GuestSession::joinSeat(const SeatJoin& join)
+{
+    if (state_ != State::Playing || !seats_) {
+        return false;
+    }
+    body_.clear();
+    encode(join, &body_);
+    return peer_.queue(Msg::SeatJoin, body_, true);
+}
+
+bool GuestSession::leaveSeat(const SeatLeave& leave)
+{
+    if (state_ != State::Playing || !seats_) {
+        return false;
+    }
+    body_.clear();
+    encode(leave, &body_);
+    return peer_.queue(Msg::SeatLeave, body_, true);
+}
+
+bool GuestSession::sendSeatPacket(u8 seat, u8 serial, const u8* data, usize size)
+{
+    if (state_ != State::Playing || !seats_) {
+        return false;
+    }
+    body_.clear();
+    body_.push_back(seat);
+    body_.push_back(serial);
+    body_.insert(body_.end(), data, data + size);
+    return peer_.queue(Msg::SeatPacket, body_, true);
 }
 
 bool GuestSession::sendTerrainPart(const u8* body, usize size)

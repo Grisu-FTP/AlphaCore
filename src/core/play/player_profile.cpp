@@ -1,5 +1,7 @@
 #include "core/play/player_profile.hpp"
 
+#include "core/util/sha512.hpp"
+
 #include <cstring>
 
 namespace mc::play {
@@ -24,6 +26,23 @@ bool UserRef::operator==(const UserRef& o) const
 {
     return kind == o.kind && number == o.number
            && std::memcmp(account, o.account, sizeof(account)) == 0;
+}
+
+void userTag(const UserRef& user, const std::string& console, u8 out[16])
+{
+    std::string text = "AlphaCore user ";
+    if (user.kind == UserRef::Kind::Account) {
+        text += "account ";
+        text.append(reinterpret_cast<const char*>(user.account), sizeof(user.account));
+    } else {
+        text += "guest ";
+        text += std::to_string(int(user.number));
+        text += ' ';
+        text += console;
+    }
+    u8 digest[util::kSha512DigestSize];
+    util::sha512(reinterpret_cast<const u8*>(text.data()), text.size(), digest);
+    std::memcpy(out, digest, 16);
 }
 
 std::string guestName(int number)

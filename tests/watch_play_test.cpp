@@ -200,7 +200,7 @@ struct Room {
         for (int i = 0; i < count; ++i) {
             now += 16;
             server.pump(i64(now));
-            host.setView(view);
+            host.setView(kPad, view);
             host.pump(now, hostEar);
             u8 bytes[pad::kMaxScreenDatagram];
             usize size = 0;
@@ -299,9 +299,44 @@ TEST(the_one_who_is_watched_is_drawn_only_from_outside)
     CHECK_EQ(scene.self->renderY(0.9f), double(kGround));
     CHECK(scene.players->player(0).hidden);
 
-    const u8* skin = room.watch->hostSkin();
+    const u8* skin = room.watch->skin();
     CHECK(skin != nullptr);
     CHECK_EQ(int(skin[0]), 120);
+}
+
+// A gamepad that belongs to another player on the host: their ground, their body
+// hidden and their skin, and the host somebody to look at.
+TEST(whoever_is_watched_is_the_one_whose_eyes_these_are)
+{
+    constexpr u8 kOther = 5;
+    Room room;
+    std::vector<u8> page(kSkinPageBytes, 120);
+    room.server.setHostSkin(page.data(), page.size());
+    room.server.addPlayer(kOther, "Ada");
+    room.run(60);
+    // They walk off, and the gamepad is theirs from here on.
+    std::vector<u8> bytes;
+    Packet walk;
+    walk.reset(packet::PlayerPositionLook);
+    for (const double v : {40.5, double(kGround), kGround + 1.62, 8.5, 0.0, 0.0}) {
+        walk.pushReal(v);
+    }
+    walk.pushInt(1);
+    encodePacket(walk, &bytes);
+    room.server.feed(kOther, bytes.data(), bytes.size());
+    room.server.setViewerFollows(kPad, kOther);
+    room.view.self = kOther;
+    room.view.camera.x = room.view.feetX = 40.5;
+    room.run(250);
+    CHECK(room.streamer.residentColumn(4, 0) != nullptr);
+
+    const play::EntityScene scene = room.watch->scene(room.view, 0.0f);
+    CHECK_EQ(scene.players->playerCount(), 2);
+    for (int i = 0; i < 2; ++i) {
+        const net::RemotePlayer& player = scene.players->player(i);
+        CHECK_EQ(player.hidden, player.id == kOther);
+    }
+    CHECK(room.watch->skin() == nullptr);  // they sent none, and the host's is not theirs
 }
 
 TEST(a_watched_world_can_be_left_and_another_one_entered)

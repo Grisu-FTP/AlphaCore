@@ -49,6 +49,12 @@ inline constexpr int kMaxGuests = 3;
 inline constexpr u16 kHostNode = 1;
 inline constexpr u8 kHostPlayerId = 1;
 
+// **The extra players on one of the consoles**, the host's own included, are
+// numbered behind every console's first. Four of them fit beside four consoles: the
+// eight bodies this family's consoles have room for, and eight entity ids.
+inline constexpr u8 kFirstSeatPlayerId = u8(kHostPlayerId + kMaxGuests + 1);
+inline constexpr int kMaxSeatPlayers = 4;
+
 // What a session tells the game around it. Every one of these arrives on the
 // thread that called `pump`.
 class SessionListener {
@@ -76,6 +82,22 @@ public:
     virtual void onGamePacket(u8 playerId, const u8* data, usize size)
     {
         (void)playerId;
+        (void)data;
+        (void)size;
+    }
+
+    // **An extra player on the console of `playerId` wants in**, and has gone
+    // again. The host answers with `HostSession::answerSeat`. See `SeatJoin`.
+    virtual void onSeatJoin(u8 playerId, const SeatJoin& join) { (void)playerId; (void)join; }
+    virtual void onSeatLeave(u8 playerId, const SeatLeave& leave) { (void)playerId; (void)leave; }
+    // On the guest: the host's answer.
+    virtual void onSeatAnswer(const SeatAnswer& answer) { (void)answer; }
+    // A piece of that player's stream.
+    virtual void onSeatPacket(u8 playerId, u8 seat, u8 serial, const u8* data, usize size)
+    {
+        (void)playerId;
+        (void)seat;
+        (void)serial;
         (void)data;
         (void)size;
     }
@@ -154,6 +176,13 @@ public:
     // zero. The seam described at the top of this file.
     bool sendGamePacket(u8 playerId, const u8* data, usize size);
 
+    // **The answer to a `SeatJoin`, and a goodbye to one that was let in.** Both are
+    // kept until the link takes them. Nothing of that player's stream goes out ahead
+    // of the answer: `sendSeatPacket` is false until it has.
+    void answerSeat(u8 playerId, const SeatAnswer& answer);
+    void endSeat(u8 playerId, const SeatLeave& leave);
+    bool sendSeatPacket(u8 playerId, u8 seat, u8 serial, const u8* data, usize size);
+
     // **Asks somebody to make a column.** The guest chosen is the one with the
     // shortest round trip that is still able to generate -- "quickest
     // responding", measured rather than guessed, because every datagram
@@ -207,6 +236,12 @@ private:
         bool dismissed = false;
         std::string dismissal;
         std::string name;
+        // What is owed to each of their extra players, in this order.
+        bool seats = false;  // their build knows about those at all
+        bool leaveOwed[kMaxSeats] = {};
+        SeatLeave leave[kMaxSeats];
+        bool answerOwed[kMaxSeats] = {};
+        SeatAnswer answer[kMaxSeats];
         u32 firstHeardMs = 0;
     };
 
@@ -215,6 +250,8 @@ private:
     void forgiveStall(u32 nowMs);
 
     Guest* guestForNode(u16 node, u32 nowMs);
+    Guest* guestForPlayer(u8 playerId);
+    void paySeats(Guest& guest);
     void drop(Guest& guest, const std::string& reason, u32 nowMs, Datagrams& datagrams);
     void onMessage(Guest& guest, Msg kind, const u8* body, usize size);
     void tellOthers(const Guest& about, Msg kind, const std::vector<u8>& body);
@@ -291,6 +328,14 @@ public:
     void reportPose(const Pose& pose);
     bool sendGamePacket(const u8* data, usize size);
 
+    // **Extra players on this console.** False for a host that does not know of
+    // such a thing, which is then never told. The messages are false, too, while the
+    // window is full: ask again.
+    bool seatsOffered() const { return seats_; }
+    bool joinSeat(const SeatJoin& join);
+    bool leaveSeat(const SeatLeave& leave);
+    bool sendSeatPacket(u8 seat, u8 serial, const u8* data, usize size);
+
     // One part of a terrain column, on its way back to the host.
     bool sendTerrainPart(const u8* body, usize size);
 
@@ -331,6 +376,7 @@ private:
     u8 playerId_ = 0;
     u32 joinedAtMs_ = 0;
     bool broken_ = false;
+    bool seats_ = false;
 };
 
 }  // namespace mc::net::link

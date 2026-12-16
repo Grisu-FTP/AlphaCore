@@ -738,6 +738,34 @@ TEST(theEngineForwardsTheListenerToTheBackend)
     CHECK_EQ(backend.lastYaw, 90.0f);
 }
 
+// Several players on one pair of speakers: the nearest hears it, and from the middle.
+TEST(aSoundIsHeardFromTheNearestOfSeveralListeners)
+{
+    const Listener ears[3] = {{0.0, 64.0, 0.0, 0.0f}, {100.0, 64.0, 0.0, 90.0f},
+                              {-40.0, 64.0, -40.0, 0.0f}};
+    float distance = 0.0f;
+    float pan = 1.0f;
+    heardFrom(ears, 3, 103.0, 64.0, 4.0, &distance, &pan);
+    CHECK(distance > 4.99f && distance < 5.01f);
+    CHECK_EQ(pan, 0.0f);
+    // One alone has a left and a right again.
+    heardFrom(ears, 1, -3.0, 64.0, 0.0, &distance, &pan);
+    CHECK(distance > 2.99f && distance < 3.01f);
+    CHECK(pan > 0.99f);
+}
+
+// A backend that knows only one listener follows the first, Player 1.
+TEST(aBackendWithOneListenerFollowsTheFirstPlayer)
+{
+    io::PosixFileSystem fs;
+    RecordingBackend backend;
+    SoundEngine engine(fs, backend, 1);
+    const Listener ears[2] = {{1.0, 2.0, 3.0, 45.0f}, {9.0, 9.0, 9.0, 0.0f}};
+    engine.setListeners(ears, 2);
+    CHECK_EQ(backend.lastListener[0], 1.0);
+    CHECK_EQ(backend.lastYaw, 45.0f);
+}
+
 TEST(panGainsAreUnityAtTheCentreAndSilenceTheFarSide)
 {
     float l = 0.0f, r = 0.0f;
