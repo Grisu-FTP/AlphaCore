@@ -136,6 +136,15 @@ bool worldSize(io::FileSystem& fs, std::string_view worldDir, WorldSize* out,
 // Preserves whichever format the source is in: a copy is a backup, not a
 // conversion. Refuses if the destination already exists, so it can never merge
 // into somebody else's world.
-bool copyWorld(io::FileSystem& fs, std::string_view sourceDir, std::string_view targetDir);
+//
+// `progress`, when there is one, hears how many files are there so far after
+// each of them, for a screen that has to show that a big world is moving.
+using CopyProgress = void (*)(void* context, u32 filesDone);
+bool copyWorld(io::FileSystem& fs, std::string_view sourceDir, std::string_view targetDir,
+               void* context = nullptr, CopyProgress progress = nullptr);
+
+// What a backup of the world `name` is called: "<name> Backup", or the first
+// "<name> Backup <n>" that nothing on the card is using.
+std::string backupWorldName(io::FileSystem& fs, std::string_view savesDir, std::string_view name);
 
 }  // namespace mc::world

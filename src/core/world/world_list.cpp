@@ -278,8 +278,14 @@ bool measureTree(io::FileSystem& fs, const std::string& path, u64 clusterSize,
     return true;
 }
 
+struct CopyReport {
+    void* context = nullptr;
+    CopyProgress progress = nullptr;
+    u32 filesDone = 0;
+};
+
 bool copyTree(io::FileSystem& fs, const std::string& source, const std::string& target,
-              int depth)
+              CopyReport* report, int depth)
 {
     if (depth > kMaxDeleteDepth) {
         return false;
@@ -297,7 +303,7 @@ bool copyTree(io::FileSystem& fs, const std::string& source, const std::string& 
         const std::string from = source + "/" + entry.first;
         const std::string to = target + "/" + entry.first;
         if (entry.second) {
-            if (!copyTree(fs, from, to, depth + 1)) {
+            if (!copyTree(fs, from, to, report, depth + 1)) {
                 return false;
             }
             continue;
@@ -311,6 +317,10 @@ bool copyTree(io::FileSystem& fs, const std::string& source, const std::string& 
         }
         if (!fs.writeFileAtomic(to.c_str(), ConstByteSpan(bytes.data(), bytes.size()))) {
             return false;
+        }
+        ++report->filesDone;
+        if (report->progress != nullptr) {
+            report->progress(report->context, report->filesDone);
         }
     }
     return true;
@@ -334,7 +344,8 @@ bool worldSize(io::FileSystem& fs, std::string_view worldDir, WorldSize* out,
     return measureTree(fs, std::string(worldDir), clusterSize, stop, out, 0);
 }
 
-bool copyWorld(io::FileSystem& fs, std::string_view sourceDir, std::string_view targetDir)
+bool copyWorld(io::FileSystem& fs, std::string_view sourceDir, std::string_view targetDir,
+               void* context, CopyProgress progress)
 {
     const std::string source(sourceDir);
     const std::string target(targetDir);
@@ -347,13 +358,24 @@ bool copyWorld(io::FileSystem& fs, std::string_view sourceDir, std::string_view 
     if (fs.exists(target.c_str())) {
         return false;
     }
-    if (!copyTree(fs, source, target, 0)) {
+    CopyReport report{context, progress, 0};
+    if (!copyTree(fs, source, target, &report, 0)) {
         // A half-written copy is not something to leave on the card under a
         // name that looks like a world.
         removeTree(fs, target, 0);
         return false;
     }
     return true;
+}
+
+std::string backupWorldName(io::FileSystem& fs, std::string_view savesDir, std::string_view name)
+{
+    const std::string first = std::string(name) + " Backup";
+    std::string candidate = first;
+    for (int n = 2; fs.exists(worldPath(savesDir, candidate).c_str()); ++n) {
+        candidate = first + " " + std::to_string(n);
+    }
+    return candidate;
 }
 
 }  // namespace mc::world
