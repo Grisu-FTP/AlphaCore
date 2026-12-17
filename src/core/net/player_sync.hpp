@@ -108,6 +108,9 @@ public:
     // One tick. Returns the number of packets written to `out` -- three when
     // the twentieth tick finds the inventory changed, otherwise none.
     int tick(const item::Inventory& inventory, Packet out[3]);
+    // **The same without the wait**, for somebody who is leaving: there is no
+    // twentieth tick to come. None when the last report still holds.
+    int flush(const item::Inventory& inventory, Packet out[3]);
 
     void reset() { *this = InventoryReporter(); }
 

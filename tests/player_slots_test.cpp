@@ -457,6 +457,43 @@ TEST(a_user_plays_on_one_controller)
     CHECK(b.slots.userOf(2) == account(7));
 }
 
+// The one in slot 1 plays as the primary user, whoever it was for before.
+TEST(a_player_who_changes_places_with_player_one_can_be_who_they_were)
+{
+    for (const bool byHand : {false, true}) {
+        Bench b(4);
+        b.sync({pad(0, 0, kRed, kRed), pad(1, 0, kBlue, kBlue), pad(2)});
+        b.slots.pressed(0);
+        b.slots.join(1);
+        b.slots.chooseUser(1, account(7));
+        if (byHand) {
+            b.act(true, 1);
+            b.act(true, 0);
+            b.act(true, 1);
+            b.slots.finish();
+        } else {
+            CHECK(b.slots.takeOver(1));
+        }
+        CHECK_EQ(b.slots.padFor(0), 1);
+        CHECK_EQ(b.slots.padFor(1), 0);
+        CHECK(!b.slots.taken(account(7), 0));
+        b.slots.chooseUser(0, account(7));
+        CHECK(b.slots.userChosen(0));
+        CHECK(b.slots.userOf(0) == account(7));
+        CHECK(b.slots.userOf(1) == account(1));
+        CHECK(b.slots.taken(account(7), 2));
+
+        // And back again: one of the two is that user, and never both.
+        CHECK(b.slots.takeOver(0));
+        CHECK(!b.slots.userChosen(1));
+        CHECK(!b.slots.taken(account(7), 1));
+        b.slots.chooseUser(1, account(7));
+        CHECK(b.slots.userOf(1) == account(7));
+        CHECK(!b.slots.userChosen(0));
+        CHECK(b.sound());
+    }
+}
+
 // Every move there is, in no sensible order: whatever happens, each controller
 // is in one place and there is always a way to a Player 1.
 TEST(no_sequence_loses_a_controller)

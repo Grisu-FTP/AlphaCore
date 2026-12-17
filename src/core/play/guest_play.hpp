@@ -83,6 +83,10 @@ public:
 
     // False when the host's build does not know of them.
     bool seatsOffered() const { return session_.seatsOffered(); }
+    // **What this console calls itself for its guests' saves** (`userTag`), the same
+    // however the world is opened: `name` changes with the login. Before the first
+    // `addSeat`; without it that name is used.
+    void setConsoleName(const std::string& name) { consoleName_ = name; }
     // Asks for one. Their number here, or -1 when there is no room on this end. The
     // host's answer comes over their stream: a Login, or the end of it with why.
     int addSeat(const std::string& name, const UserRef& who);
@@ -165,6 +169,7 @@ private:
     Seat seats_[net::link::kMaxSeats];
     u8 seatSerial_ = 0;
     std::string name_;
+    std::string consoleName_;  // see `setConsoleName`
     settings::Gamemode gamemode_ = settings::Gamemode::Survival;
     settings::Difficulty difficulty_ = settings::Difficulty::Normal;
     bool rulesChanged_ = false;

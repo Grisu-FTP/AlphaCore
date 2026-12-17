@@ -10,6 +10,7 @@
 
 #include "core/gui/chat_log.hpp"
 #include "core/io/posix_file_system.hpp"
+#include "core/net/local_channel.hpp"
 #include "core/net/tile_sync.hpp"
 #include "core/play/game.hpp"
 #include "core/play/guest_play.hpp"
@@ -351,6 +352,88 @@ TEST(an_extra_player_joins_digs_opens_a_chest_dies_leaves_and_comes_back_with_th
     CHECK_EQ(int(seat.pack.main[5].count), 9);
     CHECK(std::fabs(seat.body_.x - leftX) < 0.01);
     CHECK_EQ(int(other.pack.main[4].count), 0);
+}
+
+// What is picked up in the last second before leaving is in the save too.
+TEST(an_extra_player_who_leaves_at_once_keeps_what_they_just_took)
+{
+    WorldDir dir;
+    Host host(dir.path);
+    host.openAlone();
+    for (const int wait : {0, 7, 18}) {
+        const u8 id = host.seat("Guest 2", 2);
+        auto seat = std::make_unique<Person>(*host.play.seatChannel(id));
+        CHECK(runUntil(
+            [&](int) {
+                host.frame();
+                seat->frame(false);
+            },
+            [&] { return seat->net.placed(); }));
+        for (int i = 0; i < 40; ++i) {
+            host.frame();
+            seat->frame(true);
+        }
+        seat->pack.main[5].id = 264;
+        seat->pack.main[5].count = i8(wait + 1);
+        for (int i = 0; i < wait; ++i) {
+            host.frame();
+            seat->frame(true);
+        }
+        seat->net.reportInventory(seat->pack);
+        seat.reset();
+        host.play.removeSeat(id);
+
+        const u8 again = host.seat("Guest 2", 2);
+        Person back(*host.play.seatChannel(again));
+        CHECK(runUntil(
+            [&](int i) {
+                host.frame();
+                back.frame(i % 4 == 0);
+            },
+            [&] { return back.net.placed() && back.pack.main[5].count == wait + 1; }, 2000));
+        host.play.removeSeat(again);
+    }
+}
+
+// Somebody who is not in the world yet has nothing to say about a pack that has not come.
+TEST(an_extra_player_who_leaves_before_they_are_in_keeps_their_pack)
+{
+    LocalChannel channel;
+    CHECK(channel.start());
+    Person early(channel);
+    CHECK(!early.net.placed());
+    early.net.reportInventory(early.pack);
+    std::vector<u8> said;
+    channel.takeOutbound(&said);
+    CHECK(said.empty());
+}
+
+// A guest's save is the console's, whatever it is called when the world is opened.
+TEST(a_guest_finds_their_save_under_another_host_name)
+{
+    WorldDir dir;
+    for (const char* hostName : {"Max M", "Max_M"}) {
+        Host host(dir.path);
+        host.play.bindWorld(&host.view.streamer);
+        host.play.setConsoleName("Max M");
+        host.play.openLocal(hostName);
+        const u8 id = host.seat("Guest 2", 2);
+        Person seat(*host.play.seatChannel(id));
+        const bool first = std::strcmp(hostName, "Max M") == 0;
+        CHECK(runUntil(
+            [&](int i) {
+                host.frame();
+                seat.frame(i % 4 == 0);
+            },
+            [&] { return seat.net.placed() && (first || seat.pack.main[5].count == 9); }, 2000));
+        seat.pack.main[5].id = 264;
+        seat.pack.main[5].count = 9;
+        seat.net.reportInventory(seat.pack);
+        host.play.removeSeat(id);
+        for (int i = 0; i < 20; ++i) {
+            host.frame();
+        }
+    }
 }
 
 // In single player there is nobody to serve until somebody joins, which is long after the

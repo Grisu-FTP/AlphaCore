@@ -111,6 +111,18 @@ TEST(a_player_the_server_stood_on_the_floor_is_on_the_floor_and_not_a_hair_under
     CHECK(std::abs(t.feetY - 65.0) < 0.001);
 }
 
+TEST(somebody_who_leaves_says_what_they_carry_without_waiting)
+{
+    item::Inventory inventory;
+    InventoryReporter reporter;
+    Packet out[3];
+    CHECK_EQ(reporter.tick(inventory, out), 0);
+    inventory.set(3, 4, 12);
+    CHECK_EQ(reporter.flush(inventory, out), 3);
+    CHECK_EQ(out[0].stacks[3].count, i8(12));
+    CHECK_EQ(reporter.flush(inventory, out), 0);  // nothing new to say
+}
+
 TEST(the_inventory_goes_every_twentieth_tick_and_only_when_it_changed)
 {
     item::Inventory inventory;

@@ -419,6 +419,17 @@ void NetPlay::tick(const entity::PlayerBody& body, const Camera& camera,
     }
 }
 
+void NetPlay::reportInventory(const item::Inventory& inventory)
+{
+    if (!placed_ || closed()) {
+        return;
+    }
+    const int sent = inventory_.flush(inventory, scratch_);
+    for (int i = 0; i < sent; ++i) {
+        session_.send(scratch_[i]);
+    }
+}
+
 void NetPlay::digStart(i32 x, int y, i32 z, int face, bool broke, int heldItem)
 {
     net::Packet held;

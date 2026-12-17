@@ -148,7 +148,7 @@ void PlayerSlots::refreshGuest(int id)
     }
     for (int number = 1; number <= kMaxPads + 1; ++number) {
         const UserRef guest = UserRef::guest(number);
-        if (!taken(guest, id)) {
+        if (guest != primary_ && !kept(guest, id)) {
             pad.user = guest;
             return;
         }
@@ -232,8 +232,7 @@ void PlayerSlots::recallUser(int id)
         return;
     }
     if (match->chosen && !taken(match->user, id)) {
-        pad.user = match->user;
-        pad.chosen = true;
+        give(id, match->user);
     }
     match->used = false;
 }
@@ -459,6 +458,17 @@ void PlayerSlots::chooseUser(int id, const UserRef& user)
     if (!connected(id) || user.kind == UserRef::Kind::None || taken(user, id)) {
         return;
     }
+    give(id, user);
+}
+
+void PlayerSlots::give(int id, const UserRef& user)
+{
+    for (Pad& pad : pads_) {
+        if (pad.connected && pad.user == user) {
+            pad.user = UserRef{};
+            pad.chosen = false;
+        }
+    }
     pads_[id].user = user;
     pads_[id].chosen = true;
 }
@@ -471,6 +481,17 @@ bool PlayerSlots::taken(const UserRef& user, int id) const
     if (user == primary_) {
         return true;
     }
+    for (int other = 0; other < kMaxPads; ++other) {
+        if (other != id && other != players_[0] && pads_[other].connected
+            && pads_[other].user == user) {
+            return true;
+        }
+    }
+    return false;
+}
+
+bool PlayerSlots::kept(const UserRef& user, int id) const
+{
     for (int other = 0; other < kMaxPads; ++other) {
         if (other != id && pads_[other].connected && pads_[other].user == user) {
             return true;

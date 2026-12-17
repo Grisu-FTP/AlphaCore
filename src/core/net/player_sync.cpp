@@ -100,6 +100,11 @@ int InventoryReporter::tick(const item::Inventory& inventory, Packet out[3])
     if (++ticks_ != kPeriodTicks) {
         return 0;
     }
+    return flush(inventory, out);
+}
+
+int InventoryReporter::flush(const item::Inventory& inventory, Packet out[3])
+{
     ticks_ = 0;
 
     WireStack main[kWireMainSlots];

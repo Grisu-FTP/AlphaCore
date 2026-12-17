@@ -124,10 +124,17 @@ public:
     bool userChosen(int id) const { return connected(id) && pads_[id].chosen; }
     // A user chosen for a controller, which then carries it around.
     void chooseUser(int id, const UserRef& user);
-    // Whether somebody other than controller `id` is playing as `user`.
+    // Whether somebody other than controller `id` is playing as `user`. **Not the one
+    // in slot 1**, which plays as the primary user: it keeps who it was for when it
+    // leaves that slot, but only until somebody else is given them.
     bool taken(const UserRef& user, int id) const;
 
 private:
+    // Whether a controller other than `id` has `user`, playing as them or not.
+    bool kept(const UserRef& user, int id) const;
+    // Gives a user to a controller, and takes it from the one that only kept it.
+    void give(int id, const UserRef& user);
+
     struct Pad {
         PadInfo info;
         bool connected = false;

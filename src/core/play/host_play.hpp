@@ -116,6 +116,10 @@ public:
     // pack and a save, and on this side a stream for a `NetPlay` like any other
     // guest's. With a session or without one; see `openLocal`.
 
+    // **What this console calls itself for its guests' saves** (`userTag`), the same
+    // however the world is opened: `hostName` changes with the login. Before the first
+    // `addSeat`; without it that name is used.
+    void setConsoleName(const std::string& name) { consoleName_ = name; }
     // Lets one in, in the middle of a game. The player's id, or 0 with `*why` in
     // words when there is no room. Their save is the one this world has of `who`.
     u8 addSeat(render::WorldStreamer& world, const std::string& name, const UserRef& who,
@@ -449,6 +453,7 @@ private:
     Seat seats_[net::link::kMaxSeatPlayers];
     std::vector<u8> seatBytes_;  // what one of them says in a frame, reused
     std::string hostName_;
+    std::string consoleName_;  // see `setConsoleName`
     bool everOpened_ = false;
     // A session with a player list and no world behind it yet. See `openLobby`.
     bool lobby_ = false;

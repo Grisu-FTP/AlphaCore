@@ -166,6 +166,11 @@ public:
 
     void chat(std::string_view text);
 
+    // **What the player carries, now**, rather than with the next twentieth tick.
+    // Before the stream is ended: what is not said by then is not in their save.
+    // Nothing until the server has placed them, whose pack is still to come.
+    void reportInventory(const item::Inventory& inventory);
+
     // Sends every item the player threw this frame to the server and lets it
     // go, which is what a method of another original class does: a multiplayer client never keeps a
     // thrown item for itself, the server's own spawn brings it back.

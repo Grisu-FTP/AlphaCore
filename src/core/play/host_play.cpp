@@ -250,7 +250,7 @@ u8 HostPlay::addSeat(render::WorldStreamer& world, const std::string& name, cons
     seat->name = name;
     seat->channel = std::move(channel);
     u8 tag[net::link::kSeatWhoSize];
-    userTag(who, hostName_, tag);
+    userTag(who, consoleName_.empty() ? hostName_ : consoleName_, tag);
     // Where a new one starts is read off the world, which is otherwise only here for
     // the length of a `pump`.
     render::WorldStreamer* const before = streamer_;

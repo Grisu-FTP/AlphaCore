@@ -211,7 +211,7 @@ int GuestPlay::addSeat(const std::string& name, const UserRef& who)
         seat.join.seat = u8(i);
         seat.join.serial = ++seatSerial_;
         seat.join.name = name;
-        userTag(who, name_, seat.join.who);
+        userTag(who, consoleName_.empty() ? name_ : consoleName_, seat.join.who);
         seat.askOwed = true;
         seat.answered = false;
         seat.outbound.clear();
