@@ -554,6 +554,7 @@ void encode(const SeatJoin& value, std::vector<u8>* out)
     writer.putU8(value.serial);
     writer.putString(value.name);
     writer.putBytes(value.who, kSeatWhoSize);
+    writer.putU8(value.guest ? 1 : 0);
 }
 
 void encode(const SeatAnswer& value, std::vector<u8>* out)
@@ -768,6 +769,8 @@ bool decode(const u8* body, usize size, SeatJoin* out)
         return false;
     }
     std::memcpy(read.who, who, kSeatWhoSize);
+    u8 guest = 0;
+    read.guest = reader.getU8(&guest) && guest != 0;
     *out = std::move(read);
     return true;
 }

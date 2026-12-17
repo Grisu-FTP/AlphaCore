@@ -146,6 +146,7 @@ private:
         std::vector<u8> outbound;
     };
     void pumpSeats();
+    const net::BesideList& beside();  // who plays here beside the first
     void endSeats(const std::string& reason);
 
     // One column for the host, if it has asked for one and this end is willing
@@ -167,6 +168,7 @@ private:
     std::vector<std::string> lines_;
     std::vector<u8> outbound_;
     Seat seats_[net::link::kMaxSeats];
+    net::BesideList beside_;  // `beside`'s, reused
     u8 seatSerial_ = 0;
     std::string name_;
     std::string consoleName_;  // see `setConsoleName`

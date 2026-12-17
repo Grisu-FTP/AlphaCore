@@ -16,6 +16,7 @@
 // the same slot. Everything above it, the handshake, the player list, the world
 // server and the terrain sharing, is unchanged and untouched by which one it is.
 
+#include "core/net/beside.hpp"
 #include "core/net/guest_identity.hpp"
 #include "core/net/link.hpp"
 #include "core/util/types.hpp"
@@ -56,7 +57,14 @@ public:
     // not the menu -- because it is what AlphaComputer counts playtime from.
     // Local wireless answers by doing nothing: there is no account on the other
     // end of it to count anything for.
-    virtual void notePlaying(u32 nowMs) { (void)nowMs; }
+    //
+    // `beside` is who else plays on *this* console, not who else is in the world:
+    // every console speaks for its own.
+    virtual void notePlaying(u32 nowMs, const net::BesideList& beside)
+    {
+        (void)nowMs;
+        (void)beside;
+    }
 
     // **Who the console on `node` is, by somebody better placed to say than it
     // is.** Null when nobody is, which is always the answer on local wireless:

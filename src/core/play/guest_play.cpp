@@ -212,6 +212,7 @@ int GuestPlay::addSeat(const std::string& name, const UserRef& who)
         seat.join.serial = ++seatSerial_;
         seat.join.name = name;
         userTag(who, consoleName_.empty() ? name_ : consoleName_, seat.join.who);
+        seat.join.guest = who.isGuest();
         seat.askOwed = true;
         seat.answered = false;
         seat.outbound.clear();
@@ -251,6 +252,19 @@ void GuestPlay::endSeats(const std::string& reason)
         }
         seat.leaveOwed = false;
     }
+}
+
+const net::BesideList& GuestPlay::beside()
+{
+    beside_.clear();
+    for (const Seat& seat : seats_) {
+        // Only who the host has let in and not sent away again.
+        if (seat.channel != nullptr && seat.answered
+            && seat.channel->state() != net::PacketChannel::State::Closed) {
+            beside_.add(seat.join.name, seat.join.guest);
+        }
+    }
+    return beside_;
 }
 
 void GuestPlay::pumpSeats()
@@ -361,7 +375,7 @@ void GuestPlay::pump()
     // here rather than there on purpose: a guest waiting on the host's terrain
     // is sitting at a progress screen, not playing. Said before `service`, so
     // the same frame's login work sees it.
-    link_->notePlaying(nowMs());
+    link_->notePlaying(nowMs(), beside());
     link_->service(nowMs());
     if (!link_->active()) {
         return;

@@ -1,5 +1,7 @@
 #include "core/play/player_slots.hpp"
 
+#include <algorithm>
+
 namespace mc::play {
 
 namespace {
@@ -34,6 +36,34 @@ PlayerSlots::PlayerSlots()
     }
     for (Lost& lost : lost_) {
         lost.used = false;
+    }
+    for (int number = 1; number <= kMaxPads + 1; ++number) {
+        guests_.push_back(UserRef::guest(number));
+    }
+}
+
+void PlayerSlots::setGuests(const std::vector<UserRef>& guests)
+{
+    guests_ = guests;
+    const auto gone = [this](const UserRef& user) {
+        return user.isGuest() && std::find(guests_.begin(), guests_.end(), user) == guests_.end();
+    };
+    for (Pad& pad : pads_) {
+        if (gone(pad.user)) {
+            pad.user = UserRef{};
+            pad.chosen = false;
+        }
+    }
+    for (Lost& lost : lost_) {
+        if (gone(lost.user)) {
+            lost.user = UserRef{};
+            lost.chosen = false;
+        }
+    }
+    for (int i = 0; i < playerCount_; ++i) {
+        if (players_[i] >= 0) {
+            refreshGuest(players_[i]);
+        }
     }
 }
 
@@ -146,8 +176,7 @@ void PlayerSlots::refreshGuest(int id)
     if (pad.user.kind != UserRef::Kind::None) {
         return;
     }
-    for (int number = 1; number <= kMaxPads + 1; ++number) {
-        const UserRef guest = UserRef::guest(number);
+    for (const UserRef& guest : guests_) {
         if (guest != primary_ && !kept(guest, id)) {
             pad.user = guest;
             return;
@@ -463,14 +492,20 @@ void PlayerSlots::chooseUser(int id, const UserRef& user)
 
 void PlayerSlots::give(int id, const UserRef& user)
 {
-    for (Pad& pad : pads_) {
+    int before = -1;
+    for (int other = 0; other < kMaxPads; ++other) {
+        Pad& pad = pads_[other];
         if (pad.connected && pad.user == user) {
             pad.user = UserRef{};
             pad.chosen = false;
+            before = other;
         }
     }
     pads_[id].user = user;
     pads_[id].chosen = true;
+    if (before >= 0 && before != id) {
+        refreshGuest(before);
+    }
 }
 
 bool PlayerSlots::taken(const UserRef& user, int id) const
@@ -483,7 +518,7 @@ bool PlayerSlots::taken(const UserRef& user, int id) const
     }
     for (int other = 0; other < kMaxPads; ++other) {
         if (other != id && other != players_[0] && pads_[other].connected
-            && pads_[other].user == user) {
+            && pads_[other].chosen && pads_[other].user == user) {
             return true;
         }
     }

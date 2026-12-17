@@ -154,7 +154,7 @@ public:
     void leave() override;
     bool active() const override;
     void service(u32 nowMs) override;
-    void notePlaying(u32 nowMs) override;
+    void notePlaying(u32 nowMs, const net::BesideList& beside) override;
     u32 sendOverflows() const override;
     const net::GuestIdentity* guestIdentity(u16 node) const override;
     bool send(u16 node, const u8* data, usize size) override;

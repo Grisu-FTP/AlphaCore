@@ -311,6 +311,9 @@ TEST(an_extra_player_joins_digs_opens_a_chest_dies_leaves_and_comes_back_with_th
         host.play.players(&players);
         CHECK_EQ(int(players.size()), 2);
         CHECK_EQ(players[1].name, std::string("Guest 2"));
+        // A guest of this console's first player, who is nobody's.
+        CHECK_EQ(int(players[0].guestOf), 0);
+        CHECK_EQ(int(players[1].guestOf), int(link::kHostPlayerId));
 
         // Off to the side, and gone: where they stand and what they carry is said with
         // the last tick, which nobody has read yet.
@@ -532,7 +535,9 @@ struct Air {
         }
         void leave() override { up = false; }
         bool active() const override { return up; }
+        void notePlaying(u32, const BesideList& who) override { beside = who; }
 
+        BesideList beside;  // what a server would last have been told
         End* other = nullptr;
         u16 self = 0;
         int lose = 0;
@@ -609,6 +614,36 @@ TEST(two_players_on_one_console_join_a_host_over_a_link_that_loses_datagrams)
         CHECK(int(second->net.selfEntityId()) >= int(link::kFirstSeatPlayerId));
         CHECK_EQ(int(first.net.selfEntityId()), 2);
         CHECK_EQ(host.play.seatCount(), 1);
+        {
+            // The host knows them for a guest of that console's, and the console for
+            // somebody of its own.
+            std::vector<link::Player> players;
+            host.play.players(&players);
+            CHECK_EQ(int(players.size()), 3);
+            CHECK_EQ(int(players[1].guestOf), 0);
+            CHECK_EQ(int(players[2].guestOf), 2);
+        }
+        // Each console speaks to the server for its own players only.
+        frame(0);
+        CHECK_EQ(air.guest.beside.count, 1);
+        CHECK_EQ(air.guest.beside.who[0].name, std::string("Guest 2"));
+        CHECK(air.guest.beside.who[0].guest);
+        CHECK_EQ(air.host.beside.count, 0);
+        {
+            std::string why;
+            play::UserRef own;
+            own.kind = play::UserRef::Kind::Account;
+            const u8 here = host.play.addSeat(host.view.streamer, "Anna", own, &why);
+            CHECK(here != 0);
+            frame(0);
+            CHECK_EQ(air.host.beside.count, 1);
+            CHECK_EQ(air.host.beside.who[0].name, std::string("Anna"));
+            CHECK(!air.host.beside.who[0].guest);
+            CHECK_EQ(air.guest.beside.count, 1);
+            host.play.removeSeat(here);
+            frame(0);
+            CHECK_EQ(air.host.beside.count, 0);
+        }
 
         // Each of the three has the other two, and the ground is the same ground.
         CHECK(runUntil(
@@ -632,6 +667,8 @@ TEST(two_players_on_one_console_join_a_host_over_a_link_that_loses_datagrams)
         CHECK(runUntil(frame, [&] { return second->net.closed(); }, 2000));
         CHECK(!first.net.closed());
         CHECK_EQ(host.play.seatCount(), 0);
+        frame(0);
+        CHECK_EQ(air.guest.beside.count, 0);
         second.reset();
         guest.removeSeat(number);
 
@@ -648,6 +685,34 @@ TEST(two_players_on_one_console_join_a_host_over_a_link_that_loses_datagrams)
         second.reset();
         guest.removeSeat(again);
     }
+}
+
+// An extra player with an account of their own is nobody's guest, and neither is one an
+// older build speaks for: it says nothing about it.
+TEST(a_seat_says_whether_it_is_a_guest)
+{
+    link::SeatJoin join;
+    join.seat = 1;
+    join.serial = 7;
+    join.name = "Anna";
+    join.who[3] = 9;
+    join.guest = true;
+    std::vector<u8> bytes;
+    link::encode(join, &bytes);
+    link::SeatJoin read;
+    CHECK(link::decode(bytes.data(), bytes.size(), &read));
+    CHECK(read.guest);
+    CHECK_EQ(read.name, std::string("Anna"));
+    CHECK_EQ(int(read.who[3]), 9);
+    bytes.back() = 0;
+    CHECK(link::decode(bytes.data(), bytes.size(), &read));
+    CHECK(!read.guest);
+    bytes.pop_back();
+    read.guest = true;
+    CHECK(link::decode(bytes.data(), bytes.size(), &read));
+    CHECK(!read.guest);
+    bytes.pop_back();
+    CHECK(!link::decode(bytes.data(), bytes.size(), &read));
 }
 
 // What an older build says has no features in it, and what it is sent it must be able to

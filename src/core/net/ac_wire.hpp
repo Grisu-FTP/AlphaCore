@@ -23,6 +23,7 @@
 // later field is read, so two builds that disagree stop rather than misreading
 // each other.
 
+#include "core/net/beside.hpp"
 #include "core/net/guest_identity.hpp"
 #include "core/util/types.hpp"
 
@@ -48,7 +49,8 @@ namespace mc::net::ac {
 // under that namespace's first port; see core/net/ac_identity.hpp for the tags.
 // 7 added `PunchNowGuest`: a host is told whose save the guest it is being
 // introduced to plays. See core/net/guest_saves.hpp.
-inline constexpr u16 kProtocol = 7;
+// 8 added `StillPlayingWith`: who else is playing on this console.
+inline constexpr u16 kProtocol = 8;
 
 // The first protocol whose `Hello` carries a port.
 inline constexpr u16 kPortSince = 6;
@@ -151,6 +153,10 @@ enum class ClientKind : u8 {
     // Keepalive -- the token and nothing else -- because the server needs no
     // more than to know which console said it and when.
     StillPlaying = 0x12,
+    // Protocol 8. The same claim from a console with more than one player at
+    // it, sent in `StillPlaying`'s place: the token, then who the others are.
+    // The whole list every time, so a lost one is put right by the next.
+    StillPlayingWith = 0x14,
 };
 
 // One struct with every field rather than a variant: the set is small, the
@@ -187,6 +193,8 @@ struct ClientMsg {
     u64 sessionId = 0;
 
     bool connected = false;
+
+    BesideList beside;
 };
 
 // Appends the whole datagram, magic and all. False when a field would not fit,

@@ -424,6 +424,54 @@ TEST(guests_are_numbered_from_the_lowest_free)
     CHECK(!b.slots.taken(UserRef::guest(1), 2));
 }
 
+// The guests are the console's local profiles, and there may be few of them.
+TEST(a_slot_is_given_one_of_the_guests_there_are)
+{
+    Bench b(4);
+    b.slots.setGuests({UserRef::guest(7), UserRef::guest(3)});
+    b.sync({pad(0), pad(1), pad(2), pad(3)});
+    b.slots.pressed(0);
+    b.slots.join(1);
+    b.slots.join(2);
+    b.slots.join(3);
+    CHECK(b.slots.userOf(1) == UserRef::guest(7));
+    CHECK(b.slots.userOf(2) == UserRef::guest(3));
+    CHECK(b.slots.userOf(3) == UserRef{});
+    // Nobody chose that one, so it is there to be chosen, and the slot takes what is left.
+    CHECK(!b.slots.taken(UserRef::guest(7), 3));
+    b.slots.chooseUser(3, UserRef::guest(7));
+    CHECK(b.slots.userOf(3) == UserRef::guest(7));
+    CHECK(b.slots.userOf(1) == UserRef{});
+    CHECK(b.slots.taken(UserRef::guest(7), 1));
+    // One more, for the one without.
+    b.slots.setGuests({UserRef::guest(7), UserRef::guest(3), UserRef::guest(8)});
+    CHECK(b.slots.userOf(1) == UserRef::guest(8));
+    CHECK(b.slots.userChosen(3));
+}
+
+TEST(a_guest_who_is_deleted_plays_on_no_controller)
+{
+    Bench b(4);
+    b.slots.setGuests({UserRef::guest(1), UserRef::guest(2)});
+    b.sync({pad(0), pad(1), pad(2, 0, kRed)});
+    b.slots.pressed(0);
+    b.slots.join(1);
+    b.slots.join(2);
+    b.slots.chooseUser(1, UserRef::guest(2));
+    b.slots.chooseUser(2, account(7));
+    b.slots.setGuests({UserRef::guest(1)});
+    CHECK(b.slots.userOf(1) == UserRef::guest(1));
+    CHECK(!b.slots.userChosen(1));
+    CHECK(b.slots.userOf(2) == account(7));
+    // Nor do they come back with one that was off.
+    b.slots.chooseUser(1, UserRef::guest(1));
+    b.sync({pad(0), pad(2, 0, kRed)});
+    b.slots.setGuests({});
+    b.sync({pad(0), pad(1), pad(2, 0, kRed)});
+    CHECK(b.slots.userOf(1) == UserRef{});
+    CHECK(b.sound());
+}
+
 TEST(a_guest_stays_with_the_slot_in_a_change_over)
 {
     Bench b(2);
@@ -506,7 +554,7 @@ TEST(no_sequence_loses_a_controller)
     Bench b(4);
     std::vector<PadInfo> pads;
     for (int turn = 0; turn < 20000; ++turn) {
-        switch (roll(9)) {
+        switch (roll(11)) {
         case 0: {
             pads.clear();
             for (int id = 0; id < 9; ++id) {
@@ -536,6 +584,19 @@ TEST(no_sequence_loses_a_controller)
         case 6:
             b.slots.takeOver(roll(9));
             break;
+        case 7:
+            b.slots.chooseUser(roll(9), UserRef::guest(1 + roll(4)));
+            break;
+        case 8: {
+            std::vector<UserRef> guests;
+            for (int number = 1; number <= 4; ++number) {
+                if (roll(2) != 0) {
+                    guests.push_back(UserRef::guest(number));
+                }
+            }
+            b.slots.setGuests(guests);
+            break;
+        }
         default:
             b.act(roll(2) != 0, roll(9));
             break;

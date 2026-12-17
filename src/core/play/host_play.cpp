@@ -246,6 +246,7 @@ u8 HostPlay::addSeat(render::WorldStreamer& world, const std::string& name, cons
     }
     seat->playerId = u8(net::link::kFirstSeatPlayerId + (seat - seats_));
     seat->console = 0;
+    seat->guest = who.isGuest();
     seat->dismissed = false;
     seat->name = name;
     seat->channel = std::move(channel);
@@ -300,6 +301,17 @@ void HostPlay::dropSeat(Seat& seat, const std::string& reason)
     seat = Seat{};
 }
 
+const net::BesideList& HostPlay::beside()
+{
+    beside_.clear();
+    for (const Seat& seat : seats_) {
+        if (seat.playerId != 0 && seat.console == 0 && !seat.dismissed) {
+            beside_.add(seat.name, seat.guest);
+        }
+    }
+    return beside_;
+}
+
 void HostPlay::pumpSeats()
 {
     for (Seat& seat : seats_) {
@@ -340,6 +352,7 @@ void HostPlay::onSeatJoin(u8 playerId, const net::link::SeatJoin& join)
         seat->console = playerId;
         seat->seat = join.seat;
         seat->serial = join.serial;
+        seat->guest = join.guest;
         seat->dismissed = false;
         seat->name = join.name;
         answer.playerId = seat->playerId;
@@ -401,7 +414,9 @@ void HostPlay::players(std::vector<net::link::Player>* out) const
     session_.players(out);
     for (const Seat& seat : seats_) {
         if (seat.playerId != 0 && !seat.dismissed) {
-            out->push_back(net::link::Player{seat.playerId, seat.name});
+            const u8 first = seat.console != 0 ? seat.console : net::link::kHostPlayerId;
+            out->push_back(
+                net::link::Player{seat.playerId, seat.name, seat.guest ? first : u8(0)});
         }
     }
 }
@@ -564,7 +579,7 @@ void HostPlay::pump(render::WorldStreamer& world, render::ChunkRenderer& chunks,
         // The host is in the world whenever this runs -- it is the world's own
         // frame -- so the playtime ping starts here, before the link's frame below
         // so that the same frame can carry it.
-        link_->notePlaying(nowMs());
+        link_->notePlaying(nowMs(), beside());
         // The link's own frame first: an internet session has a socket to read, a
         // keep-alive to send and possibly a punch still in flight, and none of that
         // happens by itself. Local wireless does nothing here.

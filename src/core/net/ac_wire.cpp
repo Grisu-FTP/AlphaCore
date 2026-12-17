@@ -344,6 +344,14 @@ bool encodeClient(const ClientMsg& msg, std::vector<u8>* out)
     case ClientKind::Unlink:
         w.bytes(msg.token, kTokenSize);
         break;
+    case ClientKind::StillPlayingWith:
+        w.bytes(msg.token, kTokenSize);
+        w.u8v(u8(msg.beside.count));
+        for (int i = 0; i < msg.beside.count; ++i) {
+            w.string(msg.beside.who[i].name, kMaxName);
+            w.boolean(msg.beside.who[i].guest);
+        }
+        break;
     case ClientKind::HostSession:
         w.bytes(msg.token, kTokenSize);
         w.string(msg.worldName, kMaxName);

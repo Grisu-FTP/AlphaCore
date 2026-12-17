@@ -433,6 +433,10 @@ struct Chat {
 struct Player {
     u8 playerId = 0;
     std::string name;
+    // **Not sent**: what a host knows of its own list. The player whose identity this
+    // one plays under, which is the first on their console, or 0 for one who has their
+    // own. See `SeatJoin::guest`.
+    u8 guestOf = 0;
 };
 
 // **An extra player on the console that says so**, asking to be let into the world.
@@ -440,6 +444,10 @@ struct Player {
 // tells one stay in it from the next: what is still under way of the last must not
 // be read as the new one's. `who` names the person for their save, and is as good as
 // the console's word (see `HostPlay::seatIdentity`).
+//
+// `guest` says that they have no identity of their own and play under that of the
+// console's first player. It is the last byte of the body: an older build sends none,
+// which reads as false, and does not look at ours.
 inline constexpr int kMaxSeats = 3;
 inline constexpr usize kSeatWhoSize = 16;
 struct SeatJoin {
@@ -447,6 +455,7 @@ struct SeatJoin {
     u8 serial = 0;
     std::string name;
     u8 who[kSeatWhoSize] = {};
+    bool guest = false;
 };
 // The host's answer. `playerId` 0 is a no, and `reason` says why.
 struct SeatAnswer {

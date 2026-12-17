@@ -116,6 +116,11 @@ TEST(every_client_message_encodes_to_the_servers_own_bytes)
     // point of checking it against the server's own vector rather than against
     // the Keepalive one: the two must not be swapped.
     CHECK_ENCODES(withToken(ClientKind::StillPlaying), test::kAcStillPlaying);
+    // Protocol 8, and who else is at this console.
+    ClientMsg with = withToken(ClientKind::StillPlayingWith);
+    with.beside.add("Guest 1", true);
+    with.beside.add("Anna", false);
+    CHECK_ENCODES(with, test::kAcStillPlayingWith);
     CHECK_ENCODES(withToken(ClientKind::CloseSession), test::kAcCloseSession);
     CHECK_ENCODES(withToken(ClientKind::RequestLinkCode), test::kAcRequestLinkCode);
     CHECK_ENCODES(withToken(ClientKind::Unlink), test::kAcUnlink);

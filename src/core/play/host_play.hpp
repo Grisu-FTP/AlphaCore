@@ -165,7 +165,7 @@ public:
     void announceAway(u32 expectedMs);
 
     // The names in the session, host first and extra players last, for a screen that
-    // lists them.
+    // lists them, and which of those are somebody's guests (`Player::guestOf`).
     void players(std::vector<net::link::Player>* out) const;
 
     // **Sends a guest away**, in the lobby or in the world, on the next pump.
@@ -348,6 +348,7 @@ private:
         u8 seat = 0;      // that console's number for them, and which stay it is
         u8 serial = 0;
         bool dismissed = false;
+        bool guest = false;  // plays under the identity of that console's first player
         std::string name;
         std::unique_ptr<net::LocalChannel> channel;  // for one who is here
     };
@@ -356,6 +357,7 @@ private:
     Seat* remoteSeat(u8 console, u8 seat);
     void dropSeat(Seat& seat, const std::string& reason);
     void pumpSeats();
+    const net::BesideList& beside();  // who plays here beside the host
 
     // ---- net::ServerWorld ------------------------------------------------
     const world::ChunkColumn* column(i32 chunkX, i32 chunkZ) const override;
@@ -451,6 +453,7 @@ private:
     void* viewerCtx_ = nullptr;
     bool localOnly_ = false;  // see `openLocal`
     Seat seats_[net::link::kMaxSeatPlayers];
+    net::BesideList beside_;  // `beside`'s, reused
     std::vector<u8> seatBytes_;  // what one of them says in a frame, reused
     std::string hostName_;
     std::string consoleName_;  // see `setConsoleName`

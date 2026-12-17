@@ -10,7 +10,7 @@ UserRef UserRef::guest(int number)
 {
     UserRef ref;
     ref.kind = Kind::Guest;
-    ref.number = u8(number);
+    ref.number = u16(number);
     return ref;
 }
 
@@ -66,11 +66,13 @@ PlayerSettings playerSettingsOf(const settings::GameSettings& settings)
     return own;
 }
 
-PlayerProfile guestProfile(int number)
+PlayerProfile guestProfile(int number, const std::string& name, const PlayerProfile& first)
 {
     PlayerProfile profile;
     profile.user = UserRef::guest(number);
-    profile.name = guestName(number);
+    profile.name = name;
+    profile.identity = first.identity;
+    profile.identityKeyPath = first.identityKeyPath;
     return profile;
 }
 

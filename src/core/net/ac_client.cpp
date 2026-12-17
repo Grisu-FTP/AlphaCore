@@ -284,23 +284,32 @@ void Client::pump(u32 nowMs)
     // the mark the next one is measured against -- so it goes immediately
     // rather than a cadence later, or the first five seconds in every world
     // would be uncounted.
-    if (!playing_ || nowMs - stillPlayingAtMs_ >= kStillPlayingMs) {
+    //
+    // **An early one costs nothing either**: the server measures from the last,
+    // so somebody sitting down or getting up is told straight away.
+    if (!playing_ || besideOwed_ || nowMs - stillPlayingAtMs_ >= kStillPlayingMs) {
         playing_ = true;
+        besideOwed_ = false;
         stillPlayingAtMs_ = nowMs;
         ClientMsg msg;
-        msg.kind = ClientKind::StillPlaying;
+        msg.kind = beside_.count > 0 ? ClientKind::StillPlayingWith : ClientKind::StillPlaying;
+        msg.beside = beside_;
         std::memcpy(msg.token, token_, kTokenSize);
         transmit(msg);
     }
 }
 
-void Client::notePlaying(u32 nowMs)
+void Client::notePlaying(u32 nowMs, const BesideList& beside)
 {
     if (state_ != State::Idle && state_ != State::Failed) {
         advanceClock(nowMs);
     }
     playingAtMs_ = nowMs;
     notedPlaying_ = true;
+    if (!(beside == beside_)) {
+        beside_ = beside;
+        besideOwed_ = true;
+    }
 }
 
 bool Client::onDatagram(const u8* data, usize size, u32 nowMs)

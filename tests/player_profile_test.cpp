@@ -6,6 +6,7 @@
 #include "framework.hpp"
 
 #include <cstdio>
+#include <cstring>
 #include <string>
 #include <unistd.h>
 
@@ -60,13 +61,40 @@ TEST(somebody_who_never_played_has_the_defaults)
     CHECK_EQ(profile.settings.lookSensitivity, -1);
 }
 
-TEST(a_guest_cannot_go_online)
+// They are online as the first player is, and still known from them.
+TEST(a_guest_plays_under_the_first_players_identity)
 {
-    PlayerProfile profile = guestProfile(2);
-    CHECK_EQ(profile.name, std::string("Guest 2"));
-    CHECK(!profile.canGoOnline());
-    profile.identity = "x";
-    CHECK(!profile.canGoOnline());
-    profile.identityKeyPath = "y";
-    CHECK(profile.canGoOnline());
+    PlayerProfile first;
+    const u8 id[16] = {4};
+    first.user = UserRef::fromAccount(id);
+    first.name = "Max";
+    first.settings.skin = "file:max.png";
+    PlayerProfile guest = guestProfile(300, "Anna", first);
+    CHECK(!guest.canGoOnline());
+    first.identity = "x";
+    CHECK(!first.canGoOnline());
+    first.identityKeyPath = "y";
+    CHECK(first.canGoOnline());
+    guest = guestProfile(300, "Anna", first);
+    CHECK_EQ(guest.name, std::string("Anna"));
+    CHECK_EQ(guest.identity, first.identity);
+    CHECK(guest.canGoOnline());
+    CHECK(guest.isGuest());
+    CHECK(!first.isGuest());
+    CHECK(guest.user != first.user);
+    CHECK(guest.user != UserRef::guest(300 - 256));
+    // Their own look and feel, which is nobody's.
+    CHECK_EQ(guest.settings.skin, std::string());
+}
+
+// What a world keeps of a guest is found again by these bytes: they must never change.
+TEST(a_guests_save_does_not_move)
+{
+    u8 two[16], other[16];
+    userTag(UserRef::guest(2), "Max", two);
+    const u8 expected[16] = {0x1a, 0xd1, 0x7d, 0x03, 0x6a, 0xa3, 0xea, 0xb3,
+                            0x0f, 0x99, 0x9a, 0x34, 0x22, 0x79, 0x9c, 0xc9};
+    CHECK(std::memcmp(two, expected, 16) == 0);
+    userTag(UserRef::guest(258), "Max", other);
+    CHECK(std::memcmp(two, other, 16) != 0);
 }

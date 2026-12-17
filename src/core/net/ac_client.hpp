@@ -211,7 +211,10 @@ public:
     // is running the world -- not by the menu, which is reachable rather than
     // playing. Protocol 4; against a protocol 3 server this is never sent
     // because the login would have been refused at Hello.
-    void notePlaying(u32 nowMs);
+    //
+    // `beside` is who else is playing on this console; a change is told at once
+    // rather than a cadence later. Protocol 8.
+    void notePlaying(u32 nowMs, const BesideList& beside = BesideList());
 
     // What the server has credited this console, in seconds, as of the last
     // PlaytimeAck. Zero until one arrives, which is not the same as zero
@@ -323,6 +326,8 @@ private:
     u32 playingAtMs_ = 0;
     bool notedPlaying_ = false;
     bool playing_ = false;
+    BesideList beside_;
+    bool besideOwed_ = false;  // it has changed since the last ping
     u32 stillPlayingAtMs_ = 0;
     u32 playtimeSeconds_ = 0;
     u16 lastCreditedS_ = 0;

@@ -24,6 +24,8 @@
 #include "core/play/player_profile.hpp"
 #include "core/util/types.hpp"
 
+#include <vector>
+
 namespace mc::play {
 
 // Room, not policy: how many there *are* is the port's to say.
@@ -57,6 +59,12 @@ public:
 
     // The user Player 1 always plays as, whichever controller is in the slot.
     void setPrimaryUser(const UserRef& user) { primary_ = user; }
+
+    // **The guests there are**, in the order a slot is given one for want of anybody
+    // chosen: the console's local profiles. A controller whose guest is not among them
+    // any more has nobody, or the next that is free. Until this is called there are
+    // Guest 1 and up, as many as anybody could need.
+    void setGuests(const std::vector<UserRef>& guests);
 
     // How many player slots there are now, 1 to `kMaxPlayers`. Fewer than
     // before: the controllers in the slots that went are unassigned, and go back
@@ -118,15 +126,16 @@ public:
 
     // Who plays on a controller where it is now: the primary user in slot 1, the
     // chosen one elsewhere, a guest for a player nobody was chosen for, and
-    // nobody (`None`) for an unassigned one.
+    // nobody (`None`) for an unassigned one, or when there are no more guests.
     UserRef userOf(int id) const;
     // Whether that was picked by somebody, rather than a guest for want of it.
     bool userChosen(int id) const { return connected(id) && pads_[id].chosen; }
     // A user chosen for a controller, which then carries it around.
     void chooseUser(int id, const UserRef& user);
-    // Whether somebody other than controller `id` is playing as `user`. **Not the one
-    // in slot 1**, which plays as the primary user: it keeps who it was for when it
-    // leaves that slot, but only until somebody else is given them.
+    // Whether `user` was chosen for a controller other than `id`. **Not the one in slot
+    // 1**, which plays as the primary user: it keeps who it was for when it leaves that
+    // slot, but only until somebody else is given them. Nor a guest a slot has for want
+    // of anybody: it goes to whoever picks it, and the slot gets another.
     bool taken(const UserRef& user, int id) const;
 
 private:
@@ -162,6 +171,7 @@ private:
     int* at(const PadPlace& place);
 
     UserRef primary_;
+    std::vector<UserRef> guests_;
     int playerCount_ = 1;
     int connectedCount_ = 0;
     Pad pads_[kMaxPads];

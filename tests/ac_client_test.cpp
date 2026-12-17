@@ -629,6 +629,44 @@ TEST(a_console_in_a_world_says_so_and_the_server_says_what_it_was_worth)
     CHECK_EQ(int(client.playtimeSeconds()), 123456);
 }
 
+// Somebody sits down beside the player: the server hears of it on the next frame and
+// with every ping after that, and the plain ping comes back when they have gone.
+TEST(a_console_in_split_screen_says_who_else_is_playing)
+{
+    FakeTransport transport;
+    Client client;
+    logIn(&client, &transport, test::kAcAuthOkUnlinked, sizeof(test::kAcAuthOkUnlinked), 0);
+    net::BesideList beside;
+    client.notePlaying(100, beside);
+    client.pump(100);
+    CHECK_SENT(transport, test::kAcStillPlaying);
+    const usize alone = transport.count();
+
+    beside.add("Guest 1", true);
+    beside.add("Anna", false);
+    client.notePlaying(200, beside);
+    client.pump(200);
+    CHECK_EQ(int(transport.count()), int(alone) + 1);
+    CHECK_SENT(transport, test::kAcStillPlayingWith);
+
+    // Once, and then on the cadence, which starts over from there.
+    for (u32 t = 300; t < 200 + kStillPlayingMs; t += 100) {
+        client.notePlaying(t, beside);
+        client.pump(t);
+    }
+    CHECK_EQ(int(transport.count()), int(alone) + 1);
+    client.notePlaying(200 + kStillPlayingMs, beside);
+    client.pump(200 + kStillPlayingMs);
+    CHECK_EQ(int(transport.count()), int(alone) + 2);
+    CHECK_SENT(transport, test::kAcStillPlayingWith);
+
+    beside.clear();
+    client.notePlaying(300 + kStillPlayingMs, beside);
+    client.pump(300 + kStillPlayingMs);
+    CHECK_EQ(int(transport.count()), int(alone) + 3);
+    CHECK_SENT(transport, test::kAcStillPlaying);
+}
+
 // **Leaving a world is the absence of a call, not a call.** Nothing has to
 // remember to say "stopped" down any of the paths out of a world, which is why
 // the signal is a heartbeat -- see `kPlayingGraceMs`.
