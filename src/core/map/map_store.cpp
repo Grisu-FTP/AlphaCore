@@ -38,10 +38,13 @@ void MapStore::setCapacity(int chunks)
 {
     entries_.clear();
     entries_.shrink_to_fit();
+    keys_.clear();
+    keys_.shrink_to_fit();
     if (chunks < 1) {
         chunks = 1;
     }
     entries_.reserve(usize(chunks));
+    keys_.reserve(usize(chunks));
     capacity_ = chunks;
 
     usize slots = 1;
@@ -66,8 +69,8 @@ int MapStore::slotOf(i32 chunkX, i32 chunkZ) const
         if (at < 0) {
             return -1;
         }
-        const Entry& entry = entries_[usize(at)];
-        if (entry.x == chunkX && entry.z == chunkZ) {
+        const Key& key = keys_[usize(at)];
+        if (key.x == chunkX && key.z == chunkZ) {
             return int(slot);
         }
         slot = (slot + 1) & mask;
@@ -115,7 +118,7 @@ void MapStore::touch(i32 chunkX, i32 chunkZ)
 {
     const int slot = slotOf(chunkX, chunkZ);
     if (slot >= 0) {
-        entries_[usize(index_[usize(slot)])].used = ++tick_;
+        keys_[usize(index_[usize(slot)])].used = ++tick_;
     }
 }
 
@@ -123,8 +126,8 @@ void MapStore::rebuildIndex()
 {
     std::memset(index_.data(), 0xFF, index_.size() * sizeof(i32));
     const usize mask = index_.size() - 1;
-    for (usize i = 0; i < entries_.size(); ++i) {
-        usize slot = usize(hashChunk(entries_[i].x, entries_[i].z)) & mask;
+    for (usize i = 0; i < keys_.size(); ++i) {
+        usize slot = usize(hashChunk(keys_[i].x, keys_[i].z)) & mask;
         while (index_[slot] >= 0) {
             slot = (slot + 1) & mask;
         }
@@ -155,8 +158,9 @@ bool MapStore::store(i32 chunkX, i32 chunkZ, const MapChunkSample& sample, u32 s
     // count the screen watches -- has any reason to move.
     const int slot = slotOf(chunkX, chunkZ);
     if (slot >= 0) {
-        Entry& entry = entries_[usize(index_[usize(slot)])];
-        entry.used = ++tick_;
+        const usize at = usize(index_[usize(slot)]);
+        Entry& entry = entries_[at];
+        keys_[at].used = ++tick_;
         entry.serial = serial;
         if (std::memcmp(&entry.sample, &sample, sizeof(MapChunkSample)) == 0) {
             return false;
@@ -179,9 +183,7 @@ bool MapStore::store(i32 chunkX, i32 chunkZ, const MapChunkSample& sample, u32 s
     if (entries_.size() < usize(capacity_)) {
         entries_.emplace_back();
         Entry& entry = entries_.back();
-        entry.x = chunkX;
-        entry.z = chunkZ;
-        entry.used = ++tick_;
+        keys_.push_back(Key{chunkX, chunkZ, ++tick_});
         entry.stamp = 0;
         entry.serial = serial;
         entry.sample = sample;
@@ -202,15 +204,13 @@ bool MapStore::store(i32 chunkX, i32 chunkZ, const MapChunkSample& sample, u32 s
     // because the list would be maintained on every touch -- once per visible
     // chunk per redraw -- to save a scan that happens once per sampled chunk.
     usize oldest = 0;
-    for (usize i = 1; i < entries_.size(); ++i) {
-        if (entries_[i].used < entries_[oldest].used) {
+    for (usize i = 1; i < keys_.size(); ++i) {
+        if (keys_[i].used < keys_[oldest].used) {
             oldest = i;
         }
     }
 
-    entries_[oldest].x = chunkX;
-    entries_[oldest].z = chunkZ;
-    entries_[oldest].used = ++tick_;
+    keys_[oldest] = Key{chunkX, chunkZ, ++tick_};
     entries_[oldest].stamp = 0;
     entries_[oldest].serial = serial;
     entries_[oldest].sample = sample;
@@ -230,6 +230,7 @@ void MapStore::invalidateSouthOf(i32 chunkX, i32 chunkZ)
 void MapStore::clear()
 {
     entries_.clear();
+    keys_.clear();
     if (!index_.empty()) {
         std::memset(index_.data(), 0xFF, index_.size() * sizeof(i32));
     }

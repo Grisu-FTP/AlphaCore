@@ -256,7 +256,7 @@ u8 HostPlay::addSeat(render::WorldStreamer& world, const std::string& name, cons
     // the length of a `pump`.
     render::WorldStreamer* const before = streamer_;
     streamer_ = &world;
-    server_.addPlayer(seat->playerId, name, seatIdentity("here", tag));
+    server_.addPlayer(seat->playerId, name, seatIdentity("here", tag), true);
     streamer_ = before;
     return seat->playerId;
 }

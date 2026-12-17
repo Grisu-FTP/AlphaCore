@@ -170,10 +170,16 @@ public:
     const Stats& stats() const { return stats_; }
 
 private:
-    struct Entry {
+    // **What a search reads, apart from what it finds.** An entry is a kilobyte and a
+    // half, so with the coordinates inside it every probe was a cache miss and every
+    // eviction one for each chunk held -- twice, for the scan and for the index. Here
+    // 2,048 of them are 24 KB in one piece.
+    struct Key {
         i32 x = 0;
         i32 z = 0;
-        u32 used = 0;   // the tick it was last stored or touched at
+        u32 used = 0;  // the tick it was last stored or touched at
+    };
+    struct Entry {
         u32 stamp = 0;  // what `patch` was drawn with; 0 is "not drawn"
         u32 serial = 0; // the caller's token for the world this was sampled from
         MapChunkSample sample;
@@ -198,6 +204,7 @@ private:
     int slotOf(i32 chunkX, i32 chunkZ) const;
     void rebuildIndex();
 
+    std::vector<Key> keys_;  // of `entries_`, one for one
     std::vector<Entry> entries_;
     std::vector<i32> index_;
 

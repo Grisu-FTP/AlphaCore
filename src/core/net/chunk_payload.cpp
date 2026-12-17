@@ -218,6 +218,40 @@ int applyMapChunk(const MapChunkRegion& region, ColumnLookup lookup, void* ctx,
     return written;
 }
 
+namespace {
+
+// A whole column's planes, at `out`: what `buildColumn` takes apart, put together the
+// same way, a run of sixteen at a time. The general walk asks the column for each of its
+// 130,000 values by itself, and this is on the main thread for every column anybody is
+// sent.
+void writeWholeColumn(const ChunkColumn& column, u8* out)
+{
+    constexpr int kRunBlocks = Section::kSize;
+    constexpr int kRuns = ChunkColumn::kArea;
+    u8* const planes[3] = {out + kColumnBlocks, out + kColumnBlocks * 3 / 2,
+                           out + kColumnBlocks * 2};
+    u8 scratch[Section::kVolume];
+    for (int sy = 0; sy < ChunkColumn::kSectionCount; ++sy) {
+        const Section& section = column.section(sy);
+        section.writeBlocks(scratch);
+        for (int run = 0; run < kRuns; ++run) {
+            std::memcpy(out + run * kHeight + sy * kRunBlocks, scratch + run * kRunBlocks,
+                        kRunBlocks);
+        }
+        const world::NibbleArray* const from[3] = {&section.data(), &section.blockLight(),
+                                                   &section.skyLight()};
+        for (int p = 0; p < 3; ++p) {
+            from[p]->writeTo(scratch);
+            for (int run = 0; run < kRuns; ++run) {
+                std::memcpy(planes[p] + run * (kHeight / 2) + sy * (kRunBlocks / 2),
+                            scratch + run * (kRunBlocks / 2), kRunBlocks / 2);
+            }
+        }
+    }
+}
+
+}  // namespace
+
 void serializeRegion(ConstColumnLookup lookup, void* ctx, i32 x, int y, i32 z, int sizeX,
                      int sizeY, int sizeZ, std::vector<u8>* out)
 {
@@ -229,6 +263,14 @@ void serializeRegion(ConstColumnLookup lookup, void* ctx, i32 x, int y, i32 z, i
         const ChunkColumn* column = lookup(ctx, span.chunkX, span.chunkZ);
         const int runBlocks = span.y1 - span.y0;
         const int runNibbles = runBlocks / 2;
+
+        constexpr usize kColumnBytes = kColumnBlocks * 5 / 2;
+        if (column != nullptr && span.x1 - span.x0 == 16 && span.z1 - span.z0 == 16
+            && runBlocks == kHeight && offset + kColumnBytes <= size) {
+            writeWholeColumn(*column, out->data() + offset);
+            offset += kColumnBytes;
+            return;
+        }
 
         for (int lx = span.x0; lx < span.x1; ++lx) {
             for (int lz = span.z0; lz < span.z1; ++lz) {

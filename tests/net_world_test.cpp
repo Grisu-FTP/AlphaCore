@@ -7,6 +7,7 @@
 #include "core/net/chunk_payload.hpp"
 #include "core/net/pending_edits.hpp"
 #include "core/net/server_list.hpp"
+#include "core/net/world_server.hpp"
 #include "core/world/chunk.hpp"
 
 #include <cstdio>
@@ -103,6 +104,70 @@ TEST(a_whole_column_survives_the_server_s_layout_and_a_deflate)
     // Everything at y >= 60 is air, so no column's height map may reach past it.
     CHECK(built->heightMap[0] <= 60);
     CHECK(built->heightMap[0] > 0);
+}
+
+// The quick way through a whole column is the long way round: every value where the
+// original's layout has it.
+TEST(a_whole_column_is_written_out_value_for_value)
+{
+    Columns source;
+    source.map[{-3, 7}] = patterned(-3, 7);
+    const ChunkColumn& column = *source.map[{-3, 7}];
+    std::vector<u8> raw;
+    serializeRegion(&Columns::findConst, &source, -48, 0, 112, 16, ChunkColumn::kHeight, 16,
+                    &raw);
+    constexpr usize kBlocks = usize(16 * 16 * ChunkColumn::kHeight);
+    CHECK_EQ(raw.size(), kBlocks * 5 / 2);
+    const auto nibble = [&raw](usize plane, usize at) {
+        const u8 both = raw[kBlocks + plane * kBlocks / 2 + at / 2];
+        return int(at % 2 == 0 ? both & 15 : both >> 4);
+    };
+    int wrong = 0;
+    for (int x = 0; x < 16; ++x) {
+        for (int z = 0; z < 16; ++z) {
+            for (int y = 0; y < ChunkColumn::kHeight; ++y) {
+                const usize at = usize((x * 16 + z) * ChunkColumn::kHeight + y);
+                wrong += raw[at] != u8(column.block(x, y, z)) ? 1 : 0;
+                wrong += nibble(0, at) != int(column.blockData(x, y, z)) ? 1 : 0;
+                wrong += nibble(1, at) != int(column.blockLight(x, y, z)) ? 1 : 0;
+                wrong += nibble(2, at) != int(column.skyLight(x, y, z)) ? 1 : 0;
+            }
+        }
+    }
+    CHECK_EQ(wrong, 0);
+}
+
+// Ground for somebody at the same console is wrapped and not deflated; whoever reads it
+// cannot tell.
+TEST(a_column_that_is_not_packed_reads_as_one_that_is)
+{
+    Columns source;
+    source.map[{-3, 7}] = patterned(-3, 7);
+    MapChunkRegion regions[2];
+    usize sizes[2] = {};
+    for (int pack = 0; pack < 2; ++pack) {
+        std::vector<u8> raw;
+        serializeRegion(&Columns::findConst, &source, -48, 0, 112, 16, ChunkColumn::kHeight, 16,
+                        &raw);
+        ColumnOven oven;  // not started: it works where it is asked
+        CHECK(oven.offer(2, -3, 7, &raw, pack == 1));
+        u8 player = 0;
+        i32 x = 0, z = 0;
+        std::vector<u8> encoded;
+        CHECK(oven.take(&player, &x, &z, &encoded));
+        CHECK_EQ(x, i32(-3));
+        Packet packet;
+        usize consumed = 0;
+        CHECK(parsePacket(encoded.data(), encoded.size(), &packet, &consumed) == ParseResult::Ok);
+        CHECK_EQ(consumed, encoded.size());
+        CHECK(inflateMapChunk(packet, &regions[pack]));
+        sizes[pack] = encoded.size();
+    }
+    CHECK(sizes[0] > sizes[1]);
+    CHECK(regions[0].data == regions[1].data);
+    const std::unique_ptr<ChunkColumn> built = buildColumn(regions[0]);
+    CHECK(built != nullptr);
+    CHECK(sameColumn(*built, *source.map[{-3, 7}]));
 }
 
 TEST(a_region_with_an_odd_height_across_a_chunk_border_lands_where_the_server_took_it)

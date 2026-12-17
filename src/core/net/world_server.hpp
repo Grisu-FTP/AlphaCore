@@ -243,8 +243,9 @@ public:
     bool threaded() const { return running_; }
 
     // Hands over one column's raw planes, which are taken from `raw`. False
-    // when both slots are busy, and then `raw` is untouched.
-    bool offer(u8 playerId, i32 chunkX, i32 chunkZ, std::vector<u8>* raw);
+    // when both slots are busy, and then `raw` is untouched. `pack` false wraps them
+    // as they are instead of deflating them: the same stream to whoever reads it.
+    bool offer(u8 playerId, i32 chunkX, i32 chunkZ, std::vector<u8>* raw, bool pack = true);
 
     // A finished Map Chunk, encoded. False when nothing is ready.
     bool take(u8* playerId, i32* chunkX, i32* chunkZ, std::vector<u8>* encoded);
@@ -260,6 +261,7 @@ private:
         u8 playerId = 0;
         i32 chunkX = 0;
         i32 chunkZ = 0;
+        bool pack = true;
         std::vector<u8> raw;
         std::vector<u8> encoded;
     };
@@ -353,7 +355,12 @@ public:
     //
     // `who` is what the server said about them, and decides which save they
     // play: see core/net/guest_saves.hpp.
-    void addPlayer(u8 playerId, const std::string& name, const GuestIdentity& who = {});
+    //
+    // `sameConsole` is an extra player of this console's own split screen. Their bytes
+    // cross memory and no radio, so ground is not deflated for them only to be
+    // inflated again a moment later, and what they are owed goes over in one piece.
+    void addPlayer(u8 playerId, const std::string& name, const GuestIdentity& who = {},
+                   bool sameConsole = false);
     void removePlayer(u8 playerId);
 
     // `viewer` is 0 to `kMaxViewers` - 1. Joins at the next `pump` that knows
@@ -560,6 +567,9 @@ private:
         // ends the connection ("Bad packet id"), so nothing of ours is sent to
         // a guest until it has said so.
         bool extended = false;
+
+        // See `addPlayer`.
+        bool sameConsole = false;
 
         // Positions were withheld while this guest's outbox was backed up, and
         // the current ones are owed. See `broadcastMove`.

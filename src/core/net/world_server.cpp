@@ -179,7 +179,7 @@ void ColumnOven::bake(Job& job)
     // uses --
     // and what a console with a frame to hold wants even more than it does.
     if (zip::compress(ConstByteSpan(job.raw.data(), job.raw.size()), packet.bytes,
-                      zip::Wrapper::Zlib, 1)) {
+                      zip::Wrapper::Zlib, job.pack ? 1 : 0)) {
         encodePacket(packet, &job.encoded);
     }
     job.raw.clear();
@@ -221,7 +221,7 @@ void ColumnOven::run()
     }
 }
 
-bool ColumnOven::offer(u8 playerId, i32 chunkX, i32 chunkZ, std::vector<u8>* raw)
+bool ColumnOven::offer(u8 playerId, i32 chunkX, i32 chunkZ, std::vector<u8>* raw, bool pack)
 {
     int index = -1;
     {
@@ -238,6 +238,7 @@ bool ColumnOven::offer(u8 playerId, i32 chunkX, i32 chunkZ, std::vector<u8>* raw
         jobs_[index].playerId = playerId;
         jobs_[index].chunkX = chunkX;
         jobs_[index].chunkZ = chunkZ;
+        jobs_[index].pack = pack;
         jobs_[index].raw.swap(*raw);
         jobs_[index].slot = running_ ? Slot::Waiting : Slot::Baking;
     }
@@ -434,7 +435,8 @@ u8 WorldServer::playerOnSaveOf(const GuestIdentity& who) const
     return 0;
 }
 
-void WorldServer::addPlayer(u8 playerId, const std::string& name, const GuestIdentity& who)
+void WorldServer::addPlayer(u8 playerId, const std::string& name, const GuestIdentity& who,
+                            bool sameConsole)
 {
     if (world_ == nullptr || find(playerId) != nullptr) {
         return;
@@ -447,6 +449,7 @@ void WorldServer::addPlayer(u8 playerId, const std::string& name, const GuestIde
         player = Player{};
         player.used = true;
         player.id = playerId;
+        player.sameConsole = sameConsole;
         // The session's own player id, which is what makes the colour on the
         // nametag and the colour on the map agree across consoles that have
         // never exchanged one. Guests are numbered from `kHostPlayerId + 1`,
@@ -707,7 +710,8 @@ void WorldServer::flush(Player& player)
 {
     usize offset = 0;
     while (offset < player.outbox.size()) {
-        const usize take = std::min(kChunkBytes, player.outbox.size() - offset);
+        const usize left = player.outbox.size() - offset;
+        const usize take = player.sameConsole ? left : std::min(kChunkBytes, left);
         if (!send_(ctx_, player.id, player.outbox.data() + offset, take)) {
             break;  // the link is full; the rest waits for the next frame
         }
@@ -939,7 +943,7 @@ void WorldServer::streamColumns()
             scratch_.clear();
             serializeRegion(&lookupColumn, world_, owed.chunkX * 16, 0, owed.chunkZ * 16, 16,
                             world::ChunkColumn::kHeight, 16, &scratch_);
-            if (!oven_.offer(player.id, owed.chunkX, owed.chunkZ, &scratch_)) {
+            if (!oven_.offer(player.id, owed.chunkX, owed.chunkZ, &scratch_, !player.sameConsole)) {
                 break;  // the oven is full; everything is still owed
             }
             player.owed.erase(player.owed.begin() + std::ptrdiff_t(scan));

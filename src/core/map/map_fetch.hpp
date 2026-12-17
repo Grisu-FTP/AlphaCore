@@ -55,7 +55,9 @@ private:
     // The window was looked through and nothing was missing.
     bool settled_ = false;
     u32 settledMs_ = 0;
-    MapWindow settledAt_;
+    // ...the chunks it showed, that is: a window moves a block at a time, and asks for
+    // nothing new until it has moved a chunk.
+    ChunkAt settledMin_, settledMax_;
 };
 
 }  // namespace mc::map

@@ -22,12 +22,6 @@ i64 keyOf(i32 x, i32 z)
     return i64(u64(u32(x)) << 32 | u32(z));
 }
 
-bool sameWindow(const MapWindow& a, const MapWindow& b)
-{
-    return a.originBlockX == b.originBlockX && a.originBlockZ == b.originBlockZ
-           && a.width == b.width && a.height == b.height && a.zoom == b.zoom;
-}
-
 }  // namespace
 
 MapFetch::MapFetch()
@@ -112,7 +106,8 @@ int MapFetch::pick(const MapWindow& window, const MapStore& store,
     }
     // In batches: the walk below is over the whole window.
     if (askedCount_ > kOutstanding / 2
-        || (settled_ && sameWindow(window, settledAt_)
+        || (settled_ && settledMin_.x == minX && settledMin_.z == minZ && settledMax_.x == maxX
+            && settledMax_.z == maxZ
             && u32(nowMs - settledMs_) < kLookAgainMs)) {
         return 0;
     }
@@ -137,7 +132,8 @@ int MapFetch::pick(const MapWindow& window, const MapStore& store,
     }
     settled_ = count == 0;
     settledMs_ = nowMs;
-    settledAt_ = window;
+    settledMin_ = {minX, minZ};
+    settledMax_ = {maxX, maxZ};
     return count;
 }
 
