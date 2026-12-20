@@ -180,7 +180,31 @@ bool rightClick(tick::TickWorld& world, ItemId held, const entity::RayHit& hit,
 struct ItemUse {
     bool changed = false;
     ItemId becomes = 0;
+    // **The cell a bucket filled from or poured into**, when it did either --
+    // what a guest hands its host so the host's world changes too. See
+    // `bucketAt`.
+    bool atCell = false;
+    i32 cellX = 0;
+    int cellY = 0;
+    i32 cellZ = 0;
 };
+
+// **Five, and the crosshair's is four.** `ItemBucket.onItemRightClick` builds
+// its own ray and the literal in it is `5.0D` -- it does not ask the controller
+// for a reach at all, so a bucket genuinely fills and pours a block further
+// than a block can be broken. See core/entity/ray_trace.hpp for why 4.0 is the
+// number everywhere else.
+inline constexpr double kBucketReach = 5.0;
+
+// **A bucket's fill or pour at a cell somebody's ray already found**: the
+// world half of `ItemBucket.onItemRightClick`, with the ray left out. It is how
+// a host makes a guest's bucket real -- a guest's world is a copy, and a fill
+// or a pour made only there came back as soon as the host's next word about
+// the cell arrived, while the bucket stayed changed. The tests are
+// `useItem`'s own: a source of a fluid some bucket holds for an empty one, a
+// cell that is empty or not solid for a full one. Milk and anything that is
+// not a bucket do nothing. True when the world changed.
+bool bucketAt(tick::TickWorld& world, ItemId held, i32 x, int y, i32 z);
 
 // `random.bow` at `ItemBow`'s pitch, which `useItem` plays for a shot it fires.
 // Public for the two shots it does not fire: a guest's, which the host fires

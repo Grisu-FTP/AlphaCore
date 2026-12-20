@@ -244,9 +244,13 @@ struct MobSpawnerCounters {
 // same difficulty and seed. Returns how many mobs were placed.
 //
 // `counters` may be null, which costs one predictable branch per counted event.
+//
+// **`spawns` false is a guest's copy of the world**: the cage still spins and
+// smokes, and a delay that runs out is drawn again rather than spent, because
+// the mob is the host's to make and the packets bring it.
 int tickMobSpawners(MobSpawnerStore& store, tick::TickWorld& world, MobSystem& mobs,
                     JavaRandom& rand, const SpawnContext& context,
-                    MobSpawnerCounters* counters = nullptr);
+                    MobSpawnerCounters* counters = nullptr, bool spawns = true);
 
 // `ew`'s name table, backwards, over the nine this build has. False for a name
 // that is in `ew` but is not an `EntityLiving` we model -- `"Giant"`, `"Item"`,

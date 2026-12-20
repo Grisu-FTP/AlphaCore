@@ -253,10 +253,25 @@ void NetPlay::apply(const net::Packet& p, render::WorldStreamer& world,
 
     case net::packet::AddToInventory:
         // a method of another original class: a pickup the server has already taken off the ground.
+        //
+        // **What does not fit is kept to be thrown**, not dropped on the floor of
+        // this function: the host takes only what its copy of the pack says
+        // fits, but that copy can be a second behind -- a stack crafted or taken
+        // out of a chest since the last report -- and the remainder would
+        // otherwise be in nobody's world. The caller decides (see `takeOverflow`).
         if (p.integer(0) >= 0) {
-            player.editableInventory().addStack(item::ItemId(p.integer(0)), int(p.integer(1)),
-                                              i16(p.integer(2)));
+            const item::ItemId kind = item::ItemId(p.integer(0));
+            const i16 damage = i16(p.integer(2));
+            const int left =
+                player.editableInventory().addStack(kind, int(p.integer(1)), damage);
             player.noteInventoryEdited();
+            if (left > 0) {
+                item::ItemStack spill;
+                spill.id = i16(kind);
+                spill.count = i8(left);
+                spill.damage = damage;
+                overflow_.push_back(spill);
+            }
         }
         break;
 
@@ -499,7 +514,7 @@ void NetPlay::ride(i32 vehicleEntityId, int heldItem)
     session_.send(net::makeUseEntity(entityId_, vehicleEntityId, false));
 }
 
-void NetPlay::placeBoat(int heldItem, i32 x, int y, i32 z)
+void NetPlay::placeOnCell(int heldItem, i32 x, int y, i32 z)
 {
     if (!extensions_) {
         return;

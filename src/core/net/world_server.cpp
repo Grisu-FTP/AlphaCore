@@ -765,8 +765,10 @@ void WorldServer::login(Player& player)
     const GuestSave* saved = player.viewer ? nullptr : guestSaves_.find(player.saveKey);
     if (saved != nullptr) {
         if (saved->haveInventory) {
-            write(player, makeInventory(kInventoryMain, saved->main.data(),
-                                        int(saved->main.size())));
+            const Packet main =
+                makeInventory(kInventoryMain, saved->main.data(), int(saved->main.size()));
+            write(player, main);
+            applyInventory(main, &player.pack);
             if (!saved->crafting.empty()) {
                 write(player, makeInventory(kInventoryCrafting, saved->crafting.data(),
                                             int(saved->crafting.size())));
@@ -1583,11 +1585,16 @@ void WorldServer::collectArrowsFor(Player& player, entity::ArrowSystem& arrows)
             || !arrow.box.intersects(reach)) {
             continue;
         }
-        // Everybody sees it go; the one who fired it gets it back. The host
-        // cannot see into the guest's pack, so "does it fit" is theirs --
-        // as it is for an item, see `collectFor`. An arrow is announced within
-        // a frame of being loosed and cannot be collected for seven ticks after
-        // it lands, so it always has its id by now; named here regardless.
+        // Everybody sees it go; the one who fired it gets it back -- when it
+        // fits, which is asked of the host's copy of their pack as an item's
+        // is (`collectFor`), and is not asked in Creative. An arrow is
+        // announced within a frame of being loosed and cannot be collected for
+        // seven ticks after it lands, so it always has its id by now; named
+        // here regardless.
+        if (!world_->creative()
+            && player.pack.addStack(item::ItemId(mcver::Item::Arrow), 1, 0) != 0) {
+            continue;
+        }
         announceArrow(arrow);
         const i32 arrowId = arrow.entityId;
         packet_.reset(packet::Collect);
@@ -2133,6 +2140,26 @@ void WorldServer::rideRequest(Player& player, i32 vehicle)
                 releaseVehiclesOf(player);
                 carts->driveElsewhere(vehicle, player.entityId);
             }
+            return;
+        }
+    }
+    // **A saddle on the host's pig**, which is `ItemSaddle`'s use on an entity
+    // and the one right click on an animal that changes it for everybody. The
+    // guest's console has saddled its own copy and spent the saddle; this puts
+    // it on the pig that is real, and `syncMobs` tells everyone. Mounting a
+    // saddled pig is not here: whoever rides a pig rides their own copy of it.
+    if (entity::MobSystem* mobs = world_->mobs()) {
+        for (int i = 0; i < mobs->count(); ++i) {
+            entity::Mob& mob = mobs->at(i);
+            if (mob.entityId != vehicle || !mob.alive) {
+                continue;
+            }
+            if (mob.type == entity::MobType::Pig && !mob.flag && mob.health > 0
+                && player.heldItem == i16(mcver::Item::Saddle)
+                && inReach(mob.body.x, mob.body.y, mob.body.z)) {
+                mob.flag = true;
+            }
+            return;
         }
     }
 }
@@ -2328,46 +2355,85 @@ void WorldServer::closeTile(Player& player)
     Player::Watch& watch = player.watch;
     for (int i = 0; i < watch.parts; ++i) {
         watch.last[i].clear();
+        for (std::vector<u8>& was : watch.older[i]) {
+            was.clear();
+        }
     }
     watch.parts = 0;
+}
+
+void WorldServer::rememberTile(Player::Watch& watch, int part, const std::vector<u8>& encoded)
+{
+    for (int k = Player::kTileHistory - 1; k > 0; --k) {
+        watch.older[part][k].swap(watch.older[part][k - 1]);
+    }
+    watch.older[part][0].swap(watch.last[part]);
+    watch.last[part] = encoded;
 }
 
 void WorldServer::acceptTile(Player& player, const TileSnapshot& snapshot)
 {
     Player::Watch& watch = player.watch;
-    // **A chest cart the guest has open**, by its entity id.
-    if (snapshot.y == kCartTileY) {
-        entity::MinecartSystem* carts = world_->minecarts();
-        for (int i = 0; carts != nullptr && i < watch.parts; ++i) {
-            if (watch.y[i] != kCartTileY || watch.x[i] != snapshot.x) {
-                continue;
-            }
-            if (writeCart(*carts, snapshot)) {
-                TileSnapshot now;
-                if (readCart(*carts, snapshot.x, &now)) {
-                    encodeTile(now, &watch.last[i]);
-                }
-            }
-            return;
-        }
-        return;
-    }
     tick::TickWorld* world = world_->tickWorld();
-    if (world == nullptr) {
+    entity::MinecartSystem* carts = world_->minecarts();
+    const bool cart = snapshot.y == kCartTileY;
+    if (cart ? carts == nullptr : world == nullptr) {
         return;
     }
     for (int i = 0; i < watch.parts; ++i) {
-        if (watch.x[i] != snapshot.x || watch.y[i] != snapshot.y || watch.z[i] != snapshot.z) {
+        if (watch.x[i] != snapshot.x || watch.y[i] != snapshot.y
+            || (!cart && watch.z[i] != snapshot.z)) {
             continue;
         }
-        // **Only a tile the guest has open**, and only its slots: a furnace's
-        // burn and cook belong to this world's own tick.
-        if (!writeTile(*world, snapshot, false)) {
+        // **Only a tile the guest has open** -- a chest cart by its entity id
+        // -- and only its slots: a furnace's burn and cook belong to this
+        // world's own tick.
+        TileSnapshot now;
+        const bool read = cart ? readCart(*carts, snapshot.x, &now)
+                               : readTile(*world, snapshot.x, snapshot.y, snapshot.z, &now);
+        if (!read) {
             return;
         }
-        TileSnapshot now;
-        if (readTile(*world, snapshot.x, snapshot.y, snapshot.z, &now)) {
-            encodeTile(now, &watch.last[i]);
+        // **What their click changed, laid on what is there now**, rather than
+        // their whole screen over everybody else's. See `net::mergeTile`.
+        TileSnapshot* bases = tileBases_;
+        int baseCount = 0;
+        if (decodeTile(watch.last[i].data(), watch.last[i].size(), &bases[baseCount])) {
+            ++baseCount;
+        }
+        for (const std::vector<u8>& was : watch.older[i]) {
+            if (decodeTile(was.data(), was.size(), &bases[baseCount])) {
+                ++baseCount;
+            }
+        }
+        mergeTile(bases, baseCount, snapshot, &now);
+        now.x = snapshot.x;
+        now.y = snapshot.y;
+        now.z = snapshot.z;
+        if (!(cart ? writeCart(*carts, now) : writeTile(*world, now, false))) {
+            return;
+        }
+        // Their screen shows what they sent. If the merge made something else
+        // of it, they are owed the difference **now**, and so is everybody
+        // else with it open -- a tenth of a second of somebody else's stale
+        // screen is how two people came to take the same stack.
+        std::vector<u8> theirs;
+        encodeTile(snapshot, &theirs);
+        rememberTile(watch, i, theirs);
+        if (!sameTile(now, snapshot, false)) {
+            player.lastTileMs = 0;
+        }
+        for (int p = 1; p < kMaxPlayers; ++p) {
+            Player& other = players_[p];
+            if (&other == &player || !other.used) {
+                continue;
+            }
+            for (int k = 0; k < other.watch.parts; ++k) {
+                if (other.watch.x[k] == watch.x[i] && other.watch.y[k] == watch.y[i]
+                    && other.watch.z[k] == watch.z[i]) {
+                    other.lastTileMs = 0;
+                }
+            }
         }
         return;
     }
@@ -2409,7 +2475,7 @@ void WorldServer::syncTiles(i64 nowMillis)
             if (encoded == watch.last[i]) {
                 continue;
             }
-            watch.last[i] = encoded;
+            rememberTile(watch, i, encoded);
             write(player, makeTileSync(snapshot));
         }
     }
@@ -2431,7 +2497,7 @@ void WorldServer::collectFor(Player& player, entity::ItemEntitySystem& items)
     reach.maxZ = player.z + 0.3 + 1.0;
 
     for (int i = items.count() - 1; i >= 0; --i) {
-        const entity::ItemEntity& item = items[i];
+        entity::ItemEntity& item = *items.at(i);
         // A stack already flying to somebody (the host's own pickup) is taken.
         if (item.entityId == 0 || item.pickupDelay > 0 || item.count <= 0 || item.collecting()) {
             continue;
@@ -2451,17 +2517,37 @@ void WorldServer::collectFor(Player& player, entity::ItemEntitySystem& items)
         const int count = item.count;
         const i16 damage = item.damage;
 
-        packet_.reset(packet::Collect);
-        packet_.pushInt(itemId);
-        packet_.pushInt(player.entityId);
-        broadcast(packet_, 0);
+        // **Only what fits**, which is `EntityItem.onCollideWithPlayer` asking
+        // `addItemStackToInventory`: a full pack leaves the stack where it lies,
+        // and a nearly full one takes what it has room for and leaves the rest,
+        // smaller. **Creative takes it all** -- what does not fit is gone, as in
+        // every later Creative.
+        int taken = count;
+        if (!world_->creative()) {
+            taken = count - player.pack.addStack(kind, count, damage);
+            if (taken <= 0) {
+                continue;
+            }
+        }
+        const bool whole = taken == count;
+
+        if (whole) {
+            packet_.reset(packet::Collect);
+            packet_.pushInt(itemId);
+            packet_.pushInt(player.entityId);
+            broadcast(packet_, 0);
+        }
 
         packet_.reset(packet::AddToInventory);
         packet_.pushInt(i64(kind));
-        packet_.pushInt(count);
+        packet_.pushInt(taken);
         packet_.pushInt(damage);
         write(player, packet_);
 
+        if (!whole) {
+            item.count = count - taken;
+            continue;
+        }
         items.removeById(itemId);
         for (usize k = 0; k < knownItems_.size(); ++k) {
             if (knownItems_[k].entityId == itemId) {
@@ -2482,9 +2568,12 @@ void WorldServer::syncItems(i64 nowMillis)
 
     // Pick up for the guests first, so a stack taken this frame is never also
     // announced as having moved.
+    // **Not while they lie dead**, which is `syncArrows`' rule too: a dead
+    // player's pack has just gone onto the ground around them, and picking it
+    // straight back up made dying cost nothing.
     for (int i = 1; i < kMaxPlayers; ++i) {
         Player& player = players_[i];
-        if (player.used && player.loggedIn && player.placed) {
+        if (player.used && player.loggedIn && player.placed && !player.dead) {
             collectFor(player, *items);
         }
     }
@@ -2813,6 +2902,8 @@ void WorldServer::onPacket(Player& player, const Packet& p)
             announce(makeWorn(player.entityId, player.worn), player.id);
         }
 
+        // Their own word about their pack replaces the host's guess at it.
+        applyInventory(p, &player.pack);
         if (type == kInventoryMain) {
             guestSaves_.rememberMain(player.saveKey, player.name, p.stacks);
         } else if (type == kInventoryArmour) {

@@ -253,6 +253,11 @@ bool isUseItem(const Packet& place);
 // with liquids on, so the cell is the one the guest's ray found, and the host
 // puts its boat there. Sent only to a host that shares its vehicles. See
 // `HostPlay::placeBlock`.
+//
+// **A bucket says the same thing**, holding the bucket as it was before the
+// click: the cell it filled from or poured into, for the host to fill or pour
+// too. A host from before that tries it as a boat, finds no boat, and does
+// nothing -- which is what it did with a bucket anyway.
 inline constexpr int kPlaceOnCell = kUseItemFace;
 
 // **The object type an arrow is announced under**, in a Vehicle Spawn from a

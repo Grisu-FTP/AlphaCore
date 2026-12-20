@@ -324,6 +324,11 @@ public:
         void (*arrowStruck)(void* ctx, i32 victim, entity::Arrow& arrow) = nullptr;
         void (*mobStruck)(void* ctx, i32 victim, i32 mobEntityId) = nullptr;
         void* ctx = nullptr;
+        // **Whether a monster may hunt them**, which is the world's gamemode
+        // and so the same for every guest: a Creative world's guests are as
+        // invisible to the AI's target search as its host. See
+        // `entity::MobPlayer::targetable`.
+        bool targetable = true;
     };
     void setGuests(const Guests& guests)
     {

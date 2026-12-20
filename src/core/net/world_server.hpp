@@ -114,6 +114,11 @@ public:
     // current with a Holding Change ahead of every dig and every place.
     virtual void breakBlock(i32 x, int y, i32 z, int heldItem) = 0;
 
+    // **The world is in Creative**, which is everybody's gamemode. A guest's
+    // pickup then takes the whole stack whether or not it fits, as every later
+    // Creative does: what the pack has no room for is gone.
+    virtual bool creative() const { return false; }
+
     // **A guest's right click on a face**, with everything `item::rightClick`
     // needs that only the guest knows: what they are standing in, so a block
     // cannot be placed inside them, and which way they face, so a stair or a
@@ -555,6 +560,13 @@ private:
         bool dead = false;
         // What they have on, boots first, kept for the same reason.
         WireStack worn[kWireArmourSlots];
+        // **What their pack can still take**, as well as the host can know it:
+        // the main inventory they last reported (or were sent at login) and
+        // every pickup handed to them since. a1.1.2's server asks its own copy
+        // of the client's inventory the same question; without one, a stack
+        // that did not fit was taken off the ground and never arrived. See
+        // `collectFor`.
+        item::Inventory pack;
 
         // **Their skin**, a sanitised page or empty for none, kept so a console
         // that joins later is sent it. A guest's is taken once per connection:
@@ -617,12 +629,18 @@ private:
         // screen is on (a double chest is two), and what each looked like when
         // the guest last had it, so only a change is sent and a guest's own
         // click is never echoed back to it.
+        //
+        // **And what it looked like before that**, newest first: a guest's
+        // click can be on a screen one or two updates behind, and the merge
+        // needs the screen the click was made on. See `net::mergeTile`.
+        static constexpr int kTileHistory = 3;
         struct Watch {
             int parts = 0;
             i32 x[tick::kMaxChestParts] = {};
             int y[tick::kMaxChestParts] = {};
             i32 z[tick::kMaxChestParts] = {};
             std::vector<u8> last[tick::kMaxChestParts];
+            std::vector<u8> older[tick::kMaxChestParts][kTileHistory];
         };
         Watch watch;
         i64 lastTileMs = 0;
@@ -724,6 +742,9 @@ private:
     // A chest cart, which a guest names by entity id -- see `kCartTileY`.
     void openCart(Player& player, i32 entityId);
     void closeTile(Player& player);
+    // `watch.last[part]` becomes `encoded`, and what it was goes to the front
+    // of `watch.older[part]`.
+    static void rememberTile(Player::Watch& watch, int part, const std::vector<u8>& encoded);
     void syncTiles(i64 nowMillis);
     // A guest's own page, attributed to them; see `packet::PlayerSkin`.
     void acceptSkin(Player& player, const Packet& packet);
@@ -763,6 +784,9 @@ private:
     std::vector<DirtyColumn> dirty_;
     std::vector<u8> scratch_;   // serializeRegion's output, reused
     Packet packet_;             // the packet being built, reused
+    // The screens a guest's chest click may have been made on, decoded for
+    // `acceptTile` -- here rather than on its frame, which they would nearly fill.
+    TileSnapshot tileBases_[1 + Player::kTileHistory];
 
     // One item the guests have been told about, and where they were last told
     // it was. Small: the pool starts at 64 and a1.1.2 never has many more.

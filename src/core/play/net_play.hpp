@@ -98,8 +98,11 @@ public:
     bool takeBlast(net::IncomingBlast* out) { return entities_.takeBlast(out); }
 
     // **A boat this console's player put down, for the host to put down
-    // instead** -- the cell its ray found. See `net::kPlaceOnCell`.
-    void placeBoat(int heldItem, i32 x, int y, i32 z);
+    // instead** -- the cell its ray found -- **or a bucket it filled or poured
+    // there**, for the host to fill or pour too. `heldItem` is what was in the
+    // hand before the click: the boat, or the bucket as it was. See
+    // `net::kPlaceOnCell`.
+    void placeOnCell(int heldItem, i32 x, int y, i32 z);
 
     // **A bow drawn on a guest is the host's to fire**: this end sends where
     // the player is and which way they face, then the use, and the host looses
@@ -171,6 +174,19 @@ public:
     // Nothing until the server has placed them, whose pack is still to come.
     void reportInventory(const item::Inventory& inventory);
 
+    // **A pickup the pack had no room for after all**, one stack per call, for
+    // the caller to throw back on the ground -- or, in Creative, to let go, as
+    // a full Creative pack does. False when there is none.
+    bool takeOverflow(item::ItemStack* out)
+    {
+        if (overflow_.empty()) {
+            return false;
+        }
+        *out = overflow_.back();
+        overflow_.pop_back();
+        return true;
+    }
+
     // Sends every item the player threw this frame to the server and lets it
     // go, which is what a method of another original class does: a multiplayer client never keeps a
     // thrown item for itself, the server's own spawn brings it back.
@@ -217,6 +233,8 @@ private:
     net::PacketChannel::Event event_;
     net::RemoteEntities entities_;
     net::IncomingHit hit_;
+    // See `takeOverflow`. Empty unless the host's copy of the pack was behind.
+    std::vector<item::ItemStack> overflow_;
 
     // What the host last said about each part of the open container, encoded,
     // so a click is the only thing that reads as an edit. See `sendTileEdits`.

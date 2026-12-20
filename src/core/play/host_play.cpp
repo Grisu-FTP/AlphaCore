@@ -932,8 +932,15 @@ void HostPlay::breakBlock(i32 x, int y, i32 z, int heldItem)
     // belong to the host and are streamed back -- so a break that dropped
     // nothing here dropped nothing anywhere. See
     // `item::harvestBlockFor`.
-    streamer_->harvestBlock(*chunks_, x, y, z, item::ItemId(heldItem),
-                            effects_ != nullptr ? *effects_ : item::Effects{});
+    //
+    // **Except in Creative**, where the host's own break drops nothing either
+    // (`WorldStreamer::breakBlock`), and the gamemode is the world's.
+    const item::Effects fx = effects_ != nullptr ? *effects_ : item::Effects{};
+    if (creative()) {
+        streamer_->breakBlock(*chunks_, x, y, z, fx);
+        return;
+    }
+    streamer_->harvestBlock(*chunks_, x, y, z, item::ItemId(heldItem), fx);
 }
 
 void HostPlay::placeBlock(const PlaceRequest& request)
@@ -942,7 +949,12 @@ void HostPlay::placeBlock(const PlaceRequest& request)
         return;
     }
     if (request.face == net::kPlaceOnCell) {
-        placeBoat(request);
+        if (request.item > 0 && request.item < mcver::kItemTableSize
+            && item::def(item::ItemId(request.item)).bucket != item::ItemDef::kNotABucket) {
+            placeBucket(request);
+        } else {
+            placeBoat(request);
+        }
         return;
     }
     if (request.face < 0 || request.face >= mesh::kFaceCount) {
@@ -1059,6 +1071,27 @@ void HostPlay::placeBoat(const PlaceRequest& request)
         return;
     }
     boats->place(*world, request.x, request.y, request.z);
+}
+
+// **A guest's bucket, on the cell its ray found**, which is how a fill or a
+// pour reaches this world at all: `ItemBucket.onItemRightClick` is an item's
+// right click and never a placement, so a1.1.2's server never hears of one, and
+// between two of these consoles the guest's water came back -- or its poured
+// water went -- the moment this world's word about the cell arrived. The guest
+// has already changed its bucket; this changes the world to match. Within the
+// bucket's reach of where the guest stands, plus the slack of a pose three
+// ticks old, and only where the bucket's own rules allow (`item::bucketAt`).
+void HostPlay::placeBucket(const PlaceRequest& request)
+{
+    const double dx = double(request.x) + 0.5 - request.playerX;
+    const double dy = double(request.y) + 0.5 - (request.playerFeetY + 1.62);
+    const double dz = double(request.z) + 0.5 - request.playerZ;
+    constexpr double kReach = item::kBucketReach + 2.0;
+    if (dx * dx + dy * dy + dz * dz > kReach * kReach) {
+        return;
+    }
+    streamer_->useBucketAt(*chunks_, item::ItemId(request.item), request.x, request.y,
+                           request.z);
 }
 
 void HostPlay::spawnItem(double x, double y, double z, item::ItemId id, int count, double mx,

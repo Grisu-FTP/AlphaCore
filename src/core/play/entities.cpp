@@ -398,6 +398,7 @@ void Entities::tick(tick::TickWorld& world, const Player& player, const Rules& r
         entity::MobPlayer& guest = guests[guestCount++];
         guest.present = true;
         guest.entityId = guests_.bodies[g].entityId;
+        guest.targetable = guests_.targetable;
         guest.x = (box.minX + box.maxX) * 0.5;
         guest.y = box.minY + double(entity::kEyeHeight);
         guest.z = (box.minZ + box.maxZ) * 0.5;
@@ -455,7 +456,13 @@ void Entities::tick(tick::TickWorld& world, const Player& player, const Rules& r
     // walks every tile entity and calls a method of another original class; only `TileEntityFurnace` (furnace) and `TileEntityMobSpawner`
     // (mob spawner) override it, and the furnace is ticked by the world. The
     // draws come out of the *world's* random, not `spawnRand_`.
-    entity::tickMobSpawners(cages_, world, mobs_, world.random(), spawnAt, &cageCounters_);
+    //
+    // **A guest's cages spin and smoke and spawn nothing**, for the reason the
+    // spawners above do not run there: the host's cage makes the mob, and the
+    // packets bring it. A cage the guest's own copy grew made animals nobody
+    // else could see.
+    entity::tickMobSpawners(cages_, world, mobs_, world.random(), spawnAt, &cageCounters_,
+                            rules.spawnsLocally);
 
     // **A pig moves after its rider does**, unlike a boat or a cart: it ignores
     // the rider entirely, so it was ticked with the other animals above and the

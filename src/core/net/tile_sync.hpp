@@ -14,11 +14,19 @@
 // -- and sends the contents back after each click, which is how the host learns
 // what moved.
 //
-// **Whoever clicked is believed.** A guest's snapshot replaces the host's slots
-// outright. That is exact for one person at a chest; two people at once, or a
-// furnace finishing an item in the instant a guest takes the last one, can
-// lose a stack to whichever write came second. A furnace's own *progress*
-// (burn, cook) is the host's alone and a guest's copy of it is ignored.
+// **Only what the click changed is believed.** A guest's snapshot is compared
+// with what its screen showed when it clicked, and only the slots it changed
+// are written -- as a change in count where the slot has moved underneath
+// (`mergeTile`). A whole snapshot written outright let two people at one chest
+// undo each other: one took the diamonds, the other the iron a frame later, and
+// the second write put the diamonds back while the first still held them. A
+// furnace's own *progress* (burn, cook) is the host's alone and a guest's copy
+// of it is ignored.
+//
+// What is still not exact: two people taking **from the same slot** within the
+// time a click takes to reach the host. The host takes away what is there, and
+// the cursor of whoever was second holds the difference, which the host
+// cannot reach -- the guest's cursor is not on this wire.
 //
 // **Payload**, big-endian by explicit shifts, in `packet::TileSync`'s bytes:
 //
@@ -97,5 +105,23 @@ bool readTileSync(const Packet& packet, TileSnapshot* out);
 // Same contents, ignoring where they are and (unless `progress`) how far a
 // furnace has cooked -- what "did a click change anything" asks.
 bool sameTile(const TileSnapshot& a, const TileSnapshot& b, bool progress);
+
+// **A guest's click, applied to the contents as they are now.** `bases` are
+// what its screen may have shown when it clicked -- what it was last sent and
+// what it last sent, newest first -- and the one its snapshot differs from in
+// the fewest slots is taken to be it, the newest on a tie: a click changes one
+// slot. Each slot the guest changed is then written into `now`:
+//
+//   - as the guest has it, when `now` still holds what the guest saw;
+//   - as a change in count, when somebody else (or the furnace) moved the same
+//     slot meanwhile and both are the same item -- three taken from a stack
+//     that has since grown takes three, not all of it; the count stays within
+//     what is there and what a slot holds;
+//   - not at all, when the two changes cannot both be true.
+//
+// Slots the guest did not change keep whatever `now` has. With no base of the
+// same kind, the snapshot is taken whole, which is what was done before.
+void mergeTile(const TileSnapshot* bases, int baseCount, const TileSnapshot& theirs,
+               TileSnapshot* now);
 
 }  // namespace mc::net

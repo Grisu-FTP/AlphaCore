@@ -812,7 +812,7 @@ int ChunkEntities::claim(const EntityPools& pools, world::ChunkColumn& column)
 // The one definition of "an entity the chunks save": alive, not on its way into
 // an inventory, and not a guest's copy of the host's.
 template <class Fn>
-void ChunkEntities::forEachLocal(const EntityPools& pools, Fn&& fn)
+void ChunkEntities::forEachLocal(const EntityPools& pools, Fn&& fn, bool saving)
 {
     if (MobSystem* s = pools.mobs) {
         for (int i = 0; i < s->mobs_.size(); ++i) {
@@ -845,12 +845,16 @@ void ChunkEntities::forEachLocal(const EntityPools& pools, Fn&& fn)
     }
     if (BoatSystem* s = pools.boats) {
         for (int i = 0; i < s->boats_.size(); ++i) {
-            if (s->boats_[i].alive && !s->boats_[i].remote) fn(ChunkEntityKind::Boat, i);
+            const Boat& b = s->boats_[i];
+            if (b.alive && (!b.remote || (saving && !s->guest_))) fn(ChunkEntityKind::Boat, i);
         }
     }
     if (MinecartSystem* s = pools.minecarts) {
         for (int i = 0; i < s->carts_.size(); ++i) {
-            if (s->carts_[i].alive && !s->carts_[i].remote) fn(ChunkEntityKind::Minecart, i);
+            const Minecart& c = s->carts_[i];
+            if (c.alive && (!c.remote || (saving && !s->guest_))) {
+                fn(ChunkEntityKind::Minecart, i);
+            }
         }
     }
     if (FallingBlockSystem* s = pools.fallingBlocks) {
@@ -870,13 +874,20 @@ void ChunkEntities::forEachLocal(const EntityPools& pools, Fn&& fn)
 void ChunkEntities::index(const EntityPools& pools, std::vector<ChunkEntityRef>* out)
 {
     out->clear();
-    forEachLocal(pools, [&](ChunkEntityKind kind, int i) {
-        i32 cx = 0;
-        i32 cz = 0;
-        if (columnOf(pools, kind, i, &cx, &cz)) {
-            out->push_back(ChunkEntityRef{key(cx, cz), kind, i});
-        }
-    });
+    // **With the vehicles a guest is steering**: `index` is the save's walk,
+    // and a boat left out of it because somebody else was at the oars was gone
+    // from the world when the host closed it, or when the console stopped
+    // after an autosave made during the ride.
+    forEachLocal(
+        pools,
+        [&](ChunkEntityKind kind, int i) {
+            i32 cx = 0;
+            i32 cz = 0;
+            if (columnOf(pools, kind, i, &cx, &cz)) {
+                out->push_back(ChunkEntityRef{key(cx, cz), kind, i});
+            }
+        },
+        true);
     std::sort(out->begin(), out->end(), [](const ChunkEntityRef& a, const ChunkEntityRef& b) {
         if (a.column != b.column) return a.column < b.column;
         if (a.kind != b.kind) return a.kind < b.kind;

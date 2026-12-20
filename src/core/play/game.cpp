@@ -1339,7 +1339,7 @@ void Game::editBlocks(const GameInput& input, i64 nowTick)
     // `Entities::handOverPlacedVehicles`.
     if (net_ != nullptr && net_->vehiclesShared()) {
         entities_.handOverPlacedVehicles(
-            [&](i32 x, int y, i32 z) { net_->placeBoat(int(held), x, y, z); });
+            [&](i32 x, int y, i32 z) { net_->placeOnCell(int(held), x, y, z); });
     }
     // Either entry point may have been the one refused -- a cart or a sign goes
     // through the first, a boat or an arrow through the second -- and both have
@@ -1508,6 +1508,14 @@ bool Game::interactWithAimedEntity(item::ItemId held)
     if (answer.spentFuel && !creative_) {
         spendHeld(1);
     }
+    // **A guest's saddle goes on the host's pig**, which is the one that is
+    // real: on this copy alone it was a saddle spent for a pig nobody else saw
+    // saddled. Asked the way a boat is climbed into (`NetPlay::ride`), with the
+    // saddle still the held item; the host checks it is a bare pig in reach.
+    if (net_ != nullptr && aimEntity_.kind == item::EntityTarget::Kind::Mob
+        && held == item::ItemId(mcver::Item::Saddle) && answer.becomes == 0) {
+        net_->ride(entities_.mobs()[aimEntity_.index].entityId, int(held));
+    }
     // **A bucket becomes a milk bucket and a saddle becomes nothing.**
     // **Creative's bucket stays what it is**, the same rule the pour and the
     // fill take below.
@@ -1594,6 +1602,14 @@ void Game::useHeldItem(item::ItemId held, double eyeX, double eyeY, double eyeZ,
     }
     const item::ItemUse used =
         streamer_.useItem(chunks_, held, eyeX, eyeY, eyeZ, dirX, dirY, dirZ, fx);
+    // **A guest's bucket changes the host's world**, or it changes nothing for
+    // long: this world is a copy, and the host's next word about the cell put
+    // the water back while the bucket stayed full. The host fills or pours the
+    // same cell (`HostPlay::placeBucket`), and its Block Change is what makes
+    // this one stick.
+    if (net_ != nullptr && used.changed && used.atCell) {
+        net_->placeOnCell(int(held), used.cellX, used.cellY, used.cellZ);
+    }
     // The boat's own `stackSize--`, on the same success path. A bucket turns
     // into something else below instead, and the bow spent its arrow above.
     if (!creative_ && used.changed && used.becomes == held) {
@@ -1994,6 +2010,16 @@ void Game::tick(const GameInput& input, int ticks)
     tickEntities(*tick, ticks);
 
     if (net_ != nullptr) {
+        // **A pickup the pack had no room for after all** goes back on the
+        // ground, the way the player faces, so it reaches the host below as any
+        // throw does. Creative lets it go, which is what a full Creative pack
+        // does with a pickup.
+        item::ItemStack spilled;
+        while (net_->takeOverflow(&spilled)) {
+            if (!creative_) {
+                (void) throwStack(spilled);
+            }
+        }
         // **What this console threw goes to the server and is let go**, which
         // is a method of another original class: a multiplayer client never keeps a thrown item, the
         // server's own Pickup Spawn brings it back. Here rather than in
@@ -2148,6 +2174,9 @@ void Game::refreshGuests()
         guests.mobStruck = &HostPlay::mobStruck;
         guests.ctx = host_;
     }
+    // Creative is the world's, so a guest of a Creative host is not hunted
+    // either. Spectator is a console's own and the host is never told of it.
+    guests.targetable = !creative_;
     entities_.setGuests(guests);
 }
 

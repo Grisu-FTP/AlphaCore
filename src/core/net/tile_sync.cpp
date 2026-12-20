@@ -4,6 +4,8 @@
 
 #include "core/block/registry.hpp"
 #include "core/entity/minecart.hpp"
+#include "core/item/container.hpp"
+#include "core/item/registry.hpp"
 #include "core/tick/furnace.hpp"
 #include "core/tick/tick_world.hpp"
 
@@ -283,6 +285,67 @@ bool sameTile(const TileSnapshot& a, const TileSnapshot& b, bool progress)
         }
     }
     return !progress || (a.burn == b.burn && a.cook == b.cook && a.currentBurn == b.currentBurn);
+}
+
+void mergeTile(const TileSnapshot* bases, int baseCount, const TileSnapshot& theirs,
+               TileSnapshot* now)
+{
+    const TileSnapshot* base = nullptr;
+    int fewest = world::kChestSlots + 1;
+    for (int b = 0; b < baseCount; ++b) {
+        const TileSnapshot& candidate = bases[b];
+        if (candidate.kind != theirs.kind || candidate.slotCount != theirs.slotCount) {
+            continue;
+        }
+        int differ = 0;
+        for (int i = 0; i < theirs.slotCount; ++i) {
+            differ += sameStack(candidate.slots[i], theirs.slots[i]) ? 0 : 1;
+        }
+        if (differ < fewest) {
+            fewest = differ;
+            base = &candidate;
+        }
+    }
+    if (base == nullptr || now->kind != theirs.kind || now->slotCount != theirs.slotCount) {
+        for (int i = 0; i < theirs.slotCount; ++i) {
+            now->slots[i] = theirs.slots[i];
+        }
+        return;
+    }
+
+    for (int i = 0; i < theirs.slotCount; ++i) {
+        const item::ItemStack& was = base->slots[i];
+        const item::ItemStack& want = theirs.slots[i];
+        item::ItemStack& slot = now->slots[i];
+        if (sameStack(was, want)) {
+            continue;  // not their click
+        }
+        if (sameStack(slot, was)) {
+            slot = want;  // nobody else touched it
+            continue;
+        }
+        // Both moved it. Only a change in how many of one item can be laid on
+        // top of somebody else's: every stack involved is that item or empty.
+        const item::ItemStack& kind = !want.empty() ? want : was;
+        const auto sameItem = [&](const item::ItemStack& s) {
+            return s.empty() || (s.id == kind.id && s.damage == kind.damage);
+        };
+        if (!sameItem(was) || !sameItem(want) || !sameItem(slot)) {
+            continue;
+        }
+        const int delta = int(want.empty() ? 0 : want.count) - int(was.empty() ? 0 : was.count);
+        int count = int(slot.empty() ? 0 : slot.count) + delta;
+        int most = int(item::def(item::ItemId(kind.id)).stack);
+        most = most < item::kInventoryStackLimit ? most : item::kInventoryStackLimit;
+        count = count < 0 ? 0 : (count > most ? most : count);
+        if (count == 0) {
+            slot = item::ItemStack{};
+        } else {
+            slot.id = kind.id;
+            slot.damage = kind.damage;
+            slot.count = i8(count);
+        }
+    }
 }
 
 }  // namespace mc::net

@@ -468,6 +468,17 @@ item::ItemUse WorldStreamer::useItem(ChunkRenderer& renderer, item::ItemId held,
     return item::useItem(*tick_, held, eyeX, eyeY, eyeZ, dirX, dirY, dirZ, effects);
 }
 
+bool WorldStreamer::useBucketAt(ChunkRenderer& renderer, item::ItemId held, i32 x, int y,
+                                i32 z)
+{
+    if (tick_ == nullptr || !tick_->chunkResident(x >> 4, z >> 4)) {
+        return false;
+    }
+
+    RenderBracket draws(*this, renderer);
+    return item::bucketAt(*tick_, held, x, y, z);
+}
+
 bool WorldStreamer::breakBlock(ChunkRenderer& renderer, i32 x, int y, i32 z,
                               const item::Effects& effects)
 {

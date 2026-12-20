@@ -811,6 +811,11 @@ public:
                           double eyeY, double eyeZ, double dirX, double dirY, double dirZ,
                           const item::Effects& effects = {});
 
+    // **A guest's bucket, on the cell its own ray found**: `item::bucketAt`
+    // under the same bracket. The host's half of a fill or a pour made on
+    // another console.
+    bool useBucketAt(ChunkRenderer& renderer, item::ItemId held, i32 x, int y, i32 z);
+
     // The left hand: `PlayerController.onPlayerDestroyBlock`, under the same
     // bracket as everything else here. Particles first, then the removal, then
     // the sound -- `item::destroyBlock` owns that order and this owns the

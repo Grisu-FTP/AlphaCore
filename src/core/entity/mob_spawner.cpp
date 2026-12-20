@@ -192,7 +192,7 @@ void MobSpawnerStore::eraseColumn(i32 chunkX, i32 chunkZ)
 
 int tickMobSpawners(MobSpawnerStore& store, tick::TickWorld& world, MobSystem& mobs,
                     JavaRandom& rand, const SpawnContext& context,
-                    MobSpawnerCounters* counters)
+                    MobSpawnerCounters* counters, bool spawns)
 {
     int placed = 0;
 
@@ -245,6 +245,10 @@ int tickMobSpawners(MobSpawnerStore& store, tick::TickWorld& world, MobSystem& m
         }
         if (s.delay > 0) {
             --s.delay;
+            continue;
+        }
+        if (!spawns) {
+            s.delay = kSpawnerDelayBase + rand.nextInt(kSpawnerDelaySpread);
             continue;
         }
         if (counters != nullptr) {

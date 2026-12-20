@@ -133,9 +133,12 @@ struct ChunkEntities {
     static bool encode(const EntityPools& pools, const ChunkEntityRef& ref, std::vector<u8>* out);
 
 private:
-    // Calls `fn(kind, index)` for every entity the chunks save.
+    // Calls `fn(kind, index)` for every entity the chunks save. `saving` adds
+    // the host's boats and carts that a guest is steering: still this world's,
+    // and saved with it, but not let go with a column, since the guest is still
+    // driving them. A guest's own copies of the host's are never saved.
     template <class Fn>
-    static void forEachLocal(const EntityPools& pools, Fn&& fn);
+    static void forEachLocal(const EntityPools& pools, Fn&& fn, bool saving = false);
     static void removeAt(const EntityPools& pools, ChunkEntityKind kind, int index);
 
     // One record into its pool, or false and the record stays as it is --

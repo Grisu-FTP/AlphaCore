@@ -633,13 +633,6 @@ bool useIgnite(tick::TickWorld& world, BlockId fire, const entity::RayHit& hit,
 
 // ---------------------------------------------------------------- the bucket
 
-// **Five, and the crosshair's is four.** `ItemBucket.onItemRightClick` builds
-// its own ray and the literal in it is `5.0D` -- it does not ask the controller
-// for a reach at all, so a bucket genuinely fills and pours a block further
-// than a block can be broken. See core/entity/ray_trace.hpp for why 4.0 is the
-// number everywhere else.
-constexpr double kBucketReach = 5.0;
-
 // The single item in the table that answers `bucket == 0`, found rather than
 // written down: no item id may appear in this file (CONTRIBUTING.md), and the
 // column that says which item is an empty bucket is generated from the jar.
@@ -733,7 +726,7 @@ ItemUse useBucket(tick::TickWorld& world, ItemId held, const ItemDef& heldDef, d
             return ItemUse{false, held};
         }
         world.setBlockWithNotify(hit.x, hit.y, hit.z, block::kAir);
-        return ItemUse{true, filled};
+        return ItemUse{true, filled, true, hit.x, hit.y, hit.z};
     }
 
     // Pouring, into the cell on the struck face.
@@ -754,10 +747,32 @@ ItemUse useBucket(tick::TickWorld& world, ItemId held, const ItemDef& heldDef, d
     }
 
     world.setBlockAndDataWithNotify(x, y, z, BlockId(fill), 0);
-    return ItemUse{true, emptyBucketItem()};
+    return ItemUse{true, emptyBucketItem(), true, x, y, z};
 }
 
 }  // namespace
+
+bool bucketAt(tick::TickWorld& world, ItemId held, i32 x, int y, i32 z)
+{
+    const ItemDef& heldDef = def(held);
+    if (held == 0 || !heldDef.known || heldDef.bucket == ItemDef::kNotABucket
+        || heldDef.bucket < 0 || y < 0 || y >= mcver::kWorldHeight) {
+        return false;
+    }
+    if (heldDef.bucket == 0) {
+        // `useBucket`'s fill: a source, of something a bucket holds.
+        if (world.dataAt(x, y, z) != 0 || filledBucketFor(world.blockAt(x, y, z)) == 0) {
+            return false;
+        }
+        return world.setBlockWithNotify(x, y, z, block::kAir);
+    }
+    // ...and its pour: empty, or not solid.
+    const BlockId target = world.blockAt(x, y, z);
+    if (target != block::kAir && block::def(target).solid) {
+        return false;
+    }
+    return world.setBlockAndDataWithNotify(x, y, z, BlockId(heldDef.bucket), 0);
+}
 
 bool rightClick(tick::TickWorld& world, ItemId held, const entity::RayHit& hit,
                 const AABB& playerBox, float yawDegrees, const Effects& effects,

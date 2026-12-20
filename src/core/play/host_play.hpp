@@ -405,8 +405,11 @@ private:
     }
     void spawnItem(double x, double y, double z, item::ItemId id, int count, double mx,
                    double my, double mz) override;
-    // A guest's boat; see `net::kPlaceOnCell`.
+    // A guest's boat, and a guest's bucket; see `net::kPlaceOnCell`.
     void placeBoat(const PlaceRequest& request);
+    void placeBucket(const PlaceRequest& request);
+    // The world's gamemode is everybody's, the guests' included.
+    bool creative() const override { return gamemode_ == settings::Gamemode::Creative; }
 
     // The server's way back onto the link. One player at a time; false is the
     // window being full, which is back-pressure rather than a failure.
