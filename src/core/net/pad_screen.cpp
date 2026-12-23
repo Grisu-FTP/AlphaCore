@@ -3,6 +3,7 @@
 #include "core/net/pad_screen.hpp"
 
 #include "core/net/wire.hpp"
+#include "core/texture/pack_share.hpp"
 
 #include <algorithm>
 #include <cstring>
@@ -18,10 +19,13 @@ constexpr link::Msg kTextureData = link::Msg(51);
 constexpr link::Msg kHeard = link::Msg(52);  // empty; what matters is the header
 constexpr link::Msg kTileStart = link::Msg(53);
 constexpr link::Msg kTileData = link::Msg(54);
+constexpr link::Msg kPackStart = link::Msg(55);
+constexpr link::Msg kPackData = link::Msg(56);
 
 constexpr usize kTextureStartBytes = 2 + 2 + 1 + 2 + 2 + 4;
 constexpr usize kTextureChunk = 1300;
 constexpr usize kTileStartBytes = 2 + 1 + 4;
+constexpr usize kPackStartBytes = 4 + 4;
 // Packed, one is some ten kilobytes; this is more than it is unpacked.
 constexpr usize kMaxTileBytes = 256u << 10;
 // Compressed. A 4096 square of noise would be more, and no GUI sheet is one.
@@ -263,12 +267,12 @@ void ScreenHost::setPanorama(int picture, u16 id, const FrameBytes* tiles)
 }
 
 // A tile that has begun goes on to its end, whatever is under the cursor by then.
-void ScreenHost::feedPanorama(Pad& pad)
+bool ScreenHost::feedPanorama(Pad& pad)
 {
     for (;;) {
         if (pad.tile == nullptr) {
             if (panorama_.id == 0 || pad.picture != panoramaPicture_) {
-                return;
+                return true;
             }
             auto had = std::find_if(pad.tables.begin(), pad.tables.end(),
                                     [&](const HasTiles& h) { return h.id == panorama_.id; });
@@ -288,7 +292,7 @@ void ScreenHost::feedPanorama(Pad& pad)
                 }
             }
             if (pad.tile == nullptr) {
-                return;
+                return true;
             }
         }
         if (!pad.tileAnnounced) {
@@ -298,14 +302,14 @@ void ScreenHost::feedPanorama(Pad& pad)
             w.putU8(pad.tileAt);
             w.putI32(i32(pad.tile->size()));
             if (!pad.textures.queue(kTileStart, body_, true)) {
-                return;
+                return false;
             }
             pad.tileAnnounced = true;
         }
         while (pad.tileSent < pad.tile->size()) {
             const usize take = std::min(kTextureChunk, pad.tile->size() - pad.tileSent);
             if (!pad.textures.queue(kTileData, pad.tile->data() + pad.tileSent, take, true)) {
-                return;
+                return false;
             }
             pad.tileSent += take;
         }
@@ -321,6 +325,45 @@ void ScreenHost::feedPanorama(Pad& pad)
         had->tiles = u16(had->tiles | 1u << pad.tileAt);
         pad.tile.reset();
     }
+}
+
+void ScreenHost::setPack(u32 id, FrameBytes blob)
+{
+    packId_ = blob != nullptr && !blob->empty() ? id : 0;
+    pack_ = packId_ != 0 ? std::move(blob) : nullptr;
+}
+
+// **Last of all**: the world is drawn in the gamepad's own pack until it is there.
+void ScreenHost::feedPack(Pad& pad)
+{
+    if (pack_ == nullptr || pad.packHas == packId_) {
+        return;
+    }
+    if (pad.packOutId != packId_) {
+        pad.packOut = pack_;
+        pad.packOutId = packId_;
+        pad.packSent = 0;
+        pad.packAnnounced = false;
+    }
+    if (!pad.packAnnounced) {
+        body_.clear();
+        ByteWriter w(&body_);
+        w.putI32(i32(pad.packOutId));
+        w.putI32(i32(pad.packOut->size()));
+        if (!pad.textures.queue(kPackStart, body_, true)) {
+            return;
+        }
+        pad.packAnnounced = true;
+    }
+    while (pad.packSent < pad.packOut->size()) {
+        const usize take = std::min(kTextureChunk, pad.packOut->size() - pad.packSent);
+        if (!pad.textures.queue(kPackData, pad.packOut->data() + pad.packSent, take, true)) {
+            return;
+        }
+        pad.packSent += take;
+    }
+    pad.packHas = pad.packOutId;
+    pad.packOut.reset();
 }
 
 // The next of what this one lacks, until its window is full.
@@ -454,8 +497,8 @@ void ScreenHost::pump(u32 nowMs, link::Datagrams& datagrams, int bulk)
                 break;
             }
         }
-        if (feedTextures(*pad)) {
-            feedPanorama(*pad);
+        if (feedTextures(*pad) && feedPanorama(*pad)) {
+            feedPack(*pad);
         }
     }
 
@@ -527,6 +570,10 @@ void ScreenClient::follow(u16 screen, u8 world, u32 nowMs)
         panoramas_.clear();
         tileIn_.clear();
         tileSize_ = 0;
+        packId_ = packInId_ = 0;
+        packSize_ = 0;
+        packIn_ = std::vector<u8>();
+        pack_.reset();
         ++uiSerial_;
         world_ = 0;
     }
@@ -608,6 +655,10 @@ void ScreenClient::onTexture(void* ctx, link::Msg kind, const u8* body, usize si
         self.onTile(kind, body, size);
         return;
     }
+    if (kind == kPackStart || kind == kPackData) {
+        self.onPack(kind, body, size);
+        return;
+    }
     if (kind == kTextureStart) {
         ByteReader in(body, size);
         i16 id = 0, serial = 0, width = 0, height = 0;
@@ -638,6 +689,35 @@ void ScreenClient::onTexture(void* ctx, link::Msg kind, const u8* body, usize si
         self.inSize_ = 0;
         self.in_.clear();
     }
+}
+
+void ScreenClient::onPack(link::Msg kind, const u8* body, usize size)
+{
+    if (kind == kPackStart) {
+        ByteReader in(body, size);
+        i32 id = 0, total = 0;
+        packSize_ = 0;
+        packIn_ = std::vector<u8>();
+        if (size < kPackStartBytes || !in.getI32(&id) || !in.getI32(&total) || id == 0
+            || total <= 0 || usize(total) > texture::maxSharedPackBytes()) {
+            return;
+        }
+        packInId_ = u32(id);
+        packSize_ = usize(total);
+        packIn_.reserve(packSize_);
+        return;
+    }
+    if (packSize_ == 0 || packIn_.size() + size > packSize_) {
+        return;
+    }
+    packIn_.insert(packIn_.end(), body, body + size);
+    if (packIn_.size() < packSize_) {
+        return;
+    }
+    pack_ = std::make_shared<const std::vector<u8>>(std::move(packIn_));
+    packId_ = packInId_;
+    packIn_ = std::vector<u8>();
+    packSize_ = 0;
 }
 
 void ScreenClient::onTile(link::Msg kind, const u8* body, usize size)

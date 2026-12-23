@@ -79,6 +79,9 @@ void UiFrame::clear()
     vertices.clear();
     dollBefore = 0;
     panorama = 0;
+    preview.sheet = kUiNoSheet;
+    preview.cursor = preview.first = 0;
+    preview.pages.clear();
     kind = UiKind::Overlay;
 }
 
@@ -89,9 +92,10 @@ bool packUi(const UiFrame& frame, std::vector<u8>* scratch, std::vector<u8>* out
     const usize count = frame.vertices.size();
     if (frame.textures.size() > usize(kMaxUiTextures)
         || frame.batches.size() > usize(kMaxUiBatches) || count > usize(kMaxUiQuads) * 4
-        || count % 4 != 0) {
+        || count % 4 != 0 || frame.preview.pages.size() > usize(kMaxUiPreviewPages)) {
         return false;
     }
+    const bool preview = frame.kind == UiKind::Skins || frame.kind == UiKind::Packs;
     scratch->clear();
     ByteWriter w(scratch);
     w.putU8(u8(frame.kind));
@@ -104,6 +108,15 @@ bool packUi(const UiFrame& frame, std::vector<u8>* scratch, std::vector<u8>* out
     w.putU8(u8(frame.textures.size()));
     w.putI16(i16(frame.batches.size()));
     w.putI16(i16(count / 4));
+    if (preview) {
+        w.putU8(frame.preview.sheet);
+        w.putI16(frame.preview.cursor);
+        w.putI16(frame.preview.first);
+        w.putU8(u8(frame.preview.pages.size()));
+        for (const u8 page : frame.preview.pages) {
+            w.putU8(page);
+        }
+    }
     for (const UiTexture& t : frame.textures) {
         w.putI16(i16(t.id));
         w.putI16(i16(t.serial));
@@ -144,7 +157,7 @@ bool unpackUi(const u8* data, usize size, std::vector<u8>* scratch, UiFrame* out
     }
     ByteReader in(scratch->data(), scratch->size());
     u8 kind = 0;
-    if (!in.getU8(&kind) || kind > u8(UiKind::Panorama)) {
+    if (!in.getU8(&kind) || kind > u8(UiKind::Packs)) {
         return false;
     }
     out->kind = UiKind(kind);
@@ -165,6 +178,22 @@ bool unpackUi(const u8* data, usize size, std::vector<u8>* scratch, UiFrame* out
     }
     out->dollBefore = u16(doll);
     out->panorama = u16(panorama);
+    if (out->kind == UiKind::Skins || out->kind == UiKind::Packs) {
+        u8 pages = 0;
+        if (!in.getU8(&out->preview.sheet) || !in.getI16(&out->preview.cursor)
+            || !in.getI16(&out->preview.first) || !in.getU8(&pages)
+            || pages > kMaxUiPreviewPages
+            || (out->preview.sheet != kUiNoSheet && out->preview.sheet >= textures)) {
+            return false;
+        }
+        for (int i = 0; i < int(pages); ++i) {
+            u8 page = 0;
+            if (!in.getU8(&page)) {
+                return false;
+            }
+            out->preview.pages.push_back(page);
+        }
+    }
     const usize count = usize(quads) * 4;
     if (in.remaining() != usize(textures) * 4 + usize(batches) * 4 + count * kVertexBytes) {
         return false;

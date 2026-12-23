@@ -37,6 +37,28 @@ enum class UiKind : u8 {
     // the first `UiFrame::dollBefore` batches, and which one is
     // `UiFrame::panorama`.
     Panorama,
+    // A page with the Skins or the Texture Packs screen's picture on it, which the
+    // console draws itself out of `UiFrame::preview`, after the first
+    // `UiFrame::dollBefore` batches as the table.
+    Skins,
+    Packs,
+};
+
+// **What a `Skins` or `Packs` page shows**, beside the GUI: the images are among
+// the frame's own textures, so they come over the way every other one does and the
+// frame waits for them; where they go is the console's own picture, which walks and
+// turns without the host saying so each frame.
+inline constexpr u8 kUiNoSheet = 0xFF;
+inline constexpr int kMaxUiPreviewPages = 32;
+struct UiPreview {
+    // Into `UiFrame::textures`: the skins' sheet of 64 x 32 pages, four across, or
+    // the pack's terrain. `kUiNoSheet` while there is nothing to show yet.
+    u8 sheet = kUiNoSheet;
+    i16 cursor = 0;  // Skins: the row under the cursor
+    i16 first = 0;   // Skins: the row of `pages[0]`
+    // Skins: each row's page of the sheet from `first` on, `kUiNoSheet` for one
+    // that is not there yet. No more than `kMaxUiPreviewPages`.
+    std::vector<u8> pages;
 };
 
 struct UiFrame {
@@ -50,6 +72,7 @@ struct UiFrame {
     // of batches when nothing follows it, and 0 when this GUI has no place for one.
     u16 dollBefore = 0;
     u16 panorama = 0;  // `pad::PanoramaWorld::id`, 0 for a table with no world on it
+    UiPreview preview;  // only on the wire for `Skins` and `Packs`
     std::vector<UiTexture> textures;
     std::vector<UiBatch> batches;
     std::vector<mesh::DetailVertex> vertices;  // four a quad, batch after batch

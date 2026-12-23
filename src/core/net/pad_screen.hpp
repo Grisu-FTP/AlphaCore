@@ -104,6 +104,11 @@ public:
     // `tiles`, of which there are `kPanoramaTiles` and null is not there yet. After
     // the textures, which the GUI waits for; 0 is none.
     void setPanorama(int picture, u16 id, const FrameBytes* tiles);
+    // **The pack the host's world is drawn in** (core/texture/pack_share.hpp), for
+    // every gamepad: after the textures and the tables, once each. `id` is another
+    // for each pack and never 0; one that changes while it is on its way starts that
+    // one over. Null is nothing to send.
+    void setPack(u32 id, FrameBytes blob);
 
     // **The chunks of the map `pad` waits for**, the first asked first: null when
     // there is none, or while what it was answered has not gone out yet.
@@ -161,13 +166,20 @@ private:
         bool tileAnnounced = false;
         std::vector<map::ChunkAt> mapAsked;
         std::vector<MapChunk> mapOut;
+        u32 packHas = 0;  // the pack it has whole
+        FrameBytes packOut;  // on its way, and how far
+        u32 packOutId = 0;
+        usize packSent = 0;
+        bool packAnnounced = false;
     };
 
     bool valid(int pad) const { return pad >= 0 && pad < kMax; }
     static void hearMapAsk(Pad& pad, const u8* body, usize size);
     // False when the window is full.
     bool feedTextures(Pad& pad);
-    void feedPanorama(Pad& pad);
+    // False while the window is full, as `feedTextures`.
+    bool feedPanorama(Pad& pad);
+    void feedPack(Pad& pad);
     // One datagram with its header. False when the radio would not have it.
     bool put(Pad& pad, u8 channel, u8 world, usize size, link::Datagrams& datagrams);
 
@@ -179,6 +191,8 @@ private:
     FrameBytes ui_[kPictures];
     PanoramaWorld panorama_;
     int panoramaPicture_ = -1;
+    u32 packId_ = 0;
+    FrameBytes pack_;
     std::vector<u8> frame_;
     std::vector<u8> body_;
 };
@@ -207,6 +221,12 @@ public:
     bool takeTexture(u16* id, const UiImage** image);
     // The tiles that are here of a world's table, or null for one it has not.
     const PanoramaWorld* panorama(u16 id) const;
+    // The host's pack, whole, and its number: 0 and null until one came, and again
+    // for another screen.
+    u32 packId() const { return packId_; }
+    const FrameBytes& pack() const { return pack_; }
+    // Its bytes are not needed once it is applied; the number stays.
+    void releasePack() { pack_.reset(); }
 
     // The world's bytes since the last call.
     std::vector<u8>& worldBytes() { return worldBytes_; }
@@ -229,6 +249,7 @@ private:
     static void onWorld(void* ctx, link::Msg kind, const u8* body, usize size);
     static void onTexture(void* ctx, link::Msg kind, const u8* body, usize size);
     void onTile(link::Msg kind, const u8* body, usize size);
+    void onPack(link::Msg kind, const u8* body, usize size);
     Texture* find(u16 id);
     void finishTexture();
     bool complete(const UiFrame& frame);
@@ -262,6 +283,10 @@ private:
     u8 tileAt_ = 0;
     usize tileSize_ = 0;
     std::vector<u8> tileIn_;
+    u32 packId_ = 0, packInId_ = 0;
+    usize packSize_ = 0;
+    std::vector<u8> packIn_;
+    FrameBytes pack_;
     std::vector<u8> worldBytes_;
     std::vector<map::ChunkAt> mapWanted_;
     std::vector<MapChunk> mapChunks_;

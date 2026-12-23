@@ -356,6 +356,46 @@ TEST(a_broken_gui_is_refused)
     CHECK(pack(someUi(kMaxUiQuads + 1, 1, 1)) == nullptr);
 }
 
+TEST(a_skins_page_carries_its_rows_and_a_bad_one_is_refused)
+{
+    UiFrame frame = someUi(20, 3, 1);
+    frame.kind = UiKind::Skins;
+    frame.textures.push_back({77, 5});  // the sheet: no batch draws from it
+    frame.preview.sheet = 1;
+    frame.preview.cursor = 6;
+    frame.preview.first = 2;
+    frame.preview.pages = {4, kUiNoSheet, 0, 31};
+    std::vector<u8> scratch;
+    UiFrame got;
+    CHECK(unpackUi(pack(frame)->data(), pack(frame)->size(), &scratch, &got));
+    CHECK(same(frame, got));
+    CHECK(got.kind == UiKind::Skins);
+    CHECK_EQ(int(got.textures.size()), 2);
+    CHECK_EQ(int(got.textures[1].id), 77);
+    CHECK_EQ(int(got.preview.sheet), 1);
+    CHECK_EQ(int(got.preview.cursor), 6);
+    CHECK_EQ(int(got.preview.first), 2);
+    CHECK(got.preview.pages == frame.preview.pages);
+
+    // Any other kind leaves it off the wire, and what comes back has none.
+    frame.kind = UiKind::Page;
+    CHECK(unpackUi(pack(frame)->data(), pack(frame)->size(), &scratch, &got));
+    CHECK_EQ(int(got.preview.sheet), int(kUiNoSheet));
+    CHECK(got.preview.pages.empty());
+
+    frame.kind = UiKind::Packs;
+    frame.preview.sheet = 2;  // past the textures
+    CHECK(!unpackUi(pack(frame)->data(), pack(frame)->size(), &scratch, &got));
+    frame.preview.sheet = 0;
+    frame.preview.pages.assign(usize(kMaxUiPreviewPages) + 1, 0);
+    CHECK(pack(frame) == nullptr);
+    frame.preview.pages.clear();
+    const FrameBytes good = pack(frame);
+    for (usize cut = 0; cut < good->size(); cut += 5) {
+        CHECK(!unpackUi(good->data(), cut, &scratch, &got));
+    }
+}
+
 TEST(a_gui_waits_for_its_texture_and_a_change_to_it_is_small)
 {
     Room room;
@@ -659,4 +699,43 @@ TEST(both_ends_forget_the_same_panorama)
     CHECK(room.client.panorama(1) == nullptr);
     room.run(60);
     CHECK(tables[0].arrived(room.client.panorama(1)));
+}
+
+TEST(the_hosts_pack_arrives_once_and_another_starts_over)
+{
+    Room room;
+    room.dropEvery = 9;
+    room.reorder = true;
+    room.client.follow(room.host.begin(0, kPadNode), 0, room.now);
+    const UiImage noise = someImage(160, 4);  // some 100 KB: many chunks
+    const FrameBytes one = std::make_shared<const std::vector<u8>>(noise.rgba);
+    const FrameBytes two = std::make_shared<const std::vector<u8>>(someImage(32, 5).rgba);
+
+    room.host.setPack(1, one);
+    room.step();
+    // A texture in the middle of it does not get mixed in.
+    const UiImage image = someImage(64, 3);
+    room.host.setTexture(5, 1, 64, 64, packed(image, nullptr), 0, nullptr);
+    room.run(400);
+    CHECK_EQ(int(room.client.packId()), 1);
+    CHECK(room.client.pack() != nullptr && *room.client.pack() == *one);
+    u16 id = 0;
+    const UiImage* got = nullptr;
+    CHECK(room.client.takeTexture(&id, &got));
+    CHECK(got->rgba == image.rgba);
+
+    // Another pack while the first is still on its way: only the second is taken.
+    room.client.follow(room.host.begin(0, kPadNode), 0, room.now);
+    CHECK_EQ(int(room.client.packId()), 0);
+    room.host.setPack(2, one);
+    room.run(3);
+    room.host.setPack(3, two);
+    room.run(400);
+    CHECK_EQ(int(room.client.packId()), 3);
+    CHECK(*room.client.pack() == *two);
+
+    // Nothing to send leaves the gamepad with what it has.
+    room.host.setPack(4, nullptr);
+    room.run(20);
+    CHECK_EQ(int(room.client.packId()), 3);
 }
