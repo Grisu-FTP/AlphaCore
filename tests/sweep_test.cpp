@@ -148,3 +148,63 @@ TEST(a_block_past_the_edge_of_the_world_is_air_with_its_column_cached)
         CHECK_EQ(world->blockAt(3, 5, 3), stone);
     }
 }
+
+namespace {
+
+// The clip as it was: both boxes copied into arrays and indexed by axis.
+double offsetByArrays(const AABB& blockBox, const AABB& mover, int axis, double delta)
+{
+    const double moverMin[3] = {mover.minX, mover.minY, mover.minZ};
+    const double moverMax[3] = {mover.maxX, mover.maxY, mover.maxZ};
+    const double blockMin[3] = {blockBox.minX, blockBox.minY, blockBox.minZ};
+    const double blockMax[3] = {blockBox.maxX, blockBox.maxY, blockBox.maxZ};
+    for (const int other : {(axis + 1) % 3, (axis + 2) % 3}) {
+        if (moverMax[other] <= blockMin[other] || moverMin[other] >= blockMax[other]) {
+            return delta;
+        }
+    }
+    if (delta > 0.0 && moverMax[axis] <= blockMin[axis]) {
+        const double gap = blockMin[axis] - moverMax[axis];
+        if (gap < delta) delta = gap;
+    }
+    if (delta < 0.0 && moverMin[axis] >= blockMax[axis]) {
+        const double gap = blockMax[axis] - moverMin[axis];
+        if (gap > delta) delta = gap;
+    }
+    return delta;
+}
+
+}  // namespace
+
+TEST(one_axis_of_a_clip_is_what_the_arrays_said)
+{
+    Lcg rng{23};
+    // Quarters often enough that faces touch exactly, which is the case the
+    // comparisons are about.
+    const auto coordinate = [&rng] {
+        return rng.next() % 3 != 0 ? double(rng.next() % 9) * 0.25 : rng.unit() * 2.0;
+    };
+    const auto box = [&] {
+        AABB b;
+        b.minX = coordinate();
+        b.minY = coordinate();
+        b.minZ = coordinate();
+        b.maxX = b.minX + coordinate() * 0.5;
+        b.maxY = b.minY + coordinate() * 0.5;
+        b.maxZ = b.minZ + coordinate() * 0.5;
+        return b;
+    };
+    int clipped[3] = {};
+    int wrong = 0;
+    for (int i = 0; i < 200000; ++i) {
+        const AABB solid = box();
+        const AABB mover = box();
+        const int axis = i % 3;
+        const double delta = i % 50 == 0 ? 0.0 : (rng.unit() - 0.5) * 3.0;
+        const double got = entity::calculateOffset(solid, mover, axis, delta);
+        wrong += got != offsetByArrays(solid, mover, axis, delta) ? 1 : 0;
+        clipped[axis] += got != delta ? 1 : 0;
+    }
+    CHECK_EQ(wrong, 0);
+    CHECK(clipped[0] > 100 && clipped[1] > 100 && clipped[2] > 100);
+}

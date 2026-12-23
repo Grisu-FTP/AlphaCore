@@ -31,30 +31,38 @@ i16 artUv(float fraction)
     return i16(units >= 0.0f ? units + 0.5f : units - 0.5f);
 }
 
-// One corner, in the painting's own model space, transformed and written.
+// Where a painting stands and which way it faces.
 struct Frame {
     double x, y, z;   // the canvas centre, relative to the mesh origin
     double ax, az;    // model +x in world, as (x, z)
     double zx, zz;    // model +z in world, as (x, z)
 };
 
-void writeCorner(mesh::DetailVertex& v, const Frame& f, float mx, float my, float mz,
-                 float u, float uv, u8 light)
-{
-    const double bx = double(mx) * kModelToBlock;
-    const double by = double(my) * kModelToBlock;
-    const double bz = double(mz) * kModelToBlock;
-    v.x = toUnits(f.x + bx * f.ax + bz * f.zx);
-    v.y = toUnits(f.y + by);
-    v.z = toUnits(f.z + bx * f.az + bz * f.zz);
-    v.face = 0;
-    v.u = artUv(u);
-    v.v = artUv(uv);
-    v.r = kPaintingShade;
-    v.g = kPaintingShade;
-    v.b = kPaintingShade;
-    v.light = light;
-}
+// **One cell's six faces, as indices.** A corner is one bit an axis -- 1 is x1,
+// 2 is y1, 4 is the back -- and `u` and `v` index the cell's two UV lists, whose
+// order these are.
+enum : u8 { kArtLow, kArtHigh, kBackLow, kBackHigh, kBackMid, kUvCount };
+struct CellVertex {
+    u8 corner, u, v;
+};
+constexpr CellVertex kCell[24] = {
+    // Front -- the picture.
+    {1, kArtLow, kArtHigh}, {0, kArtHigh, kArtHigh}, {2, kArtHigh, kArtLow}, {3, kArtLow, kArtLow},
+    // Back.
+    {7, kBackLow, kBackLow}, {6, kBackHigh, kBackLow}, {4, kBackHigh, kBackHigh},
+    {5, kBackLow, kBackHigh},
+    // Top edge.
+    {3, kBackLow, kBackMid}, {2, kBackHigh, kBackMid}, {6, kBackHigh, kBackMid},
+    {7, kBackLow, kBackMid},
+    // Bottom edge.
+    {5, kBackLow, kBackMid}, {4, kBackHigh, kBackMid}, {0, kBackHigh, kBackMid},
+    {1, kBackLow, kBackMid},
+    // The two side edges, which sample a vertical line instead.
+    {7, kBackMid, kBackLow}, {5, kBackMid, kBackHigh}, {1, kBackMid, kBackHigh},
+    {3, kBackMid, kBackLow},
+    {2, kBackMid, kBackLow}, {0, kBackMid, kBackHigh}, {4, kBackMid, kBackHigh},
+    {6, kBackMid, kBackLow},
+};
 
 }  // namespace
 
@@ -153,6 +161,10 @@ int buildPaintings(const entity::PaintingSystem& system, double originX, double 
         const float bvMid = bv0 + 0.5f / float(kArtSheetEdge);
         const float buMid = bu0 + 0.5f / float(kArtSheetEdge);
 
+        // By `kBackLow` and the rest; the art's two are each cell's own.
+        i16 us[kUvCount] = {0, 0, artUv(bu0), artUv(bu1), artUv(buMid)};
+        i16 vs[kUvCount] = {0, 0, artUv(bv0), artUv(bv1), artUv(bvMid)};
+
         for (int i = 0; i < cellsX; ++i) {
             for (int j = 0; j < cellsY; ++j) {
                 const float x1 = baseX + float((i + 1) * 16);
@@ -175,40 +187,36 @@ int buildPaintings(const entity::PaintingSystem& system, double originX, double 
                 const float v0 = float(int(art.v) + int(art.height) - (j + 1) * 16)
                                  / float(kArtSheetEdge);
 
-                // Front -- the picture.
-                writeCorner(out[written++], frame, x1, y0, zFront, u0, v1, light);
-                writeCorner(out[written++], frame, x0, y0, zFront, u1, v1, light);
-                writeCorner(out[written++], frame, x0, y1, zFront, u1, v0, light);
-                writeCorner(out[written++], frame, x1, y1, zFront, u0, v0, light);
+                us[kArtLow] = artUv(u0);
+                us[kArtHigh] = artUv(u1);
+                vs[kArtLow] = artUv(v0);
+                vs[kArtHigh] = artUv(v1);
 
-                // Back.
-                writeCorner(out[written++], frame, x1, y1, zBack, bu0, bv0, light);
-                writeCorner(out[written++], frame, x0, y1, zBack, bu1, bv0, light);
-                writeCorner(out[written++], frame, x0, y0, zBack, bu1, bv1, light);
-                writeCorner(out[written++], frame, x1, y0, zBack, bu0, bv1, light);
+                // The eight corners, in the painting's own model space and then
+                // in the world's.
+                i16 cornerX[8], cornerY[8], cornerZ[8];
+                for (int c = 0; c < 8; ++c) {
+                    const double bx = double((c & 1) != 0 ? x1 : x0) * kModelToBlock;
+                    const double by = double((c & 2) != 0 ? y1 : y0) * kModelToBlock;
+                    const double bz = double((c & 4) != 0 ? zBack : zFront) * kModelToBlock;
+                    cornerX[c] = toUnits(frame.x + bx * frame.ax + bz * frame.zx);
+                    cornerY[c] = toUnits(frame.y + by);
+                    cornerZ[c] = toUnits(frame.z + bx * frame.az + bz * frame.zz);
+                }
 
-                // Top edge.
-                writeCorner(out[written++], frame, x1, y1, zFront, bu0, bvMid, light);
-                writeCorner(out[written++], frame, x0, y1, zFront, bu1, bvMid, light);
-                writeCorner(out[written++], frame, x0, y1, zBack, bu1, bvMid, light);
-                writeCorner(out[written++], frame, x1, y1, zBack, bu0, bvMid, light);
-
-                // Bottom edge.
-                writeCorner(out[written++], frame, x1, y0, zBack, bu0, bvMid, light);
-                writeCorner(out[written++], frame, x0, y0, zBack, bu1, bvMid, light);
-                writeCorner(out[written++], frame, x0, y0, zFront, bu1, bvMid, light);
-                writeCorner(out[written++], frame, x1, y0, zFront, bu0, bvMid, light);
-
-                // The two side edges, which sample a vertical line instead.
-                writeCorner(out[written++], frame, x1, y1, zBack, buMid, bv0, light);
-                writeCorner(out[written++], frame, x1, y0, zBack, buMid, bv1, light);
-                writeCorner(out[written++], frame, x1, y0, zFront, buMid, bv1, light);
-                writeCorner(out[written++], frame, x1, y1, zFront, buMid, bv0, light);
-
-                writeCorner(out[written++], frame, x0, y1, zFront, buMid, bv0, light);
-                writeCorner(out[written++], frame, x0, y0, zFront, buMid, bv1, light);
-                writeCorner(out[written++], frame, x0, y0, zBack, buMid, bv1, light);
-                writeCorner(out[written++], frame, x0, y1, zBack, buMid, bv0, light);
+                for (const CellVertex& from : kCell) {
+                    mesh::DetailVertex& v = out[written++];
+                    v.x = cornerX[from.corner];
+                    v.y = cornerY[from.corner];
+                    v.z = cornerZ[from.corner];
+                    v.face = 0;
+                    v.u = us[from.u];
+                    v.v = vs[from.v];
+                    v.r = kPaintingShade;
+                    v.g = kPaintingShade;
+                    v.b = kPaintingShade;
+                    v.light = light;
+                }
             }
         }
     }

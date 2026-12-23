@@ -62,18 +62,21 @@ TickWorld::TickWorld(TickAccess access, i64 seed, usize schedulerCapacity)
 
 world::ChunkColumn* TickWorld::columnFor(i32 chunkX, i32 chunkZ) const
 {
-    if (cachedX_ == chunkX && cachedZ_ == chunkZ) return cached_;
+    if (world::ChunkColumn* held = columns_.find(chunkX, chunkZ)) return held;
     if (access_.column == nullptr) return nullptr;
-    // Not kept: the one row of blocks at z = 32000000 is in the world and the
-    // rest of its chunk is not. See `cached_`.
-    if (chunkX < -kChunkLimit || chunkX >= kChunkLimit || chunkZ < -kChunkLimit
-        || chunkZ >= kChunkLimit) {
-        return access_.column(access_.ctx, chunkX, chunkZ);
+    world::ChunkColumn* column = access_.column(access_.ctx, chunkX, chunkZ);
+    // Not kept past the edge: the one row of blocks at z = 32000000 is in the
+    // world and the rest of its chunk is not. See `columns_`.
+    if (chunkX >= -kChunkLimit && chunkX < kChunkLimit && chunkZ >= -kChunkLimit
+        && chunkZ < kChunkLimit) {
+        columns_.keep(chunkX, chunkZ, column);
     }
-    cached_ = access_.column(access_.ctx, chunkX, chunkZ);
-    cachedX_ = chunkX;
-    cachedZ_ = chunkZ;
-    return cached_;
+    return column;
+}
+
+const world::ChunkColumn* TickWorld::columnInWorld(i32 x, i32 z) const
+{
+    return inWorld(x, 0, z) ? columnAtBlock(x, z) : nullptr;
 }
 
 world::ChunkColumn* TickWorld::columnAtBlock(i32 x, i32 z) const
@@ -91,8 +94,8 @@ bool TickWorld::chunkResident(i32 chunkX, i32 chunkZ) const
 // the 3DS binary by 122 KB on a processor with 16 KB of instruction cache.
 block::BlockId TickWorld::blockAt(i32 x, int y, i32 z) const
 {
-    if (cachedX_ == chunkOf(x) && cachedZ_ == chunkOf(z) && cached_ != nullptr) {
-        return cached_->block(localOf(x), y, localOf(z));
+    if (const world::ChunkColumn* held = columns_.find(chunkOf(x), chunkOf(z))) {
+        return held->block(localOf(x), y, localOf(z));
     }
     return blockAtUncached(x, y, z);
 }
@@ -487,37 +490,54 @@ void TickWorld::randomTickChunk(world::ChunkColumn& column)
     const i32 z0 = column.z * 16;
 
     // **Which sections can produce a random tick at all, asked once.** See
-    // Section::mayTickRandomly. The eighty samples below then reject against a
-    // stack array instead of decoding a palette entry at a random offset in the
-    // column, which is where this loop was spending its time.
+    // Section::mayTickRandomly: one that has nothing to tick when the chunk's
+    // turn starts stays out of it to the end, whatever the ticks below put in.
     //
-    // **The random sequence is untouched.** nextLcg() is still called exactly
-    // eighty times per column whatever the answers are, so the positions
-    // sampled are the same positions in the same order; only the work done at a
-    // position that could never have ticked is skipped. `randomTicks` still
-    // counts positions sampled, not lookups performed.
+    // Then which of their layers, which the eighty samples reject against
+    // instead of decoding a palette entry at a random offset in the column. A
+    // tick that runs can change blocks, so the layers are read again after it.
+    //
+    // **The random sequence is untouched.** The LCG moves exactly eighty steps
+    // per column whatever the answers are, so the positions sampled are the same
+    // positions in the same order; only the work done at a position that could
+    // never have ticked is skipped. `randomTicks` still counts positions
+    // sampled, not lookups performed.
     bool live[world::ChunkColumn::kSectionCount];
-    bool anyLive = false;
+    u16 layers[world::ChunkColumn::kSectionCount];
+    const auto readLayers = [&] {
+        unsigned any = 0;
+        for (int sy = 0; sy < world::ChunkColumn::kSectionCount; ++sy) {
+            layers[sy] = live[sy] ? column.section(sy).tickLayers() : u16(0);
+            any |= layers[sy];
+        }
+        return any != 0;
+    };
     for (int sy = 0; sy < world::ChunkColumn::kSectionCount; ++sy) {
         live[sy] = column.section(sy).mayTickRandomly();
-        anyLive = anyLive || live[sy];
     }
 
     stats_.randomTicks += kRandomTicksPerChunk;
+    if (!readLayers()) {
+        // Nothing can run, so nothing can change: all eighty steps at once.
+        constexpr LcgJump kWholeTurn = lcgJump(kRandomTicksPerChunk);
+        updateLcg_ = updateLcg_ * kWholeTurn.times + kWholeTurn.plus;
+        return;
+    }
     for (int i = 0; i < kRandomTicksPerChunk; ++i) {
         const i32 r = nextLcg();
-        if (!anyLive) continue;
+        const int y = (r >> 16) & (kHeight - 1);
+        if (((layers[y / world::Section::kSize] >> (y % world::Section::kSize)) & 1) == 0) {
+            continue;
+        }
 
         const int lx = r & 15;
         const int lz = (r >> 8) & 15;
-        const int y = (r >> 16) & (kHeight - 1);
-        if (!live[y / world::Section::kSize]) continue;
-
         const block::BlockId id = column.block(lx, y, lz);
         if (!block::ticksRandomly(id)) continue;
 
         ++stats_.randomTicksRun;
         updateTick(*this, x0 + lx, y, z0 + lz, id, random_);
+        readLayers();
     }
 }
 

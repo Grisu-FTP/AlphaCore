@@ -276,6 +276,22 @@ int buildItemEntities(const entity::ItemEntitySystem& system, float viewYawDegre
             continue;
         }
 
+        // **The cheap refusals before the block's boxes are looked up**: the
+        // other pass's items, and the ones nobody can see. Only an item past
+        // the block ids that draws from the block atlas has to wait for its
+        // boxes to say which pass it belongs to.
+        const bool sheetByBoxes = e.item >= 256 && def.sheet == item::IconSheet::Terrain;
+        if (!sheetByBoxes
+            && sheet != (e.item < 256 ? item::IconSheet::Terrain : item::IconSheet::Items)) {
+            continue;
+        }
+        double px = 0.0;
+        double py = 0.0;
+        double pz = 0.0;
+        if (!place(i, &px, &py, &pz)) {
+            continue;
+        }
+
         const u16 block = blockOf(def, e.item);
         AABB boxes[block::kMaxRenderBoxes];
         int faceMask[block::kMaxRenderBoxes];
@@ -287,19 +303,12 @@ int buildItemEntities(const entity::ItemEntitySystem& system, float viewYawDegre
         const int blockVertices = asBlock ? boxVertices(faceMask, boxCount) : 0;
 
         // Which sheet this entity draws from, and therefore which pass owns it.
-        const item::IconSheet mine =
-            asBlock ? item::IconSheet::Terrain
-                    : (e.item < 256 ? item::IconSheet::Terrain : item::IconSheet::Items);
-        if (mine != sheet) {
+        if (sheetByBoxes
+            && sheet != (asBlock ? item::IconSheet::Terrain : item::IconSheet::Items)) {
             continue;
         }
 
-        double px = 0.0;
-        double py = 0.0;
-        double pz = 0.0;
-        if (!place(i, &px, &py, &pz)
-            || !cutoff.admit(px, py, pz,
-                             itemCopies(e.count) * (asBlock ? blockVertices : 4))) {
+        if (!cutoff.admit(px, py, pz, itemCopies(e.count) * (asBlock ? blockVertices : 4))) {
             continue;
         }
 

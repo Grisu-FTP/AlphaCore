@@ -644,6 +644,9 @@ void WorldStreamer::installServedAreas(const ServedArea* areas, int count)
     }
     servedMoved_ = servedMoved_ || count != servedAreaCount_;
     servedAreaCount_ = count;
+    // With no area left `tickColumn` stops answering for served ground, before
+    // `pumpServed` lets go of it.
+    forgetColumns();
     int widest = 0;
     for (int i = 0; i < count; ++i) {
         ServedArea area = areas[i];
@@ -688,8 +691,19 @@ void WorldStreamer::installServedAreas(const ServedArea* areas, int count)
     publishRetireCentre();
 }
 
+void WorldStreamer::forgetColumns()
+{
+    if (tick_ != nullptr) {
+        tick_->invalidateColumnCache();
+    }
+    if (light_ != nullptr) {
+        light_->invalidateColumnCache();
+    }
+}
+
 void WorldStreamer::resetServed()
 {
+    forgetColumns();
     served_.clear();
     servedAreaCount_ = 0;
     hostAreaCount_ = 0;
@@ -762,6 +776,7 @@ void WorldStreamer::releaseServed(ServedColumn& entry, bool save)
     // pacing over a chunk border would otherwise cost a read every step.
     cache_.give(std::move(entry.column));
     entry.column.reset();
+    forgetColumns();
     entry.dirty = false;
 }
 
@@ -1445,6 +1460,7 @@ void WorldStreamer::drainGenerated(ChunkRenderer& renderer)
             if (!inGrid && inServedArea(cx, cz)) {
                 ServedColumn& entry = served_[remoteKey(cx, cz)];
                 entry.column = std::move(column);
+                forgetColumns();  // it may have replaced one
                 entry.owed = false;
                 entry.dirty = false;
                 ++stats_.adoptedThisFrame;
@@ -1481,6 +1497,8 @@ void WorldStreamer::buildGrid()
     if (light_ != nullptr) {
         light_->reset();
     }
+    forgetColumns();
+    ++gridRevision_;
 
     // Three rings wider than the load radius, which is a sweep's reach -- but
     // only when there is something that sweeps. With generation off the extra
@@ -1605,6 +1623,8 @@ void WorldStreamer::setMeshDistance(int meshDistance, ChunkRenderer& renderer)
         destination = std::move(cell);
         destination.published = false;
     }
+    forgetColumns();
+    ++gridRevision_;
 
     // Residency changed the moment the grid did, and the caller may well read
     // it before the next update() -- a debug page reporting the old count would
@@ -2290,7 +2310,7 @@ WorldStreamer::LoadResult WorldStreamer::loadColumn(i32 chunkX, i32 chunkZ)
         // Classified as present and unreadable now: a damaged file, or one
         // removed under us. Treat it as the edge of the world rather than
         // asking again every frame.
-        cell.state = CellState::Absent;
+        setState(cell, CellState::Absent);
         return LoadResult::Failed;
 
     case world::ChunkCache::Take::Pending:
@@ -2314,7 +2334,7 @@ void WorldStreamer::classifyCell(Cell& cell, i32 chunkX, i32 chunkZ)
             remoteColumns_.erase(it);
             adoptColumn(cell, std::move(column));
         } else {
-            cell.state = CellState::Awaited;
+            setState(cell, CellState::Awaited);
         }
         return;
     }
@@ -2358,9 +2378,9 @@ void WorldStreamer::classifyCell(Cell& cell, i32 chunkX, i32 chunkZ)
     cell.chunkZ = chunkZ;
     cell.published = false;
     if (exists) {
-        cell.state = CellState::OnDisk;
+        setState(cell, CellState::OnDisk);
     } else {
-        cell.state = generator_ != nullptr ? CellState::Ungenerated : CellState::Absent;
+        setState(cell, generator_ != nullptr ? CellState::Ungenerated : CellState::Absent);
     }
 }
 
@@ -2396,14 +2416,12 @@ void WorldStreamer::adoptColumn(Cell& cell, std::unique_ptr<world::ChunkColumn> 
     // every frame and `tick()` invalidates on the way in -- an ordering nothing
     // enforced, and one that anything reading the tick outside a tick breaks.
     // Caught by AddressSanitizer as a heap-use-after-free.
-    if (tick_ != nullptr) {
-        tick_->invalidateColumnCache();
-    }
+    forgetColumns();
 
     cell.column = std::move(column);
     cell.chunkX = chunkX;
     cell.chunkZ = chunkZ;
-    cell.state = CellState::Loaded;
+    setState(cell, CellState::Loaded);
     cell.published = false;
     cell.freshlyAdopted = true;
     // A column the map may have a sample of from a previous visit, and one it
@@ -2862,14 +2880,12 @@ void WorldStreamer::dropCell(Cell& cell, ChunkRenderer& renderer)
         }
     }
     cell.column.reset();
-    cell.state = CellState::Empty;
+    setState(cell, CellState::Empty);
     cell.published = false;
 
     // Same contract as adoptColumn: the column this cell held may have just
     // been freed, and the tick caches a raw pointer to it.
-    if (tick_ != nullptr) {
-        tick_->invalidateColumnCache();
-    }
+    forgetColumns();
 }
 
 bool WorldStreamer::neighboursReady(i32 chunkX, i32 chunkZ) const
@@ -3119,6 +3135,7 @@ void WorldStreamer::update(ChunkRenderer& renderer, i32 cameraChunkX, i32 camera
         centreSet_ = true;
         centreX_ = cameraChunkX;
         centreZ_ = cameraChunkZ;
+        ++gridRevision_;
         updateGridBase();
         renderer.setCentre(cameraChunkX, cameraChunkZ);
         publishRetireCentre();
@@ -3179,9 +3196,12 @@ void WorldStreamer::update(ChunkRenderer& renderer, i32 cameraChunkX, i32 camera
     // means what it says: the frame cost is a lookup, not an SD operation. A
     // cell whose group has not been listed yet is left Empty and asked about
     // again next frame -- see classifyCell.
-    stats_.unclassified = 0;
-    {
+    //
+    // Not walked while the grid is as the last walk left it and that left
+    // nothing unanswered: there is no Empty cell and no stale one to find.
+    if (classifiedRevision_ != gridRevision_ || stats_.unclassified != 0) {
     MC_SECTION("stream.classify");
+    stats_.unclassified = 0;
     for (const Offset& offset : spiral_) {
         const i32 cx = centreX_ + offset.dx;
         const i32 cz = centreZ_ + offset.dz;
@@ -3199,6 +3219,7 @@ void WorldStreamer::update(ChunkRenderer& renderer, i32 cameraChunkX, i32 camera
             ++stats_.unclassified;
         }
     }
+    classifiedRevision_ = gridRevision_;
     }
 
     // **Republish everything the camera has just brought back into range.**
@@ -3225,12 +3246,17 @@ void WorldStreamer::update(ChunkRenderer& renderer, i32 cameraChunkX, i32 camera
 
     // Then read what the world already has, nearest first and within the
     // budget, and count what it does not.
+    //
+    // Not walked while the grid and the radius are as the last scan left them
+    // and it found nothing on the card: the only thing to come of it would be
+    // the same count of columns still to be generated.
+    int pendingReads = 0;
+    if (scannedRevision_ != gridRevision_ || scannedRadius_ != admitRadius()
+        || scannedPending_ != 0) {
+    MC_SECTION("stream.loadScan");
     int loaded = 0;
     int pending = 0;
-    int pendingReads = 0;
     int pendingGeneration = 0;
-    {
-    MC_SECTION("stream.loadScan");
     for (const Offset& offset : spiral_) {
         const i32 cx = centreX_ + offset.dx;
         const i32 cz = centreZ_ + offset.dz;
@@ -3283,8 +3309,12 @@ void WorldStreamer::update(ChunkRenderer& renderer, i32 cameraChunkX, i32 camera
             }
         }
     }
+    scannedRevision_ = gridRevision_;
+    scannedRadius_ = admitRadius();
+    scannedPending_ = pending;
+    scannedUngenerated_ = pendingGeneration;
     }
-    stats_.pendingGeneration = pendingGeneration;
+    stats_.pendingGeneration = scannedUngenerated_;
 
     // **After the whole spiral, because the slate is the head of it.** The scan
     // above is what put the grid in the state this reads.
@@ -3299,7 +3329,7 @@ void WorldStreamer::update(ChunkRenderer& renderer, i32 cameraChunkX, i32 camera
         pumpGeneration(budget);
     }
 
-    stats_.pendingColumns = pending;
+    stats_.pendingColumns = scannedPending_;
     stats_.pendingReads = pendingReads;
 
     // With no worker the generator ran on this thread, so its counters can be
@@ -3980,10 +4010,10 @@ void WorldStreamer::enforceMemoryBudget(ChunkRenderer& renderer)
 
 void WorldStreamer::countResidency()
 {
-    // **The counts every frame; the byte total occasionally.** The walk itself
-    // is 729 integer comparisons and is not worth avoiding -- and the counts are
-    // read by tests and by anything that wants to know whether the world around
-    // the player is complete, so they must not lag. `memoryUsage()` is the
+    // **The counts whenever the grid has moved; the byte total occasionally.**
+    // The counts are read by tests and by anything that wants to know whether
+    // the world around the player is complete, so they must not lag.
+    // `memoryUsage()` is the
     // expensive part: it walks a column's eight sections *and* its preserved NBT
     // tags, once per resident column, and it feeds a number on the debug page
     // and nothing else. A byte total that updates twice a second is as useful as
@@ -3995,6 +4025,10 @@ void WorldStreamer::countResidency()
         stats_.blockBytes = 0;
     }
     stats_.admitRadius = admitRadius();
+    if (!withBytes && countedRevision_ == gridRevision_) {
+        return;
+    }
+    countedRevision_ = gridRevision_;
 
     stats_.columnsResident = 0;
     stats_.columnsMissing = 0;

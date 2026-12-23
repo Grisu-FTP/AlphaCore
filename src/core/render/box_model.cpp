@@ -75,6 +75,18 @@ i16 sheetV(int originTexels, float pageFractionRaw)
     return i16(units >= 0.0f ? units + 0.5f : units - 0.5f);
 }
 
+// Turns a box's corners in one plane, `a` toward `b`: (y, z) about x, (z, x)
+// about y and (x, y) about z are the same two lines.
+void turnCorners(float a[8], float b[8], float sine, float cosine)
+{
+    for (int i = 0; i < 8; ++i) {
+        const float ta = a[i] * cosine - b[i] * sine;
+        const float tb = a[i] * sine + b[i] * cosine;
+        a[i] = ta;
+        b[i] = tb;
+    }
+}
+
 }  // namespace
 
 Placement placeModel(double x, double y, double z, float yawRadians, float fallRadians,
@@ -211,78 +223,70 @@ int buildBox(const ModelPart& part, const Placement& place, texture::EntitySkin 
     int originV = 0;
     texture::skinOrigin(skin, &originU, &originV);
 
-    // The part's own rotation, applied to a corner before the pivot is added.
+    // **The eight corners once, not once a face**: each is on three of them.
+    //
+    // The part's own rotation is applied to a corner before the pivot is added.
     // **X first, then Y, then Z** -- the three `glRotatef` calls in `render`
     // are written Z, Y, X and post-multiply, so the matrix is Rz Ry Rx and a
     // point meets Rx first. Getting this backwards is invisible on a boat,
     // whose only non-zero angle is one, and wrong on anything with two.
-    const float sinX = MathHelper::sin(part.angleX);
-    const float cosX = MathHelper::cos(part.angleX);
-    const float sinY = MathHelper::sin(part.angleY);
-    const float cosY = MathHelper::cos(part.angleY);
-    const float sinZ = MathHelper::sin(part.angleZ);
-    const float cosZ = MathHelper::cos(part.angleZ);
+    //
+    // A turn by exactly nothing is skipped, which is most of them: it would
+    // multiply by one and add zero.
+    float px[8], py[8], pz[8];
+    for (int i = 0; i < 8; ++i) {
+        px[i] = cx[i];
+        py[i] = cy[i];
+        pz[i] = cz[i];
+    }
+    if (part.angleX != 0.0f) {
+        turnCorners(py, pz, MathHelper::sin(part.angleX), MathHelper::cos(part.angleX));
+    }
+    if (part.angleY != 0.0f) {
+        turnCorners(pz, px, MathHelper::sin(part.angleY), MathHelper::cos(part.angleY));
+    }
+    if (part.angleZ != 0.0f) {
+        turnCorners(px, py, MathHelper::sin(part.angleZ), MathHelper::cos(part.angleZ));
+    }
+
+    i16 corner[8][3];
+    for (int i = 0; i < 8; ++i) {
+        // The rotation point is added *after* the rotation, because the box is
+        // defined relative to it -- that is the whole meaning of a rotation
+        // point.
+        const float x = px[i] + part.pivotX;
+        const float y = py[i] + part.pivotY;
+        const float z = pz[i] + part.pivotZ;
+        corner[i][0] = toUnits(place.x + double(x * place.ax[0] + y * place.ay[0]
+                                                + z * place.az[0]));
+        corner[i][1] = toUnits(place.y + double(x * place.ax[1] + y * place.ay[1]
+                                                + z * place.az[1]));
+        corner[i][2] = toUnits(place.z + double(x * place.ax[2] + y * place.ay[2]
+                                                + z * place.az[2]));
+    }
 
     int written = 0;
     for (int q = 0; q < 6; ++q) {
         const Quad& quad = quads[q];
 
-        // `ll(vertices, u1, v1, u2, v2)` writes these four pairs in this order.
-        // Note that it is not a simple min/max walk: vertex 0 takes u2 and
-        // vertex 1 takes u1, which is what winds the quad the way the class
-        // file winds it.
-        const float us[4] = {float(quad.u2) / kPageU - kFudgeU,
-                             float(quad.u1) / kPageU + kFudgeU,
-                             float(quad.u1) / kPageU + kFudgeU,
-                             float(quad.u2) / kPageU - kFudgeU};
-        const float vs[4] = {float(quad.v1) / kPageV + kFudgeV,
-                             float(quad.v1) / kPageV + kFudgeV,
-                             float(quad.v2) / kPageV - kFudgeV,
-                             float(quad.v2) / kPageV - kFudgeV};
+        // `ll(vertices, u1, v1, u2, v2)` writes the pairs (u2, v1), (u1, v1),
+        // (u1, v2), (u2, v2) in this order. Note that it is not a simple
+        // min/max walk: vertex 0 takes u2 and vertex 1 takes u1, which is what
+        // winds the quad the way the class file winds it.
+        const i16 u1 = sheetU(originU, float(quad.u1) / kPageU + kFudgeU);
+        const i16 u2 = sheetU(originU, float(quad.u2) / kPageU - kFudgeU);
+        const i16 v1 = sheetV(originV, float(quad.v1) / kPageV + kFudgeV);
+        const i16 v2 = sheetV(originV, float(quad.v2) / kPageV - kFudgeV);
 
         for (int c = 0; c < 4; ++c) {
-            const int index = quad.corner[c];
-            float px = cx[index];
-            float py = cy[index];
-            float pz = cz[index];
-
-            // Rx
-            float ty = py * cosX - pz * sinX;
-            float tz = py * sinX + pz * cosX;
-            py = ty;
-            pz = tz;
-            // Ry
-            float tx = px * cosY + pz * sinY;
-            tz = pz * cosY - px * sinY;
-            px = tx;
-            pz = tz;
-            // Rz
-            tx = px * cosZ - py * sinZ;
-            ty = px * sinZ + py * cosZ;
-            px = tx;
-            py = ty;
-
-            // The rotation point is added *after* the rotation, because the box
-            // is defined relative to it -- that is the whole meaning of a
-            // rotation point.
-            px += part.pivotX;
-            py += part.pivotY;
-            pz += part.pivotZ;
-
-            const double wx = place.x + double(px * place.ax[0] + py * place.ay[0]
-                                               + pz * place.az[0]);
-            const double wy = place.y + double(px * place.ax[1] + py * place.ay[1]
-                                               + pz * place.az[1]);
-            const double wz = place.z + double(px * place.ax[2] + py * place.ay[2]
-                                               + pz * place.az[2]);
-
+            const i16* at = corner[quad.corner[c]];
             mesh::DetailVertex& v = out[written];
-            v.x = toUnits(wx);
-            v.y = toUnits(wy);
-            v.z = toUnits(wz);
+            v.x = at[0];
+            v.y = at[1];
+            v.z = at[2];
             v.face = 0;
-            v.u = sheetU(originU, us[c]);
-            v.v = sheetV(originV, vs[c]);
+            v.u = c == 0 || c == 3 ? u2 : u1;
+            v.v = c < 2 ? v1 : v2;
             v.r = kModelShade;
             v.g = kModelShade;
             v.b = kModelShade;

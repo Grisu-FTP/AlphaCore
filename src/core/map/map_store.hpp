@@ -91,8 +91,16 @@ inline int patchIndex(int localX, int localZ)
     return localX * kChunkPixels + (kChunkPixels - 1 - localZ);
 }
 
+struct MapChunkPos {
+    i32 x = 0;
+    i32 z = 0;
+};
+
 class MapStore {
 public:
+    // How many changed chunks are remembered between two paints, see below.
+    static constexpr int kMaxChanges = 24;
+
     struct Stats {
         int chunks = 0;      // held right now
         usize bytes = 0;     // what they cost
@@ -137,8 +145,9 @@ public:
     u32 sampleSerial(i32 chunkX, i32 chunkZ) const;
 
     // Marks a chunk as still wanted, so eviction takes something else first.
-    // The screen calls it for the chunks under the visible window.
-    void touch(i32 chunkX, i32 chunkZ);
+    // The screen calls it for the chunks under the visible window. False when
+    // the chunk is not held, so a caller that needs both asks once.
+    bool touch(i32 chunkX, i32 chunkZ);
 
     // ------------------------------------------------------------------
     // The drawn pixels.
@@ -165,6 +174,25 @@ public:
     // not stored.
     MapPixel* claimPatch(i32 chunkX, i32 chunkZ, u32 stamp);
 
+    // ------------------------------------------------------------------
+    // What a picture already on the screen has to repair.
+    //
+    // Every chunk whose pixels changed since `clearChanges`, each one once: the
+    // one that was stored, the one south of it, and one that was evicted. More
+    // than `kMaxChanges` of them and the list is lost, as it is when everything
+    // was thrown away, and only a whole redraw is right then. `MapPainter` is
+    // what reads it and clears it; a screen that draws whole windows can ignore
+    // it.
+    // ------------------------------------------------------------------
+    int changedCount() const { return changedCount_; }
+    MapChunkPos changedChunk(int i) const { return changed_[i]; }
+    bool changesLost() const { return changesLost_; }
+    void clearChanges()
+    {
+        changedCount_ = 0;
+        changesLost_ = false;
+    }
+
     void clear();
 
     const Stats& stats() const { return stats_; }
@@ -188,6 +216,16 @@ private:
 
     const Entry* entryAt(i32 chunkX, i32 chunkZ) const;
 
+    void noteChanged(i32 chunkX, i32 chunkZ);
+    void loseChanges()
+    {
+        changedCount_ = 0;
+        changesLost_ = true;
+    }
+
+    // Where the entry that was used longest ago is. The store must hold some.
+    usize takeOldest();
+
     // Marks the chunk south of this one as needing to be drawn again.
     void invalidateSouthOf(i32 chunkX, i32 chunkZ);
 
@@ -195,14 +233,11 @@ private:
     // capacity, so the load factor never passes a half and a probe is short.
     // The index holds positions in `entries_`, or -1.
     //
-    // **Eviction rebuilds the index rather than deleting from it.** Deleting
-    // from a linear-probe table means shifting a run back, which is easy to get
-    // subtly wrong, and a rebuild is one pass over at most a few thousand
-    // slots against an event that happens at most twice a frame and only once
-    // the store is full. The cost is named here so it is a choice rather than
-    // something to discover later.
+    // Eviction takes one key out by shifting the run behind it back, so there
+    // are no tombstones and a probe still ends at the first empty slot.
     int slotOf(i32 chunkX, i32 chunkZ) const;
-    void rebuildIndex();
+    void removeFromIndex(i32 chunkX, i32 chunkZ);
+    void addToIndex(i32 chunkX, i32 chunkZ, i32 at);
 
     std::vector<Key> keys_;  // of `entries_`, one for one
     std::vector<Entry> entries_;
@@ -215,6 +250,25 @@ private:
     // find one.
     int capacity_ = 0;
     u32 tick_ = 0;
+
+    // **The oldest entries as of the last scan, oldest first.** Uses only ever
+    // get newer, so one whose `used` has not moved since is still older than
+    // everything the scan passed over, and the first of those is the oldest of
+    // all. A full store therefore pays for a scan every sixteenth eviction at
+    // best, and evicts exactly what a scan every time would.
+    static constexpr int kOldest = 16;
+    struct Candidate {
+        u32 used = 0;
+        i32 at = 0;
+    };
+    Candidate oldest_[kOldest];
+    int oldestCount_ = 0;
+    int oldestNext_ = 0;
+
+    MapChunkPos changed_[kMaxChanges];
+    int changedCount_ = 0;
+    bool changesLost_ = true;
+
     Stats stats_;
 };
 

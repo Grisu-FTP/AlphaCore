@@ -186,24 +186,13 @@ enum class ParticleLight : u8 {
 };
 
 struct Particle {
-    // **The box is the authority and the position is derived from it**, which
-    // is the way round `Entity` has it -- `moveEntity` clips the box and then
-    // reads the position back out of it.
-    //
-    // Deriving the other way costs a particle its floor. The clip lands the
-    // box's bottom exactly on the block's top; rebuilding that box next tick
-    // from a rounded centre puts it a fraction of an ulp *below*, and the very
-    // next `calculateYOffset` -- whose guard is `mover.minY >= block.maxY` --
-    // then declines to stop it and the fleck falls through the world. That is
-    // not a hypothetical: it is what the first version of this did, and the
-    // test that caught it is `particles_fall_land_and_stop`.
-    AABB box{};
+    // **What a frame reads comes first, together**: the three passes walk this
+    // pool up to six times a frame, and the tick once in three.
 
     // `prev` is last tick's position, kept so a frame between two ticks can
     // interpolate rather than stepping at 20 Hz.
     double x = 0.0, y = 0.0, z = 0.0;
     double prevX = 0.0, prevY = 0.0, prevZ = 0.0;
-    double motionX = 0.0, motionY = 0.0, motionZ = 0.0;
 
     // `particleScale`, the live value the quad is built from. Four kinds
     // rewrite it every frame out of `birthScale` and their age; the rest never
@@ -216,11 +205,6 @@ struct Particle {
     // A field rather than a recomputation for the same reason it is a field in
     // the jar: the ramp is not invertible.
     float birthScale = 1.0f;
-
-    // `Entity.particleGravity` -- `h`. **Zero on the base class**, which is the
-    // thing to notice: smoke, flame, reddust and the bubble have no gravity at
-    // all, and the ones that fall do so because their own constructor set this.
-    float gravity = 0.0f;
 
     // Where in the tile this fleck came from: 0..3 in quarters, as
     // `particleTextureJitterX/Y`. **Only the two sheets that show a quarter of
@@ -253,6 +237,28 @@ struct Particle {
 
     ParticleKind kind = ParticleKind::Digging;
     ParticleLight lighting = ParticleLight::World;
+
+    // **And what only the tick reads.**
+
+    // **The box is the authority and the position is derived from it**, which
+    // is the way round `Entity` has it -- `moveEntity` clips the box and then
+    // reads the position back out of it.
+    //
+    // Deriving the other way costs a particle its floor. The clip lands the
+    // box's bottom exactly on the block's top; rebuilding that box next tick
+    // from a rounded centre puts it a fraction of an ulp *below*, and the very
+    // next `calculateYOffset` -- whose guard is `mover.minY >= block.maxY` --
+    // then declines to stop it and the fleck falls through the world. That is
+    // not a hypothetical: it is what the first version of this did, and the
+    // test that caught it is `particles_fall_land_and_stop`.
+    AABB box{};
+
+    double motionX = 0.0, motionY = 0.0, motionZ = 0.0;
+
+    // `Entity.particleGravity` -- `h`. **Zero on the base class**, which is the
+    // thing to notice: smoke, flame, reddust and the bubble have no gravity at
+    // all, and the ones that fall do so because their own constructor set this.
+    float gravity = 0.0f;
 
     bool onGround = false;
 
@@ -330,7 +336,15 @@ public:
     // One 20 Hz tick of the whole pool -- each kind's own `onUpdate`.
     void tick(const tick::TickWorld& world);
 
-    void clear() { particles_.clear(); }
+    void clear()
+    {
+        particles_.clear();
+        sheets_ = 0;
+    }
+
+    // **Whether any particle in the pool is on this sheet.** Usually two of the
+    // three have none, and a pass over one of those has nothing to look for.
+    bool hasSheet(ParticleSheet sheet) const { return (sheets_ & sheetBit(sheet)) != 0; }
 
     int count() const { return particles_.size(); }
     const Particle& operator[](int i) const { return particles_[i]; }
@@ -342,6 +356,8 @@ public:
     JavaRandom& random() { return rand_; }
 
 private:
+    static constexpr u8 sheetBit(ParticleSheet sheet) { return u8(1u << unsigned(sheet)); }
+
     // The base `EntityFX` constructor: the jitter, the renormalise and the lift. Every
     // kind runs it, and most then overwrite part of what it produced.
     Particle* construct(const tick::TickWorld& world, double px, double py, double pz,
@@ -358,6 +374,9 @@ private:
     friend void bindParticles(tick::TickWorld& world, ParticleSystem* system);
 
     SegmentedPool<Particle, kInitialCapacity> particles_;
+    // One bit a `ParticleSheet`: added to by a spawn, counted again by the tick,
+    // which is the only thing that removes one.
+    u8 sheets_ = 0;
     u32 refused_ = 0;
     JavaRandom rand_;
 };

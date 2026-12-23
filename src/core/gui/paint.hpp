@@ -129,4 +129,13 @@ inline constexpr float kMaxArrowLength = 16.0f;
 void drawArrow(const Surface& surface, float centreX, float centreY, float angle,
                const ArrowShape& shape, Pixel fill, Pixel outline);
 
+// The square `drawArrow` never writes outside of, at any angle, outline and
+// all. Not clipped to any surface.
+struct ArrowBounds {
+    int x = 0;
+    int y = 0;
+    int edge = 0;
+};
+ArrowBounds arrowBounds(float centreX, float centreY, float length);
+
 }  // namespace mc::gui

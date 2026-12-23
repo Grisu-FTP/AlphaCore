@@ -145,15 +145,11 @@ inline constexpr int kCollectTicks = 3;
 class Explosion;
 
 struct ItemEntity {
-    // **The box is the authority and the position is derived from it**, for
-    // exactly the reason `Particle` gives at length: rebuilding the box from a
-    // rounded centre each tick puts its bottom a fraction of an ulp below the
-    // block it landed on, and `calculateYOffset` then declines to stop it.
-    AABB box{};
+    // **What a frame reads comes first, together**: the two sheets' passes, the
+    // shadows and the flames all walk this pool every frame.
 
     double x = 0.0, y = 0.0, z = 0.0;
     double prevX = 0.0, prevY = 0.0, prevZ = 0.0;
-    double motionX = 0.0, motionY = 0.0, motionZ = 0.0;
 
     // What is in it. An id and a count, as the save format has it; the damage
     // rides along so a worn tool that is dropped and picked up again is the
@@ -161,6 +157,48 @@ struct ItemEntity {
     item::ItemId item = 0;
     int count = 0;
     i16 damage = 0;
+
+    // `age`, `delayBeforeCanPickup`, and `hoverStart` -- the last being a
+    // random phase in radians so a heap of items does not bob in lockstep.
+    int age = 0;
+    int pickupDelay = 0;
+    float hoverPhase = 0.0f;
+
+    // `rotationYaw`, random at spawn. The renderer spins the item from this.
+    float yaw = 0.0f;
+
+    // `(sky << 4) | block` where it is, resampled every tick as the original
+    // resamples it every frame.
+    u8 light = 0;
+
+    // **`EntityItem`'s field -- the five points of health a dropped stack has**, and `Entity`'s field,
+    // the fire counter every entity carries. The two together are what makes a
+    // stack thrown into a fire burn up: `moveEntity`'s tail deals one point a
+    // tick and `EntityItem`'s method calls `setDead()` at zero, so five ticks in a
+    // flame is the end of it. See core/entity/fire_entry.hpp.
+    i16 health = kItemHealth;
+    i16 fire = 0;
+
+    // **`EntityPickupFX`: the three ticks a collected stack spends flying to
+    // whoever took it.** Zero while it is lying about; set to 1 on the tick it
+    // is collected, after which it is no longer anyone's to pick up, ageing,
+    // falling or saving -- only drawn, sliding from where it lay towards
+    // `collectX/Y/Z` along the square of the fraction. Not saved: the stack is
+    // already in the collector's inventory.
+    int collectTicks = 0;
+    double collectX = 0.0, collectY = 0.0, collectZ = 0.0;
+
+    // **And what only the tick and the session read.**
+
+    // **The box is the authority and the position is derived from it**, for
+    // exactly the reason `Particle` gives at length: rebuilding the box from a
+    // rounded centre each tick puts its bottom a fraction of an ulp below the
+    // block it landed on, and `calculateYOffset` then declines to stop it.
+    AABB box{};
+
+    double motionX = 0.0, motionY = 0.0, motionZ = 0.0;
+
+    bool onGround = false;
 
     // **The server's id for this item, and zero when there is no server.**
     // Every `Entity` in a1.1.2 carries an `entityId` in both kinds of game. A
@@ -177,42 +215,10 @@ struct ItemEntity {
     // while `entityId` is zero.
     double serverX = 0.0, serverY = 0.0, serverZ = 0.0;
 
-    // `age`, `delayBeforeCanPickup`, and `hoverStart` -- the last being a
-    // random phase in radians so a heap of items does not bob in lockstep.
-    int age = 0;
-    int pickupDelay = 0;
-    float hoverPhase = 0.0f;
-
-    // `rotationYaw`, random at spawn. The renderer spins the item from this.
-    float yaw = 0.0f;
-
-    // `(sky << 4) | block` where it is, resampled every tick as the original
-    // resamples it every frame.
-    u8 light = 0;
-
-    bool onGround = false;
-
-    // **`EntityPickupFX`: the three ticks a collected stack spends flying to
-    // whoever took it.** Zero while it is lying about; set to 1 on the tick it
-    // is collected, after which it is no longer anyone's to pick up, ageing,
-    // falling or saving -- only drawn, sliding from where it lay towards
-    // `collectX/Y/Z` along the square of the fraction. Not saved: the stack is
-    // already in the collector's inventory.
-    int collectTicks = 0;
-    double collectX = 0.0, collectY = 0.0, collectZ = 0.0;
-
     // `Entity`'s `aV` and `c`, which is all a splash needs. Not saved: the jar
     // does not save it either, and a stack reloaded in a river should not
     // splash on the tick the world opens.
     WaterEntry water{};
-
-    // **`EntityItem`'s field -- the five points of health a dropped stack has**, and `Entity`'s field,
-    // the fire counter every entity carries. The two together are what makes a
-    // stack thrown into a fire burn up: `moveEntity`'s tail deals one point a
-    // tick and `EntityItem`'s method calls `setDead()` at zero, so five ticks in a
-    // flame is the end of it. See core/entity/fire_entry.hpp.
-    i16 health = kItemHealth;
-    i16 fire = 0;
 
     bool alive() const { return count > 0; }
     bool collecting() const { return collectTicks > 0; }

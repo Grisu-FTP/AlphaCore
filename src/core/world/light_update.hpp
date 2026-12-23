@@ -42,6 +42,7 @@
 #include "core/block/registry.hpp"
 #include "core/util/types.hpp"
 #include "core/world/chunk.hpp"
+#include "core/world/column_cache.hpp"
 
 #include <cstddef>
 #include <vector>
@@ -100,6 +101,10 @@ public:
     // longer resident, and while that is harmless (they read as absent) it is
     // pointless work.
     void reset();
+
+    // The cache holds raw pointers into whatever owns the columns; whoever moves
+    // or frees one says so. `drain` and `blockChanged` do it on the way in.
+    void invalidateColumnCache() { columns_.clear(); }
 
     struct Stats {
         u64 cellsSettled = 0;   // cells whose stored light actually moved
@@ -163,20 +168,45 @@ private:
         }
     };
 
-    // ---- column access, with the same one-entry cache the tick uses --------
-    ChunkColumn* columnAtBlock(i32 x, i32 z);
-    void invalidateColumnCache() { cachedValid_ = false; }
+    // ---- one cell, looked up once --------------------------------------------
 
-    u8 lightAt(Kind kind, i32 x, int y, i32 z);
-    void setLightAt(Kind kind, i32 x, int y, i32 z, u8 value);
+    // A cell and where it is stored. `column` is null for one nothing holds:
+    // outside the world vertically, or in a column that is not resident. Such a
+    // cell is never lit from here and lights nothing.
+    struct Spot {
+        ChunkColumn* column = nullptr;
+        Section* section = nullptr;
+        int index = 0;  // Section::index
+        i32 x = 0;
+        i32 z = 0;
+        int y = 0;
+    };
 
-    // The value this cell holds *of itself*, before any neighbour is consulted:
-    // for block light the block's own emission, for sky light 15 wherever the
-    // column's height map says the cell can see the sky. Zero everywhere else.
-    u8 sourceAt(Kind kind, i32 x, int y, i32 z);
+    ChunkColumn* columnAt(i32 chunkX, i32 chunkZ);
+    Spot spotAt(i32 x, int y, i32 z);
 
-    u8 opacityAt(i32 x, int y, i32 z);
+    // The cell beside `from` through face `d`: another index into the same
+    // section fifteen times out of sixteen.
+    Spot beside(const Spot& from, int d);
 
+    static NibbleArray& plane(Kind kind, Section& section)
+    {
+        return kind == Kind::Sky ? section.skyLight() : section.blockLight();
+    }
+    static u8 lightAt(Kind kind, const Spot& at)
+    {
+        return at.column == nullptr ? u8(0) : plane(kind, *at.section).get(at.index);
+    }
+    void setLightAt(Kind kind, const Spot& at, u8 value);
+
+    // What the cell would hold with every neighbour dark: 15 where it sees the
+    // sky, the block's own emission for block light, and 0 otherwise.
+    static u8 sourceAt(Kind kind, const Spot& at);
+
+    void push(Queue* queue, const Spot& at, u8 level)
+    {
+        push(queue, at.x, at.y, at.z, level);
+    }
     void push(Queue* queue, i32 x, int y, i32 z, u8 level);
     void noteSectionLit(i32 x, int y, i32 z);
 
@@ -194,10 +224,7 @@ private:
     Queue remove_[2];
     Queue add_[2];
 
-    ChunkColumn* cached_ = nullptr;
-    i32 cachedX_ = 0;
-    i32 cachedZ_ = 0;
-    bool cachedValid_ = false;
+    ColumnCache columns_;
 
     // Sections reported this drain, so `sectionLit` fires once each rather than
     // once per cell. A short array with a linear scan: a single edit's light

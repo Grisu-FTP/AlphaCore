@@ -179,10 +179,19 @@ double lerp(double prev, double now, float partial)
     return prev + (now - prev) * double(partial);
 }
 
+// What `forEachBurning` hands each entity to. A virtual call kept out of line,
+// as the shadows' is and for the same reason; see shadow_mesh.cpp.
+class BurningVisitor {
+public:
+    virtual void operator()(const Burning& b) = 0;
+
+protected:
+    ~BurningVisitor() = default;
+};
+
 // **Every burning entity in the scene**, pool by pool. The tally and the build
 // both walk this, so they see the same entities at the same positions.
-template <class Visit>
-void forEachBurning(const FireScene& scene, float partial, Visit visit)
+void forEachBurning(const FireScene& scene, float partial, BurningVisitor& visit)
 {
     if (scene.mobs != nullptr) {
         const entity::MobSystem& pool = *scene.mobs;
@@ -289,6 +298,66 @@ bool placeBurning(const Burning& b, double originX, double originY, double origi
            && canSee(view, *px, *py, *pz, double(b.width) + double(b.height) + 1.0);
 }
 
+struct FireOrigin {
+    double x, y, z;
+    const EntityView* view;
+};
+
+class BurningTally final : public BurningVisitor {
+public:
+    explicit BurningTally(const FireOrigin& origin) : origin_(origin) {}
+
+    [[gnu::noinline]] void operator()(const Burning& b) override
+    {
+        double px = 0.0;
+        double py = 0.0;
+        double pz = 0.0;
+        if (placeBurning(b, origin_.x, origin_.y, origin_.z, origin_.view, &px, &py, &pz)) {
+            tally.add(px, py, pz, entityFireLayers(b.width, b.height) * 4);
+        }
+    }
+
+    DrawRingTally tally;
+
+private:
+    const FireOrigin& origin_;
+};
+
+class FireBuilder final : public BurningVisitor {
+public:
+    FireBuilder(const FireOrigin& origin, DrawCutoff& cutoff, int tile, FireFacing facing,
+                mesh::DetailVertex* out, int max)
+        : origin_(origin), cutoff_(cutoff), facing_(facing), tile_(tile), out_(out), max_(max)
+    {
+    }
+
+    [[gnu::noinline]] void operator()(const Burning& b) override
+    {
+        double px = 0.0;
+        double py = 0.0;
+        double pz = 0.0;
+        if (!placeBurning(b, origin_.x, origin_.y, origin_.z, origin_.view, &px, &py, &pz)) {
+            return;
+        }
+        const int cost = entityFireLayers(b.width, b.height) * 4;
+        if (!cutoff_.admit(px, py, pz, cost) || written + cost > max_) {
+            return;
+        }
+        written += buildEntityFire(px, py, pz, b.width, b.height, tile_, facing_,
+                                   out_ + written, max_ - written);
+    }
+
+    int written = 0;
+
+private:
+    const FireOrigin& origin_;
+    DrawCutoff& cutoff_;
+    FireFacing facing_;
+    int tile_;
+    mesh::DetailVertex* out_;
+    int max_;
+};
+
 }  // namespace
 
 int buildEntityFires(const FireScene& scene, float viewYawDegrees, double originX,
@@ -316,37 +385,18 @@ int buildEntityFires(const FireScene& scene, float viewYawDegrees, double origin
     // sunrise draws the flames of the nearest -- it used to take the pools in
     // order until the buffer ran out, which lit whichever mobs sat early in the
     // pool and none of the carts or the stacks after them.
-    DrawRingTally tally;
-    forEachBurning(scene, partial, [&](const Burning& b) {
-        double px = 0.0;
-        double py = 0.0;
-        double pz = 0.0;
-        if (placeBurning(b, originX, originY, originZ, view, &px, &py, &pz)) {
-            tally.add(px, py, pz, entityFireLayers(b.width, b.height) * 4);
-        }
-    });
-    if (tally.total() == 0) {
+    const FireOrigin origin{originX, originY, originZ, view};
+    BurningTally tally(origin);
+    forEachBurning(scene, partial, tally);
+    if (tally.tally.total() == 0) {
         return 0;
     }
     DrawCutoff cutoff;
-    cutoff.settle(tally, max);
+    cutoff.settle(tally.tally, max);
 
-    int written = 0;
-    forEachBurning(scene, partial, [&](const Burning& b) {
-        double px = 0.0;
-        double py = 0.0;
-        double pz = 0.0;
-        if (!placeBurning(b, originX, originY, originZ, view, &px, &py, &pz)) {
-            return;
-        }
-        const int cost = entityFireLayers(b.width, b.height) * 4;
-        if (!cutoff.admit(px, py, pz, cost) || written + cost > max) {
-            return;
-        }
-        written += buildEntityFire(px, py, pz, b.width, b.height, tile, facing, out + written,
-                                   max - written);
-    });
-    return written;
+    FireBuilder builder(origin, cutoff, tile, facing, out, max);
+    forEachBurning(scene, partial, builder);
+    return builder.written;
 }
 
 }  // namespace mc::render

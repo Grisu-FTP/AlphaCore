@@ -186,6 +186,10 @@ void renderMapChunk(const MapChunkSample& sample, const MapChunkSample* north, i
 int refreshMapWindow(MapStore& store, const MapPalette& palette, const MapWindow& window,
                      const MapStyle& style, u32 stamp);
 
+// The same for one chunk: true when it was held, stale and drawn.
+bool refreshMapChunk(MapStore& store, const MapPalette& palette, i32 chunkX, i32 chunkZ,
+                     const MapStyle& style, u32 stamp);
+
 // Copies the window onto the surface. Every pixel is written -- ground with no
 // patch gets `style.unexplored` -- so the caller never has to clear first.
 //
@@ -210,6 +214,29 @@ int refreshMapWindow(MapStore& store, const MapPalette& palette, const MapWindow
 // lattice and so survive every zoom level intact.
 void renderMapWindow(const MapStore& store, const MapWindow& window, const MapStyle& style,
                      const MapSurface& surface);
+
+// A rectangle of a window's pixels, from its north-west corner.
+struct MapRect {
+    int x = 0;
+    int y = 0;
+    int width = 0;
+    int height = 0;
+
+    bool empty() const { return width <= 0 || height <= 0; }
+};
+
+// The part of `rect` that is inside the window, which may be none of it.
+MapRect clipToWindow(const MapWindow& window, const MapRect& rect);
+
+// The pixels one chunk covers, clipped to the window. Empty for a chunk the
+// window does not show.
+MapRect chunkRect(const MapWindow& window, i32 chunkX, i32 chunkZ);
+
+// `renderMapWindow` for part of a window: every pixel in `rect` comes out as the
+// whole render would leave it. Magnified, the rectangle grows to whole blocks
+// first. Returns what was written, clipped to the window.
+MapRect renderMapRect(const MapStore& store, const MapWindow& window, const MapRect& rect,
+                      const MapStyle& style, const MapSurface& surface);
 
 // The chunks a window touches, inclusive on both ends. What the caller iterates
 // to decide which chunks are worth sampling and which to keep alive in the
@@ -257,6 +284,10 @@ extern const char* const kCompass[8];
 // covering the detail the player zoomed in to see.
 void drawMarker(const MapSurface& surface, const MapWindow& window, double blockX, double blockZ,
                 float yawDegrees, float length, MapPixel fill, MapPixel outline);
+
+// Every pixel `drawMarker` could write for a marker here, at any yaw. Not
+// clipped, so a marker off the window has a rectangle off the window.
+MapRect markerRect(const MapWindow& window, double blockX, double blockZ, float length);
 
 // How many steps a yaw is rounded to before the marker is drawn, and the reason
 // there are any.

@@ -59,7 +59,10 @@ public:
     }
 
     Section() = default;
-    explicit Section(BlockId uniform) : uniform_(uniform) {}
+    explicit Section(BlockId uniform)
+        : uniform_(uniform), tickLayers_(block::ticksRandomly(uniform) ? 0xFFFF : 0)
+    {
+    }
 
     Section(const Section&) = delete;
     Section& operator=(const Section&) = delete;
@@ -93,7 +96,7 @@ public:
 
     // Whether any block id present here ticks randomly.
     //
-    // **Answered from one flag, kept as the palette changes** (`paletteTicks_`),
+    // **Answered from one mask, kept as blocks are written** (`tickLayers_`),
     // so neither the palette nor the index array is touched, which is
     // the whole point: the random tick reads 80 positions per chunk per tick
     // and a1.1.2 ticks a 19x19 square, so at render distance 8 that is 28,880
@@ -111,14 +114,16 @@ public:
     // setBlock only grows the palette, and compact() is what drops it.
     bool mayTickRandomly() const
     {
-        switch (encoding_) {
-        case SectionEncoding::Uniform:  return block::ticksRandomly(uniform_);
-        case SectionEncoding::Palette4:
-        case SectionEncoding::Palette8: return paletteTicks_;
-        case SectionEncoding::Direct16: return true;
-        }
-        return true;
+        return encoding_ == SectionEncoding::Direct16 || tickLayers_ != 0;
     }
+
+    // **Which of the sixteen layers may hold one**, bit 0 the lowest. The grass
+    // of a hillside is in two or three of them, and a sample that lands in any
+    // other needs no block looked up.
+    //
+    // It may name a layer that has none any more -- `setBlock` only ever adds,
+    // and `compact` or a bulk load counts again -- and never leaves one out.
+    u16 tickLayers() const { return tickLayers_; }
 
     // Whether any block id present here builds a tile entity -- the same
     // palette-only question as above, asked by the save path rather than the
@@ -199,11 +204,8 @@ private:
     void adoptFlat(const BlockId* flat, const BlockId* distinct, usize distinctCount);
 
     SectionEncoding encoding_ = SectionEncoding::Uniform;
-    // Whether any id in `palette_` ticks randomly. Moves with the palette:
-    // setPalette, setBlock's push_back and clone are the only places that write
-    // either.
-    bool paletteTicks_ = false;
     BlockId uniform_ = kAirBlock;
+    u16 tickLayers_ = 0;  // see tickLayers()
     std::vector<BlockId> palette_;
     std::unique_ptr<u8[]> indices_;      // Palette4: kVolume/2, Palette8: kVolume
     std::unique_ptr<BlockId[]> direct_;  // Direct16: kVolume entries

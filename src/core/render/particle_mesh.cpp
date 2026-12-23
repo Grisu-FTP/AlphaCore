@@ -144,6 +144,12 @@ int buildParticles(const entity::ParticleSystem& system, const Billboard& camera
         }
     }
 
+    // **Only now, with the cutoff settled**: the pass that settles it does so for
+    // the other two as well, and may be the one with nothing of its own to draw.
+    if (!system.hasSheet(sheet)) {
+        return 0;
+    }
+
     // A quarter of a tile for the two sheets cut out of an image whose tiles
     // are a whole block or a whole icon; the tile whole for a sprite.
     const bool quartered = sheet != entity::ParticleSheet::Particles;

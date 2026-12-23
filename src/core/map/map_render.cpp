@@ -141,6 +141,26 @@ void renderMapChunk(const MapChunkSample& sample, const MapChunkSample* north, i
     }
 }
 
+bool refreshMapChunk(MapStore& store, const MapPalette& palette, i32 chunkX, i32 chunkZ,
+                     const MapStyle& style, u32 stamp)
+{
+    if (!store.patchStale(chunkX, chunkZ, stamp)) {
+        return false;
+    }
+    const MapChunkSample* sample = store.find(chunkX, chunkZ);
+    // `claimPatch` only stamps an entry and hands back a pointer into it -- it
+    // never inserts and never evicts -- so these two stay valid across it. That
+    // is the whole reason the patch lives in the same entry as the sample rather
+    // than in a table of its own.
+    const MapChunkSample* north = store.find(chunkX, chunkZ - 1);
+    MapPixel* patch = store.claimPatch(chunkX, chunkZ, stamp);
+    if (sample == nullptr || patch == nullptr) {
+        return false;  // patchStale already said no, but be explicit
+    }
+    renderMapChunk(*sample, north, chunkX, chunkZ, palette, style, patch);
+    return true;
+}
+
 int refreshMapWindow(MapStore& store, const MapPalette& palette, const MapWindow& window,
                      const MapStyle& style, u32 stamp)
 {
@@ -153,24 +173,7 @@ int refreshMapWindow(MapStore& store, const MapPalette& palette, const MapWindow
     int drawn = 0;
     for (i32 chunkZ = minChunkZ; chunkZ <= maxChunkZ; ++chunkZ) {
         for (i32 chunkX = minChunkX; chunkX <= maxChunkX; ++chunkX) {
-            if (!store.patchStale(chunkX, chunkZ, stamp)) {
-                continue;
-            }
-            const MapChunkSample* sample = store.find(chunkX, chunkZ);
-            if (sample == nullptr) {
-                continue;  // patchStale already said no, but be explicit
-            }
-            // `claimPatch` only stamps an entry and hands back a pointer into
-            // it -- it never inserts and never evicts -- so these two stay
-            // valid across it. That is the whole reason the patch lives in the
-            // same entry as the sample rather than in a table of its own.
-            const MapChunkSample* north = store.find(chunkX, chunkZ - 1);
-            MapPixel* patch = store.claimPatch(chunkX, chunkZ, stamp);
-            if (patch == nullptr) {
-                continue;
-            }
-            renderMapChunk(*sample, north, chunkX, chunkZ, palette, style, patch);
-            ++drawn;
+            drawn += refreshMapChunk(store, palette, chunkX, chunkZ, style, stamp) ? 1 : 0;
         }
     }
     return drawn;
@@ -444,8 +447,9 @@ void renderShrunk(const MapStore& store, const MapWindow& window, const MapStyle
 
 }  // namespace
 
-void renderMapWindow(const MapStore& store, const MapWindow& window, const MapStyle& style,
-                     const MapSurface& surface)
+// Out of line, or `renderMapRect` below gets a second copy of all three walks.
+[[gnu::noinline]] void renderMapWindow(const MapStore& store, const MapWindow& window,
+                                       const MapStyle& style, const MapSurface& surface)
 {
     if (surface.pixels == nullptr || window.width <= 0 || window.height <= 0) {
         return;
@@ -466,6 +470,85 @@ void renderMapWindow(const MapStore& store, const MapWindow& window, const MapSt
         return;
     }
     renderShrunk(store, window, style, surface);
+}
+
+MapRect clipToWindow(const MapWindow& window, const MapRect& rect)
+{
+    const int left = rect.x < 0 ? 0 : rect.x;
+    const int top = rect.y < 0 ? 0 : rect.y;
+    const int right = rect.x + rect.width < window.width ? rect.x + rect.width : window.width;
+    const int bottom =
+        rect.y + rect.height < window.height ? rect.y + rect.height : window.height;
+    if (right <= left || bottom <= top) {
+        return MapRect{};
+    }
+    return MapRect{left, top, right - left, bottom - top};
+}
+
+namespace {
+
+// The first pixel of one axis that shows a block at or past `blocks` from the
+// window's origin. Rounded up, because a shrunk pixel shows the first of the
+// blocks it covers.
+i32 firstPixelAt(i32 blocks, int zoom)
+{
+    return zoom < 0 ? -floorDiv(-blocks, mapBlocksPerPixel(zoom)) : blocks * mapPixelsPerBlock(zoom);
+}
+
+// Where a position falls in the window, in pixels, sub-block part and all. At
+// 1:1 one pixel is one block, so the fraction of a block a player has walked
+// into is the fraction of a pixel the arrow moves; zoomed, the same fraction is
+// scaled with everything else, which is what makes a magnified map move smoothly
+// rather than in whole-block steps.
+float windowPixel(double block, i32 originBlock, int zoom)
+{
+    const float scale = float(mapPixelsPerBlock(zoom)) / float(mapBlocksPerPixel(zoom));
+    return float(block - double(originBlock)) * scale;
+}
+
+}  // namespace
+
+MapRect chunkRect(const MapWindow& window, i32 chunkX, i32 chunkZ)
+{
+    const i32 west = chunkX * kChunkPixels - window.originBlockX;
+    const i32 north = chunkZ * kChunkPixels - window.originBlockZ;
+    const int left = firstPixelAt(west, window.zoom);
+    const int top = firstPixelAt(north, window.zoom);
+    return clipToWindow(window,
+                        MapRect{left, top, firstPixelAt(west + kChunkPixels, window.zoom) - left,
+                                firstPixelAt(north + kChunkPixels, window.zoom) - top});
+}
+
+MapRect renderMapRect(const MapStore& store, const MapWindow& window, const MapRect& rect,
+                      const MapStyle& style, const MapSurface& surface)
+{
+    MapRect part = clipToWindow(window, rect);
+    if (part.empty() || surface.pixels == nullptr) {
+        return MapRect{};
+    }
+
+    // **A window of its own, starting at a pixel the whole one also has**, so
+    // the three walks above serve both. Magnified, that means the first pixel of
+    // a block, so the start moves back to one.
+    const int pixelsPerBlock = mapPixelsPerBlock(window.zoom);
+    const int blocksPerPixel = mapBlocksPerPixel(window.zoom);
+    const int backX = part.x & (pixelsPerBlock - 1);
+    const int backY = part.y & (pixelsPerBlock - 1);
+    part.x -= backX;
+    part.y -= backY;
+    part.width += backX;
+    part.height += backY;
+
+    MapWindow inner = window;
+    inner.originBlockX += i32(part.x >> (window.zoom > 0 ? window.zoom : 0)) * blocksPerPixel;
+    inner.originBlockZ += i32(part.y >> (window.zoom > 0 ? window.zoom : 0)) * blocksPerPixel;
+    inner.width = part.width;
+    inner.height = part.height;
+
+    MapSurface at = surface;
+    at.pixels += part.x * surface.strideX + part.y * surface.strideZ;
+    renderMapWindow(store, inner, style, at);
+    return part;
 }
 
 int yawStep(float yawDegrees)
@@ -516,17 +599,18 @@ void drawMarker(const MapSurface& surface, const MapWindow& window, double block
     constexpr float kPi = 3.14159265358979f;
     const float angle = (yawDegrees + 180.0f) * kPi / 180.0f;
 
-    // Where the player is inside the window, in pixels, sub-block part and all.
-    // At 1:1 one pixel is one block, so the fraction of a block they have walked
-    // into is the fraction of a pixel the arrow moves; zoomed, the same fraction
-    // is scaled with everything else, which is what makes a magnified map move
-    // smoothly rather than in whole-block steps.
-    const float scaleToPixels =
-        float(mapPixelsPerBlock(window.zoom)) / float(mapBlocksPerPixel(window.zoom));
-    const float centreX = float(blockX - double(window.originBlockX)) * scaleToPixels;
-    const float centreZ = float(blockZ - double(window.originBlockZ)) * scaleToPixels;
+    const float centreX = windowPixel(blockX, window.originBlockX, window.zoom);
+    const float centreZ = windowPixel(blockZ, window.originBlockZ, window.zoom);
 
     gui::drawArrow(canvas, centreX, centreZ, angle, shape, fill, outline);
+}
+
+MapRect markerRect(const MapWindow& window, double blockX, double blockZ, float length)
+{
+    const gui::ArrowBounds bounds =
+        gui::arrowBounds(windowPixel(blockX, window.originBlockX, window.zoom),
+                         windowPixel(blockZ, window.originBlockZ, window.zoom), length);
+    return MapRect{bounds.x, bounds.y, bounds.edge, bounds.edge};
 }
 
 }  // namespace mc::map

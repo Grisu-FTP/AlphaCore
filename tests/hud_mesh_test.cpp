@@ -277,3 +277,29 @@ TEST(the_original_placement_shakes_by_one_pixel)
         }
     }
 }
+
+TEST(two_hud_inputs_are_equal_only_when_every_field_is)
+{
+    const HudInput same;
+    CHECK(same == HudInput{});
+
+    const auto differs = [&same](auto change) {
+        HudInput other;
+        change(other);
+        return !(same == other) && !(other == same);
+    };
+    CHECK(differs([](HudInput& in) { ++in.screenWidth; }));
+    CHECK(differs([](HudInput& in) { ++in.screenHeight; }));
+    CHECK(differs([](HudInput& in) { ++in.health; }));
+    CHECK(differs([](HudInput& in) { ++in.prevHealth; }));
+    CHECK(differs([](HudInput& in) { ++in.hurtResistant; }));
+    CHECK(differs([](HudInput& in) { ++in.armour; }));
+    CHECK(differs([](HudInput& in) { ++in.air; }));
+    CHECK(differs([](HudInput& in) { in.eyeInWater = true; }));
+    CHECK(differs([](HudInput& in) { ++in.updateCounter; }));
+    CHECK(differs([](HudInput& in) { in.originalPlacement = true; }));
+
+    // A field added to the struct and forgotten here or in the operator.
+    const auto& [a, b, c, d, e, f, g, h, i, j] = same;
+    CHECK_EQ(a + b + c + d + e + f + g + int(h) + int(i) + int(j), 400 + 240 + 20 + 20 + 300);
+}

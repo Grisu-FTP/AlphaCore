@@ -153,6 +153,32 @@ void tilePattern(const Surface& surface, int x, int y, int w, int h, const Pixel
     }
 }
 
+namespace {
+
+float clampArrowLength(float length)
+{
+    if (length < 1.0f) {
+        length = 1.0f;
+    }
+    if (length > kMaxArrowLength) {
+        length = kMaxArrowLength;
+    }
+    return length;
+}
+
+// Pixels from the one the centre falls in to the furthest the body can reach:
+// the tip at any angle. The outline is one more.
+int arrowReach(float clampedLength) { return int(std::ceil(clampedLength)) + 1; }
+
+}  // namespace
+
+ArrowBounds arrowBounds(float centreX, float centreY, float length)
+{
+    const int edge = arrowReach(clampArrowLength(length)) + 1;
+    return ArrowBounds{int(std::floor(centreX)) - edge, int(std::floor(centreY)) - edge,
+                       edge * 2 + 1};
+}
+
 void drawArrow(const Surface& surface, float centreX, float centreY, float angle,
                const ArrowShape& shape, Pixel fill, Pixel outline)
 {
@@ -160,13 +186,20 @@ void drawArrow(const Surface& surface, float centreX, float centreY, float angle
         return;
     }
 
-    float length = shape.length;
-    if (length < 1.0f) {
-        length = 1.0f;
+    const float length = clampArrowLength(shape.length);
+
+    // Everything below works in whole pixels around the pixel the centre falls
+    // in: `reach` of them for the body and `edge` with the outline.
+    const int reach = arrowReach(length);
+    const int edge = reach + 1;
+    const int span = edge * 2 + 1;
+    const int baseX = int(std::floor(centreX));
+    const int baseY = int(std::floor(centreY));
+    if (baseX + edge < 0 || baseY + edge < 0 || baseX - edge >= surface.width
+        || baseY - edge >= surface.height) {
+        return;  // another player, somewhere off the map
     }
-    if (length > kMaxArrowLength) {
-        length = kMaxArrowLength;
-    }
+
     const float scale = length / shape.length;
     const float halfWidth = shape.halfWidth * scale;
     const float tail = shape.tail * scale;
@@ -174,7 +207,7 @@ void drawArrow(const Surface& surface, float centreX, float centreY, float angle
 
     // The four corners, before rotation, with -y forward. The notch is what
     // makes it read as an arrowhead rather than as a triangle at eight pixels
-    // across, and it is what the outline pass then traces into the back.
+    // across, and it is what the outline then traces into the back.
     const float localX[4] = {0.0f, halfWidth, 0.0f, -halfWidth};
     const float localY[4] = {-length, tail, tail - notch, tail};
 
@@ -188,17 +221,14 @@ void drawArrow(const Surface& surface, float centreX, float centreY, float angle
         pointY[i] = localX[i] * sinA + localY[i] * cosA;
     }
 
-    // The coverage buffer, in whole pixels around the pixel the centre falls
-    // in. `reach` covers the tip at any angle and `edge` adds the outline.
-    const int reach = int(std::ceil(length)) + 1;
-    const int edge = reach + 1;
-    const int span = edge * 2 + 1;
-    constexpr int kMaxEdge = int(kMaxArrowLength) + 2;
-    constexpr int kMaxSpan = kMaxEdge * 2 + 1;
-    bool body[kMaxSpan * kMaxSpan] = {};
+    // What each pixel is: 0 for nothing, and the outline is written round every
+    // filled pixel as it is found, never over one.
+    constexpr u8 kRing = 1;
+    constexpr u8 kBody = 2;
+    constexpr int kMaxReach = int(kMaxArrowLength) + 1;
+    constexpr int kMaxSpan = (kMaxReach + 1) * 2 + 1;
+    u8 mask[kMaxSpan * kMaxSpan] = {};
 
-    const int baseX = int(std::floor(centreX));
-    const int baseY = int(std::floor(centreY));
     // The sub-pixel part of where the arrow actually is, so a marker at x.5
     // does not jump a whole pixel as the player walks.
     const float offsetX = centreX - float(baseX);
@@ -209,67 +239,79 @@ void drawArrow(const Surface& surface, float centreX, float centreY, float angle
     // angle -- a corner that falls a tenth of a pixel the wrong side of a
     // centre takes a whole pixel with it, and the marker comes out lopsided in
     // a way that changes as the player turns. Sixteen samples and a half-cover
-    // rule is the standard answer, it keeps the edges hard, which is what a map
-    // drawn one pixel to the block wants, and it costs 16 tests on about 200
-    // pixels once per redraw.
+    // rule is the standard answer and it keeps the edges hard, which is what a
+    // map drawn one pixel to the block wants.
     constexpr int kSubSamples = 4;
     constexpr float kSubStep = 1.0f / float(kSubSamples);
     constexpr int kHalfCover = kSubSamples * kSubSamples / 2;
 
-    for (int dy = -reach; dy <= reach; ++dy) {
-        for (int dx = -reach; dx <= reach; ++dx) {
-            int covered = 0;
-            for (int sy = 0; sy < kSubSamples; ++sy) {
-                const float py = float(dy) + (float(sy) + 0.5f) * kSubStep - offsetY;
-                for (int sx = 0; sx < kSubSamples; ++sx) {
-                    const float px = float(dx) + (float(sx) + 0.5f) * kSubStep - offsetX;
+    // Every sample's x, left to right. They are the same for every row.
+    const int samples = (reach * 2 + 1) * kSubSamples;
+    float sampleX[(kMaxReach * 2 + 1) * kSubSamples];
+    for (int i = 0; i < samples; ++i) {
+        sampleX[i] = float(i / kSubSamples - reach)
+                     + (float(i % kSubSamples) + 0.5f) * kSubStep - offsetX;
+    }
 
-                    // Even-odd crossing, which is the test the notch needs: the
-                    // polygon is concave, so a convex half-plane test would
-                    // fill the bite back in.
-                    bool inside = false;
-                    for (int i = 0, j = 3; i < 4; j = i++) {
-                        const bool straddles = (pointY[i] > py) != (pointY[j] > py);
-                        if (!straddles) {
-                            continue;
-                        }
-                        const float t = (py - pointY[i]) / (pointY[j] - pointY[i]);
-                        if (px < pointX[i] + t * (pointX[j] - pointX[i])) {
-                            inside = !inside;
-                        }
-                    }
-                    covered += inside ? 1 : 0;
+    for (int dy = -reach; dy <= reach; ++dy) {
+        u8 covered[kMaxReach * 2 + 1] = {};
+        for (int sy = 0; sy < kSubSamples; ++sy) {
+            const float py = float(dy) + (float(sy) + 0.5f) * kSubStep - offsetY;
+
+            // **Even-odd crossings, worked out once for the row.** It is the
+            // test the notch needs -- the polygon is concave, so a convex
+            // half-plane test would fill the bite back in -- and a sample is
+            // inside when an odd number of crossings lie to its right. For each
+            // one, how many of the row's samples are left of it, in order.
+            int before[4];
+            int crossings = 0;
+            for (int i = 0, j = 3; i < 4; j = i++) {
+                if ((pointY[i] > py) == (pointY[j] > py)) {
+                    continue;
+                }
+                const float t = (py - pointY[i]) / (pointY[j] - pointY[i]);
+                const float at = pointX[i] + t * (pointX[j] - pointX[i]);
+                int left = 0;
+                while (left < samples && sampleX[left] < at) {
+                    ++left;
+                }
+                int slot = crossings++;
+                for (; slot > 0 && before[slot - 1] > left; --slot) {
+                    before[slot] = before[slot - 1];
+                }
+                before[slot] = left;
+            }
+            // A closed outline is crossed an even number of times.
+            for (int i = 0; i + 1 < crossings; i += 2) {
+                for (int s = before[i]; s < before[i + 1]; ++s) {
+                    ++covered[s / kSubSamples];
                 }
             }
-            if (covered >= kHalfCover) {
-                body[(dy + edge) * span + (dx + edge)] = true;
+        }
+
+        for (int column = 0; column < reach * 2 + 1; ++column) {
+            if (covered[column] < kHalfCover) {
+                continue;
             }
+            u8* around = mask + (dy + reach) * span + column;
+            for (int ey = 0; ey < 3; ++ey, around += span) {
+                around[0] |= kRing;
+                around[1] |= kRing;
+                around[2] |= kRing;
+            }
+            mask[(dy + edge) * span + column + 1] |= kBody;
         }
     }
 
+    const u8* cell = mask;
     for (int dy = -edge; dy <= edge; ++dy) {
-        for (int dx = -edge; dx <= edge; ++dx) {
-            const bool inside = body[(dy + edge) * span + (dx + edge)];
-
-            bool ring = false;
-            if (!inside) {
-                for (int ey = -1; ey <= 1 && !ring; ++ey) {
-                    for (int ex = -1; ex <= 1 && !ring; ++ex) {
-                        const int ny = dy + ey + edge;
-                        const int nx = dx + ex + edge;
-                        if (ny >= 0 && ny < span && nx >= 0 && nx < span) {
-                            ring = body[ny * span + nx];
-                        }
-                    }
-                }
-            }
-            if (!inside && !ring) {
+        for (int dx = -edge; dx <= edge; ++dx, ++cell) {
+            if (*cell == 0) {
                 continue;
             }
-
             Pixel* out = surface.at(baseX + dx, baseY + dy);
             if (out != nullptr) {
-                *out = inside ? fill : outline;
+                *out = (*cell & kBody) != 0 ? fill : outline;
             }
         }
     }

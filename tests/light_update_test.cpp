@@ -598,3 +598,33 @@ TEST(a_budgeted_drain_finishes_the_job_across_calls)
 
     checkCentreMatches(scratch, engine);
 }
+
+// Edits on every edge a flood steps over: chunk borders on both axes, section
+// borders, the floor and the ceiling. The step to a neighbour is an index into
+// the same section except there.
+TEST(edits_along_the_borders_settle_to_what_the_engine_says)
+{
+    Scratch scratch;
+    scratch.floorOf(bid(mcver::Block::Stone), 40);
+    LightEngine engine;
+    scratch.buildInner(engine);
+    LightUpdater updater(LightAccess{&scratch, columnHook, litHook});
+
+    const mcver::Block blocks[] = {mcver::Block::Torch, mcver::Block::Air, mcver::Block::Stone,
+                                   mcver::Block::Lava,  mcver::Block::Air, mcver::Block::Leaves,
+                                   mcver::Block::Water};
+    const int edges[] = {0, 15, 0, 15, 1, 14, 7, 8};
+    const int heights[] = {41, 47, 48, 49, 40, 39, 32, 31, 63, 64, 0, 1, 126, 127};
+    u32 state = 3;
+    const auto below = [&state](int n) {
+        state = state * 1103515245u + 12345u;
+        return int((state >> 8) % u32(n));
+    };
+    for (int i = 0; i < 90; ++i) {
+        const i32 x = edges[below(8)];
+        const i32 z = edges[below(8)];
+        applyEdit(scratch, updater, x, heights[below(14)], z, bid(blocks[below(7)]));
+        checkCentreMatches(scratch, engine);
+    }
+    CHECK_EQ(updater.stats().dropped, u64(0));
+}

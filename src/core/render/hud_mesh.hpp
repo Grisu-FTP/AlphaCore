@@ -95,6 +95,18 @@ struct HudInput {
     // `screenHeight` are then the *scaled* resolution. Off, the rows take the
     // handheld placement documented at the top of this file.
     bool originalPlacement = false;
+
+    // Every field, so equal inputs are the same quads and a port may keep the
+    // ones it has. **A new field goes in here too.**
+    bool operator==(const HudInput& other) const
+    {
+        return screenWidth == other.screenWidth && screenHeight == other.screenHeight
+               && health == other.health && prevHealth == other.prevHealth
+               && hurtResistant == other.hurtResistant && armour == other.armour
+               && air == other.air && eyeInWater == other.eyeInWater
+               && updateCounter == other.updateCounter
+               && originalPlacement == other.originalPlacement;
+    }
 };
 
 // Writes the quads into `out` and returns how many vertices were written -- a

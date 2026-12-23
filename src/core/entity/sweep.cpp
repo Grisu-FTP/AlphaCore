@@ -25,6 +25,25 @@ void foldSolidBox(void* ctx, const AABB& box)
     fold->delta = calculateOffset(box, *fold->mover, fold->axis, fold->delta);
 }
 
+// One axis of the clip, for boxes already known to overlap on the other two.
+double clampToward(double blockMin, double blockMax, double moverMin, double moverMax,
+                   double delta)
+{
+    if (delta > 0.0 && moverMax <= blockMin) {
+        const double gap = blockMin - moverMax;
+        if (gap < delta) {
+            delta = gap;
+        }
+    }
+    if (delta < 0.0 && moverMin >= blockMax) {
+        const double gap = blockMax - moverMin;
+        if (gap > delta) {
+            delta = gap;
+        }
+    }
+    return delta;
+}
+
 }  // namespace
 
 BlockRange sweepRange(const AABB& swept)
@@ -48,35 +67,32 @@ BlockRange sweepRange(const AABB& swept)
 // do not, the mover slides past and the delta is untouched. The clamps then
 // only ever shrink the delta towards zero, which is why folding them over every
 // candidate box in any order gives the same answer.
+//
+// **The axis is settled before a number is read**: this runs for every box near
+// everything that moves, and most of them are ruled out by the first guard.
 double calculateOffset(const AABB& blockBox, const AABB& mover, int axis, double delta)
 {
-    double moverMin[3] = {mover.minX, mover.minY, mover.minZ};
-    double moverMax[3] = {mover.maxX, mover.maxY, mover.maxZ};
-    double blockMin[3] = {blockBox.minX, blockBox.minY, blockBox.minZ};
-    double blockMax[3] = {blockBox.maxX, blockBox.maxY, blockBox.maxZ};
-
-    const int a = (axis + 1) % 3;
-    const int b = (axis + 2) % 3;
-    if (moverMax[a] <= blockMin[a] || moverMin[a] >= blockMax[a]) {
-        return delta;
-    }
-    if (moverMax[b] <= blockMin[b] || moverMin[b] >= blockMax[b]) {
-        return delta;
-    }
-
-    if (delta > 0.0 && moverMax[axis] <= blockMin[axis]) {
-        const double gap = blockMin[axis] - moverMax[axis];
-        if (gap < delta) {
-            delta = gap;
+    const auto apartX = [&] {
+        return mover.maxX <= blockBox.minX || mover.minX >= blockBox.maxX;
+    };
+    switch (axis) {
+    case kAxisX:
+        if (mover.maxY <= blockBox.minY || mover.minY >= blockBox.maxY
+            || mover.maxZ <= blockBox.minZ || mover.minZ >= blockBox.maxZ) {
+            return delta;
         }
-    }
-    if (delta < 0.0 && moverMin[axis] >= blockMax[axis]) {
-        const double gap = blockMax[axis] - moverMin[axis];
-        if (gap > delta) {
-            delta = gap;
+        return clampToward(blockBox.minX, blockBox.maxX, mover.minX, mover.maxX, delta);
+    case kAxisY:
+        if (apartX() || mover.maxZ <= blockBox.minZ || mover.minZ >= blockBox.maxZ) {
+            return delta;
         }
+        return clampToward(blockBox.minY, blockBox.maxY, mover.minY, mover.maxY, delta);
+    default:
+        if (apartX() || mover.maxY <= blockBox.minY || mover.minY >= blockBox.maxY) {
+            return delta;
+        }
+        return clampToward(blockBox.minZ, blockBox.maxZ, mover.minZ, mover.maxZ, delta);
     }
-    return delta;
 }
 
 // Every block box in `range`, placed in the world, until `visit` says stop.
@@ -90,15 +106,20 @@ void forEachBlockBox(const tick::TickWorld& world, const BlockRange& range, Visi
             // than an optimisation: an unloaded chunk contributes no boxes at
             // all, so a player who outruns the streamer falls through the
             // world exactly as they do in the original.
-            if (!world.chunkResident(bx >> 4, bz >> 4)) {
+            //
+            // Past the world's edge every read is air, which has no boxes.
+            const world::ChunkColumn* column = world.columnInWorld(bx, bz);
+            if (column == nullptr) {
                 continue;
             }
+            const int lx = int(bx & 15);
+            const int lz = int(bz & 15);
             for (int by = range.y0; by < range.y1; ++by) {
-                const block::BlockId id = world.blockAt(bx, by, bz);
+                const block::BlockId id = column->block(lx, by, lz);
                 if (id == block::kAir) {
                     continue;
                 }
-                const int count = block::collisionBoxes(id, world.dataAt(bx, by, bz), boxes,
+                const int count = block::collisionBoxes(id, column->blockData(lx, by, lz), boxes,
                                                         block::kMaxCollisionBoxes);
                 for (int i = 0; i < count; ++i) {
                     if (!visit(boxes[i].offset(double(bx), double(by), double(bz)))) {

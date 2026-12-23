@@ -111,54 +111,92 @@ constexpr i32 kDx[4] = {-1, 1, 0, 0};
 constexpr i32 kDz[4] = {0, 0, -1, 1};
 constexpr int kOpposite[4] = {1, 0, 3, 2};
 
-// `BlockFlowing`'s method -- calculateFlowCost. How many blocks along this
-// direction before the fluid could fall, up to four; 1000 for "not within
-// four".
-int flowCost(const TickWorld& world, i32 x, int y, i32 z, int cost, int cameFrom, BlockId self)
-{
-    int lowest = 1000;
+// **What the flow search asks of a cell, remembered for one search.** The four
+// directions and the paths under them reach the same cells many times over, and
+// nothing changes the world while it looks. The search goes five blocks out, so
+// 11 x 11 cells hold every one it can ask about.
+class FlowSearch {
+public:
+    enum class Cell : u8 {
+        Unasked = 0,
+        Shut,   // something in the way, or a source of our own kind
+        Drop,   // open, with somewhere to fall under it
+        Floor,  // open, and held up
+    };
 
-    for (int d = 0; d < 4; ++d) {
-        if (d == kOpposite[cameFrom]) continue;  // never search back the way we came
-
-        const i32 bx = x + kDx[d];
-        const i32 bz = z + kDz[d];
-
-        if (blocksFlow(world, bx, y, bz)) continue;
-        // A source of our own kind is not somewhere to flow to.
-        if (sameMaterial(world.blockAt(bx, y, bz), self) && world.dataAt(bx, y, bz) == 0) continue;
-
-        // Somewhere to fall: this direction costs what we have spent to reach it.
-        if (!blocksFlow(world, bx, y - 1, bz)) return cost;
-
-        if (cost >= 4) continue;
-        const int c = flowCost(world, bx, y, bz, cost + 1, d, self);
-        if (c < lowest) lowest = c;
+    FlowSearch(const TickWorld& world, i32 x, int y, i32 z, BlockId self)
+        : world_(world), x_(x), z_(z), y_(y), self_(self)
+    {
     }
 
-    return lowest;
-}
+    Cell at(int dx, int dz)
+    {
+        Cell& cell = cells_[(dz + kReach) * kEdge + dx + kReach];
+        if (cell == Cell::Unasked) cell = ask(x_ + dx, z_ + dz);
+        return cell;
+    }
 
-// `hv.k(Lcn;III)[Z` -- getOptimalFlowDirections.
+    // `BlockFlowing`'s method -- calculateFlowCost. How many blocks along this
+    // direction before the fluid could fall, up to four; 1000 for "not within
+    // four".
+    int cost(int dx, int dz, int spent, int cameFrom)
+    {
+        int lowest = 1000;
+
+        for (int d = 0; d < 4; ++d) {
+            if (d == kOpposite[cameFrom]) continue;  // never search back the way we came
+
+            const int nx = dx + kDx[d];
+            const int nz = dz + kDz[d];
+            const Cell cell = at(nx, nz);
+            if (cell == Cell::Shut) continue;
+
+            // Somewhere to fall: this direction costs what we have spent to reach it.
+            if (cell == Cell::Drop) return spent;
+
+            if (spent >= 4) continue;
+            const int c = cost(nx, nz, spent + 1, d);
+            if (c < lowest) lowest = c;
+        }
+
+        return lowest;
+    }
+
+private:
+    static constexpr int kReach = 5;
+    static constexpr int kEdge = 2 * kReach + 1;
+
+    Cell ask(i32 bx, i32 bz) const
+    {
+        if (blocksFlow(world_, bx, y_, bz)) return Cell::Shut;
+        // A source of our own kind is not somewhere to flow to.
+        if (sameMaterial(world_.blockAt(bx, y_, bz), self_) && world_.dataAt(bx, y_, bz) == 0) {
+            return Cell::Shut;
+        }
+        return blocksFlow(world_, bx, y_ - 1, bz) ? Cell::Floor : Cell::Drop;
+    }
+
+    const TickWorld& world_;
+    const i32 x_;
+    const i32 z_;
+    const int y_;
+    const BlockId self_;
+    Cell cells_[kEdge * kEdge] = {};
+};
+
+// `BlockFlowing`'s method -- getOptimalFlowDirections.
 void optimalFlowDirections(const TickWorld& world, i32 x, int y, i32 z, BlockId self,
                            bool out[4])
 {
+    FlowSearch search(world, x, y, z, self);
     int cost[4];
 
     for (int d = 0; d < 4; ++d) {
-        cost[d] = 1000;
-
-        const i32 bx = x + kDx[d];
-        const i32 bz = z + kDz[d];
-
-        if (blocksFlow(world, bx, y, bz)) continue;
-        if (sameMaterial(world.blockAt(bx, y, bz), self) && world.dataAt(bx, y, bz) == 0) continue;
-
-        if (!blocksFlow(world, bx, y - 1, bz)) {
-            cost[d] = 0;  // a hole right there beats anything further away
-            continue;
-        }
-        cost[d] = flowCost(world, bx, y, bz, 1, d, self);
+        const FlowSearch::Cell cell = search.at(kDx[d], kDz[d]);
+        // A hole right there beats anything further away.
+        cost[d] = cell == FlowSearch::Cell::Shut   ? 1000
+                  : cell == FlowSearch::Cell::Drop ? 0
+                                                   : search.cost(kDx[d], kDz[d], 1, d);
     }
 
     int lowest = cost[0];

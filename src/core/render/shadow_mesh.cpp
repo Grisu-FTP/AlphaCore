@@ -148,11 +148,21 @@ int buildShadow(const tick::TickWorld& world, const ShadowCaster& e, double came
 
 namespace {
 
+// What `forEachCaster` hands each caster to. **A virtual call, and the visitors
+// keep it out of line**: inlined, the whole of `buildShadow` was compiled into
+// each of the eight pools' loops, 18 KB of code for a cache of 16.
+class CasterVisitor {
+public:
+    virtual void operator()(const ShadowCaster& c) = 0;
+
+protected:
+    ~CasterVisitor() = default;
+};
+
 // **Every shadow-casting entity of the scene**, `RenderManager`'s order within
 // each pool. The tally and the build both walk this, so they see the same
 // casters at the same positions.
-template <class Visit>
-void forEachCaster(const ShadowScene& scene, float partial, Visit visit)
+void forEachCaster(const ShadowScene& scene, float partial, CasterVisitor& visit)
 {
     const double p = double(partial);
 
@@ -260,6 +270,91 @@ int shadowCost(const ShadowCaster& e)
     return int(nx * ny * nz) * 4;
 }
 
+// One frame's camera and mesh origin, and whether a caster casts anything at
+// all: `(1 - d/256) * opaque` must be above zero, so nothing past 16 blocks of
+// the camera, and the frustum.
+struct ShadowFrame {
+    double cameraX, cameraY, cameraZ;
+    double originX, originY, originZ;
+    const EntityView* view;
+
+    bool casts(const ShadowCaster& c) const
+    {
+        const double dx = c.x - cameraX, dy = c.y - cameraY, dz = c.z - cameraZ;
+        if (float(1.0 - (dx * dx + dy * dy + dz * dz) / 256.0) * c.opaque <= 0.0f) {
+            return false;
+        }
+        return canSee(view, c.x - originX, c.y - originY, c.z - originZ, double(c.size) + 2.0);
+    }
+};
+
+// Adds up what the casters may cost, and **keeps the first of them**, so that
+// an ordinary scene's pools are walked once and not twice.
+class CasterTally final : public CasterVisitor {
+public:
+    static constexpr int kKept = 24;
+
+    explicit CasterTally(const ShadowFrame& frame) : frame_(frame) {}
+
+    [[gnu::noinline]] void operator()(const ShadowCaster& c) override
+    {
+        if (!frame_.casts(c)) {
+            return;
+        }
+        tally.add(c.x - frame_.originX, c.y - frame_.originY, c.z - frame_.originZ,
+                  shadowCost(c));
+        if (casters < kKept) {
+            kept[casters] = c;
+        }
+        ++casters;
+    }
+
+    DrawRingTally tally;
+    int casters = 0;
+    ShadowCaster kept[kKept];
+
+private:
+    const ShadowFrame& frame_;
+};
+
+class ShadowBuilder final : public CasterVisitor {
+public:
+    ShadowBuilder(const tick::TickWorld& world, const ShadowFrame& frame, DrawCutoff& cutoff,
+                  mesh::DetailVertex* out, int max)
+        : world_(world), frame_(frame), cutoff_(cutoff), out_(out), max_(max)
+    {
+    }
+
+    [[gnu::noinline]] void operator()(const ShadowCaster& c) override
+    {
+        if (written < max_ && frame_.casts(c)) {
+            build(c);
+        }
+    }
+
+    // For a caster already known to cast.
+    void build(const ShadowCaster& c)
+    {
+        if (written >= max_
+            || !cutoff_.admit(c.x - frame_.originX, c.y - frame_.originY, c.z - frame_.originZ,
+                              shadowCost(c))) {
+            return;
+        }
+        written += buildShadow(world_, c, frame_.cameraX, frame_.cameraY, frame_.cameraZ,
+                               frame_.originX, frame_.originY, frame_.originZ, out_ + written,
+                               max_ - written);
+    }
+
+    int written = 0;
+
+private:
+    const tick::TickWorld& world_;
+    const ShadowFrame& frame_;
+    DrawCutoff& cutoff_;
+    mesh::DetailVertex* out_;
+    int max_;
+};
+
 }  // namespace
 
 int buildShadows(const tick::TickWorld& world, const ShadowScene& scene, double cameraX,
@@ -270,51 +365,30 @@ int buildShadows(const tick::TickWorld& world, const ShadowScene& scene, double 
         return 0;
     }
 
-    // Whether a caster casts anything at all: `(1 - d/256) * opaque` must be
-    // above zero, so nothing past 16 blocks of the camera, and the frustum.
-    const auto casts = [&](const ShadowCaster& c, double* rx, double* ry, double* rz) {
-        const double dx = c.x - cameraX, dy = c.y - cameraY, dz = c.z - cameraZ;
-        if (float(1.0 - (dx * dx + dy * dy + dz * dz) / 256.0) * c.opaque <= 0.0f) {
-            return false;
-        }
-        *rx = c.x - originX;
-        *ry = c.y - originY;
-        *rz = c.z - originZ;
-        return canSee(view, *rx, *ry, *rz, double(c.size) + 2.0);
-    };
+    const ShadowFrame frame{cameraX, cameraY, cameraZ, originX, originY, originZ, view};
 
     // **Nearest first when the buffer cannot hold every shadow.** They used to
     // be taken in pool order until the buffer ran out -- mobs first -- so a
     // crowd near the camera put out the player's own shadow and every dropped
     // stack's, and which mob lost its shadow changed whenever the pool
     // reshuffled. See draw_budget.hpp.
-    DrawRingTally tally;
-    forEachCaster(scene, partial, [&](const ShadowCaster& c) {
-        double rx = 0.0;
-        double ry = 0.0;
-        double rz = 0.0;
-        if (casts(c, &rx, &ry, &rz)) {
-            tally.add(rx, ry, rz, shadowCost(c));
-        }
-    });
-    if (tally.total() == 0) {
+    CasterTally tally(frame);
+    forEachCaster(scene, partial, tally);
+    if (tally.tally.total() == 0) {
         return 0;
     }
     DrawCutoff cutoff;
-    cutoff.settle(tally, max);
+    cutoff.settle(tally.tally, max);
 
-    int written = 0;
-    forEachCaster(scene, partial, [&](const ShadowCaster& c) {
-        double rx = 0.0;
-        double ry = 0.0;
-        double rz = 0.0;
-        if (written >= max || !casts(c, &rx, &ry, &rz) || !cutoff.admit(rx, ry, rz, shadowCost(c))) {
-            return;
+    ShadowBuilder builder(world, frame, cutoff, out, max);
+    if (tally.casters <= CasterTally::kKept) {
+        for (int i = 0; i < tally.casters; ++i) {
+            builder.build(tally.kept[i]);
         }
-        written += buildShadow(world, c, cameraX, cameraY, cameraZ, originX, originY, originZ,
-                               out + written, max - written);
-    });
-    return written;
+    } else {
+        forEachCaster(scene, partial, builder);
+    }
+    return builder.written;
 }
 
 }  // namespace mc::render

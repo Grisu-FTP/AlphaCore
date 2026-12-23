@@ -1258,6 +1258,18 @@ private:
         u32 mapSerial = 0;
     };
 
+    // **The one place a cell's state is written**, so that `gridRevision_` moves
+    // whenever the grid says something else than it did.
+    void setState(Cell& cell, CellState state)
+    {
+        cell.state = state;
+        ++gridRevision_;
+    }
+
+    // The tick and the relighter remember raw column pointers. Called wherever a
+    // column the grid or a served area holds is freed, moved or replaced.
+    void forgetColumns();
+
     // Sizes cells_ and spiral_ to loadRadius_. Shared by open() and
     // setMeshDistance(), which is the only reason it is a function.
     void buildGrid();
@@ -1814,6 +1826,23 @@ private:
     // expensive half of it; see countResidency().
     static constexpr u32 kResidencyStride = 16;
     u32 residencyStride_ = 0;
+
+    // **What lets a settled grid be left alone.** Moved by every cell's change of
+    // state, by the centre moving and by the grid being rebuilt; the three walks
+    // over every cell below each note the revision they last saw, and one that
+    // would find what it found last time is not made. A console standing still
+    // was making all three every frame.
+    //
+    // Each has its own condition besides: the classification asks again about
+    // cells it had no answer for, and the load scan about columns still on the
+    // card, neither of which moves a cell. 0 is a revision no grid has.
+    u32 gridRevision_ = 1;
+    u32 classifiedRevision_ = 0;
+    u32 scannedRevision_ = 0;
+    int scannedRadius_ = -1;         // admitRadius() at that scan
+    int scannedPending_ = 0;         // columns it found on the card
+    int scannedUngenerated_ = 0;
+    u32 countedRevision_ = 0;
 
     // **The budget is enforced on the strided pass and only there.** Adding up
     // `memoryUsage()` over every resident column is the expensive half of

@@ -10,6 +10,24 @@ namespace {
 constexpr usize kPalette4Max = 16;
 constexpr usize kPalette8Max = 256;
 
+// `Section::tickLayers` from the blocks themselves. The distinct ids are asked
+// first, because most sections hold none that ticks.
+template <class Id>
+u16 countTickLayers(const Id* flat, const BlockId* distinct, usize distinctCount)
+{
+    bool any = false;
+    for (usize i = 0; i < distinctCount; ++i) {
+        any = any || block::ticksRandomly(distinct[i]);
+    }
+    unsigned layers = 0;
+    if (any) {
+        for (int i = 0; i < Section::kVolume; ++i) {
+            layers |= unsigned(block::ticksRandomly(flat[i])) << (i & (Section::kSize - 1));
+        }
+    }
+    return u16(layers);
+}
+
 }  // namespace
 
 Section Section::clone() const
@@ -18,7 +36,7 @@ Section Section::clone() const
     copy.encoding_ = encoding_;
     copy.uniform_ = uniform_;
     copy.palette_ = palette_;
-    copy.paletteTicks_ = paletteTicks_;
+    copy.tickLayers_ = tickLayers_;
 
     switch (encoding_) {
     case SectionEncoding::Uniform:
@@ -52,10 +70,6 @@ void Section::setPalette(const BlockId* first, usize count)
     // the only form that actually releases the buffer.
     palette_ = count > 0 ? std::vector<BlockId>(first, first + count)
                          : std::vector<BlockId>();
-    paletteTicks_ = false;
-    for (BlockId id : palette_) {
-        paletteTicks_ = paletteTicks_ || block::ticksRandomly(id);
-    }
 }
 
 int Section::findInPalette(BlockId id) const
@@ -117,7 +131,11 @@ void Section::setBlock(int i, BlockId id)
         if (id == uniform_) {
             return;
         }
+        // The mask is already right for the uniform cells: every layer or none.
         promoteToPalette4();
+    }
+    if (block::ticksRandomly(id)) {
+        tickLayers_ = u16(tickLayers_ | (1u << (i & (kSize - 1))));
     }
 
     if (encoding_ == SectionEncoding::Direct16) {
@@ -140,7 +158,6 @@ void Section::setBlock(int i, BlockId id)
         }
         slot = int(palette_.size());
         palette_.push_back(id);
-        paletteTicks_ = paletteTicks_ || block::ticksRandomly(id);
     }
 
     setIndex(i, slot);
@@ -155,6 +172,7 @@ void Section::adoptFlat(const BlockId* flat, const BlockId* distinct, usize dist
         setPalette(nullptr, 0);
         encoding_ = SectionEncoding::Uniform;
         uniform_ = distinctCount == 1 ? distinct[0] : kAirBlock;
+        tickLayers_ = block::ticksRandomly(uniform_) ? 0xFFFF : 0;
         return;
     }
 
@@ -163,10 +181,17 @@ void Section::adoptFlat(const BlockId* flat, const BlockId* distinct, usize dist
         direct_.reset(new BlockId[kVolume]);
         std::memcpy(direct_.get(), flat, kVolume * sizeof(BlockId));
         encoding_ = SectionEncoding::Direct16;
+        // The list of ids is cut short here, so it cannot say that none ticks.
+        unsigned layers = 0;
+        for (int i = 0; i < kVolume; ++i) {
+            layers |= unsigned(block::ticksRandomly(flat[i])) << (i & (kSize - 1));
+        }
+        tickLayers_ = u16(layers);
         return;
     }
 
     setPalette(distinct, distinctCount);
+    tickLayers_ = countTickLayers(flat, distinct, distinctCount);
 
     // Reverse map, so building the index array stays one pass instead of a
     // palette scan per block. 128 KB of stack is out of the question here, so
@@ -227,6 +252,7 @@ bool Section::assignBlocks(ConstByteSpan flat)
     }
 
     setPalette(distinct, distinctCount);
+    tickLayers_ = countTickLayers(flat.data(), distinct, distinctCount);
     direct_.reset();
 
     if (distinctCount <= kPalette4Max) {

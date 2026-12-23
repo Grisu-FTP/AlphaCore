@@ -254,3 +254,102 @@ TEST(an_arrow_asking_for_more_than_the_stack_buffer_holds_is_clamped)
         }
     }
 }
+
+namespace {
+
+// `drawArrow` as its comment describes it and with nothing worked out ahead:
+// sixteen even-odd tests in every pixel, then a look at eight neighbours.
+void naiveArrow(const Surface& surface, float centreX, float centreY, float angle,
+                const ArrowShape& shape, Pixel fill, Pixel outline)
+{
+    const float length = shape.length < 1.0f              ? 1.0f
+                         : shape.length > kMaxArrowLength ? kMaxArrowLength
+                                                          : shape.length;
+    const float scale = length / shape.length;
+    const float halfWidth = shape.halfWidth * scale;
+    const float tail = shape.tail * scale;
+    const float localX[4] = {0.0f, halfWidth, 0.0f, -halfWidth};
+    const float localY[4] = {-length, tail, tail - shape.notch * scale, tail};
+    float pointX[4];
+    float pointY[4];
+    for (int i = 0; i < 4; ++i) {
+        pointX[i] = localX[i] * std::cos(angle) - localY[i] * std::sin(angle);
+        pointY[i] = localX[i] * std::sin(angle) + localY[i] * std::cos(angle);
+    }
+    const int baseX = int(std::floor(centreX));
+    const int baseY = int(std::floor(centreY));
+    const float offsetX = centreX - float(baseX);
+    const float offsetY = centreY - float(baseY);
+    const int reach = int(std::ceil(length)) + 1;
+
+    const auto filled = [&](int dx, int dy) {
+        if (dx < -reach || dx > reach || dy < -reach || dy > reach) {
+            return false;
+        }
+        int covered = 0;
+        for (int s = 0; s < 16; ++s) {
+            const float py = float(dy) + (float(s / 4) + 0.5f) * 0.25f - offsetY;
+            const float px = float(dx) + (float(s % 4) + 0.5f) * 0.25f - offsetX;
+            bool inside = false;
+            for (int i = 0, j = 3; i < 4; j = i++) {
+                if ((pointY[i] > py) == (pointY[j] > py)) {
+                    continue;
+                }
+                const float t = (py - pointY[i]) / (pointY[j] - pointY[i]);
+                if (px < pointX[i] + t * (pointX[j] - pointX[i])) {
+                    inside = !inside;
+                }
+            }
+            covered += inside ? 1 : 0;
+        }
+        return covered >= 8;
+    };
+    for (int dy = -reach - 1; dy <= reach + 1; ++dy) {
+        for (int dx = -reach - 1; dx <= reach + 1; ++dx) {
+            Pixel* out = surface.at(baseX + dx, baseY + dy);
+            if (out == nullptr) {
+                continue;
+            }
+            bool ring = false;
+            for (int n = 0; n < 9; ++n) {
+                ring = ring || filled(dx + n % 3 - 1, dy + n / 3 - 1);
+            }
+            if (ring) {
+                *out = filled(dx, dy) ? fill : outline;
+            }
+        }
+    }
+}
+
+}  // namespace
+
+TEST(an_arrow_is_sixteen_samples_a_pixel_and_a_ring_round_the_result)
+{
+    u32 state = 1;
+    const auto unit = [&state] {
+        state = state * 1664525u + 1013904223u;
+        return float(state >> 16) / 65536.0f;
+    };
+    int drawn = 0;
+    for (int i = 0; i < 1500; ++i) {
+        ArrowShape shape;
+        if (i % 3 != 0) {
+            shape.length = 0.5f + unit() * 18.0f;
+            shape.halfWidth = unit() * 9.0f;
+            shape.tail = unit() * 9.0f;
+            shape.notch = unit() * 9.0f;
+        }
+        // Whole and half pixels too, where samples and corners can coincide.
+        const float step = i % 4 == 0 ? 0.5f : 1.0f / 4096.0f;
+        const float x = std::floor((unit() * 70.0f - 10.0f) / step) * step;
+        const float y = std::floor((unit() * 70.0f - 10.0f) / step) * step;
+        const float angle = i % 5 == 0 ? float(i % 8) * 0.78539816f : unit() * 12.0f - 6.0f;
+        Canvas canvas(50, 50);
+        Canvas expected(50, 50);
+        drawArrow(canvas.surface(), x, y, angle, shape, 1, 2);
+        naiveArrow(expected.surface(), x, y, angle, shape, 1, 2);
+        CHECK(canvas.pixels == expected.pixels);
+        drawn += canvas.pixels != std::vector<Pixel>(2500, 0) ? 1 : 0;
+    }
+    CHECK(drawn > 1000);
+}

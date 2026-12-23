@@ -660,6 +660,55 @@ TEST(a_random_tick_only_reaches_blocks_that_asked_for_one)
     CHECK_EQ(t.w().stats().blocksChanged, (i64) 0);
 }
 
+// A chunk with nothing to tick takes its eighty steps of the position sequence
+// in one, and the chunks after it must not notice. Ice in the dark is ticked and
+// does nothing at all, not even draw a number, so the two worlds differ only in
+// whether the first chunk's turn was walked or skipped.
+TEST(a_chunk_whose_random_ticks_are_skipped_leaves_the_next_ones_where_they_were)
+{
+    TestWorld skipped;
+    TestWorld walked;
+    for (TestWorld* t : {&skipped, &walked}) {
+        t->floorOf(mcver::Block::Stone, 60);
+        // The last chunk of the square: ice that melts wherever a tick lands.
+        for (int x = 16; x < 32; ++x) {
+            for (int z = 16; z < 32; ++z) {
+                for (int y = 30; y < 60; ++y) {
+                    t->set(x, y, z, mcver::Block::Ice);
+                    t->setBlockLight(x, y, z, 15);
+                }
+            }
+        }
+    }
+    for (int x = -16; x < 0; ++x) {
+        for (int z = -16; z < 0; ++z) {
+            for (int y = 0; y < 60; ++y) walked.set(x, y, z, mcver::Block::Ice);
+        }
+    }
+
+    const TickWorld::Centre centre{0, 0};
+    for (int i = 0; i < 4; ++i) {
+        skipped.w().tick(&centre, 1, 1);
+        walked.w().tick(&centre, 1, 1);
+    }
+    CHECK_EQ(skipped.w().stats().randomTicks, (i64) 4 * 9 * 80);
+    CHECK_EQ(walked.w().stats().randomTicks, skipped.w().stats().randomTicks);
+    CHECK(walked.w().stats().randomTicksRun > skipped.w().stats().randomTicksRun);
+
+    int melted = 0;
+    int different = 0;
+    for (int x = 16; x < 32; ++x) {
+        for (int z = 16; z < 32; ++z) {
+            for (int y = 30; y < 60; ++y) {
+                melted += skipped.get(x, y, z) != bid(mcver::Block::Ice) ? 1 : 0;
+                different += skipped.get(x, y, z) != walked.get(x, y, z) ? 1 : 0;
+            }
+        }
+    }
+    CHECK(melted > 20);
+    CHECK_EQ(different, 0);
+}
+
 TEST(the_tick_area_never_reaches_past_what_is_loaded)
 {
     // The world holds a 5x5 patch of columns. Asking for a1.1.2's own radius

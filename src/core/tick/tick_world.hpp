@@ -30,6 +30,7 @@
 #include "core/util/aabb.hpp"
 #include "core/util/java_random.hpp"
 #include "core/util/types.hpp"
+#include "core/world/column_cache.hpp"
 #include "core/world/chunk.hpp"
 
 #include <vector>
@@ -775,11 +776,12 @@ public:
     // The column cache holds a raw pointer into whatever owns the chunks, and
     // that owner may evict between ticks. Anything that moves or frees a
     // column must say so; `tick()` does it itself.
-    void invalidateColumnCache()
-    {
-        cached_ = nullptr;
-        cachedX_ = kNoColumn;
-    }
+    void invalidateColumnCache() { columns_.clear(); }
+
+    // The column holding this block, for a reader about to take many cells of
+    // it. Null when it is not loaded **and past the world's edge**, where every
+    // cell reads as air whatever the column says. Good until the next write.
+    const world::ChunkColumn* columnInWorld(i32 x, i32 z) const;
 
     TickScheduler& scheduler() { return scheduler_; }
     const TickScheduler& scheduler() const { return scheduler_; }
@@ -905,23 +907,19 @@ private:
     void notifyNeighboursNow(i32 x, int y, i32 z, block::BlockId fromId);
     void drainDeferredNotifications();
 
-    // The last column looked up. A random tick reads 80 positions in one
+    // The last columns looked up. A random tick reads up to 80 positions in one
     // chunk in a row, and a fluid reads its four neighbours; without this the
     // chunk lookup dominates.
     //
     // **Only a column wholly inside the world is ever kept here**, so a block
     // whose chunk matches needs no test against the world's edge: that is what
-    // lets `blockAt` answer a hit before anything else. `kNoColumn` is a chunk
-    // no block coordinate can name, and stands for an empty cache.
-    static constexpr i32 kNoColumn = -2147483647 - 1;
-    mutable world::ChunkColumn* cached_ = nullptr;
-    mutable i32 cachedX_ = kNoColumn;
-    mutable i32 cachedZ_ = 0;
+    // lets `blockAt` answer a hit before anything else.
+    mutable world::ColumnCache columns_;
 
     world::ChunkColumn* columnFor(i32 chunkX, i32 chunkZ) const;
     world::ChunkColumn* columnAtBlock(i32 x, i32 z) const;
 
-    // `blockAt` when the cached column is not the one, or there is none.
+    // `blockAt` when the column is not one of the cached ones, or there is none.
     block::BlockId blockAtUncached(i32 x, int y, i32 z) const;
 
     // Keeps the column's height map right after a write at `y`. O(1) unless
@@ -951,6 +949,21 @@ private:
     {
         updateLcg_ = updateLcg_ * 3u + kUpdateLcgAddend;
         return i32(updateLcg_) >> 2;
+    }
+
+    // `count` steps of it at once: x -> x * times + plus.
+    struct LcgJump {
+        u32 times = 1;
+        u32 plus = 0;
+    };
+    static constexpr LcgJump lcgJump(int count)
+    {
+        LcgJump jump;
+        for (int i = 0; i < count; ++i) {
+            jump.times *= 3u;
+            jump.plus = jump.plus * 3u + kUpdateLcgAddend;
+        }
+        return jump;
     }
 };
 

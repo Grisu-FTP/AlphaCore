@@ -473,3 +473,72 @@ TEST(a_plane_with_one_odd_nibble_is_never_taken_for_uniform)
     CHECK(plane.assign(ConstByteSpan(striped.data(), striped.size())));
     CHECK(!plane.isUniform());
 }
+
+// The layers a random tick may land in: never one too few, whatever was done to
+// the section, and exactly right after anything that counts them again.
+TEST(the_tick_layers_never_miss_a_block_that_ticks)
+{
+    const auto scan = [](const std::vector<BlockId>& blocks) {
+        unsigned layers = 0;
+        for (int i = 0; i < Section::kVolume; ++i) {
+            if (block::ticksRandomly(blocks[usize(i)])) {
+                layers |= 1u << (i & 15);
+            }
+        }
+        return layers;
+    };
+
+    Lcg rng{11};
+    int seen[4] = {};
+    int ticking = 0;
+    for (int round = 0; round < 60; ++round) {
+        // Few enough ids for a nibble, for a byte, and for neither.
+        const u32 ids = round % 3 == 0 ? 12u : (round % 3 == 1 ? 90u : 700u);
+        const BlockId first = round % 4 == 0 ? BlockId(mcver::Block::Grass)
+                                             : BlockId(mcver::Block::Stone);
+        Section section{first};
+        std::vector<BlockId> model(usize(Section::kVolume), first);
+        CHECK_EQ(unsigned(section.tickLayers()), scan(model));
+
+        for (int step = 0; step < 1500; ++step) {
+            const int i = int(rng.next() % u32(Section::kVolume));
+            const BlockId id = BlockId(rng.next() % ids);
+            section.setBlock(i, id);
+            model[usize(i)] = id;
+            if (step % 250 != 0) {
+                continue;
+            }
+            CHECK_EQ(scan(model) & ~unsigned(section.tickLayers()), 0u);
+            CHECK_EQ(section.clone().tickLayers(), section.tickLayers());
+            CHECK(section.tickLayers() == 0 || section.mayTickRandomly());
+        }
+        ++seen[int(section.encoding())];
+        CHECK_EQ(scan(model) & ~unsigned(section.tickLayers()), 0u);
+
+        // Most of it back to stone, so that there is something to forget.
+        for (int i = 0; i < Section::kVolume; ++i) {
+            if ((i & 15) > int(rng.next() % 16)) {
+                section.setBlock(i, BlockId(mcver::Block::Stone));
+                model[usize(i)] = BlockId(mcver::Block::Stone);
+            }
+        }
+        CHECK_EQ(scan(model) & ~unsigned(section.tickLayers()), 0u);
+        section.compact();
+        CHECK_EQ(unsigned(section.tickLayers()), scan(model));
+        ticking += scan(model) != 0 ? 1 : 0;
+
+        std::vector<u8> flat(usize(Section::kVolume), u8(mcver::Block::Stone));
+        for (int n = int(rng.next() % 6); n > 0; --n) {
+            flat[rng.next() % u32(Section::kVolume)] = u8(rng.next() % 90);
+        }
+        for (int i = 0; i < Section::kVolume; ++i) {
+            model[usize(i)] = flat[usize(i)];
+        }
+        CHECK(section.assignBlocks(ConstByteSpan(flat.data(), flat.size())));
+        CHECK_EQ(unsigned(section.tickLayers()), scan(model));
+    }
+    CHECK(seen[int(SectionEncoding::Palette4)] > 0);
+    CHECK(seen[int(SectionEncoding::Palette8)] > 0);
+    CHECK(seen[int(SectionEncoding::Direct16)] > 0);
+    CHECK(ticking > 0);
+}

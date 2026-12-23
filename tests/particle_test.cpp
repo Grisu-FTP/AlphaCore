@@ -487,3 +487,53 @@ TEST(the_smoke_row_thins_as_a_puff_ages)
     // It reached the far end of the row before it died.
     CHECK(previous <= 1);
 }
+
+// The mask that lets a pass over an empty sheet return at once: right after
+// every spawn, tick and clear, or a sheet's particles would not be drawn.
+TEST(the_sheet_mask_says_which_sheets_have_a_particle)
+{
+    test::SceneWorld scene{0, 0};
+    for (i32 x = -3; x <= 3; ++x) {
+        for (i32 z = -3; z <= 3; ++z) {
+            scene.place(x, 63, z, block::BlockId(mcver::Block::Stone), 0);
+        }
+    }
+    entity::ParticleSystem fx(5);
+    const auto agrees = [&fx] {
+        bool held[entity::kParticleSheetCount] = {};
+        for (int i = 0; i < fx.count(); ++i) {
+            held[int(fx[i].sheet())] = true;
+        }
+        bool same = true;
+        for (int s = 0; s < entity::kParticleSheetCount; ++s) {
+            same = same && held[s] == fx.hasSheet(entity::ParticleSheet(s));
+        }
+        return same;
+    };
+
+    CHECK(agrees());
+    bool emptied[entity::kParticleSheetCount] = {};
+    for (int step = 0; step < 600; ++step) {
+        // One sheet at a time with long gaps, so that each of them empties.
+        if (step % 100 == 0) {
+            fx.addBlockDestroy(scene.w(), 0, 63, 0);
+        } else if (step % 100 == 30) {
+            fx.spawn(scene.w(), entity::ParticleKind::Slime, 0.5, 65.0, 0.5);
+        } else if (step % 100 == 60) {
+            // The one that throws another while the pool is being walked.
+            fx.spawn(scene.w(), entity::ParticleKind::Lava, 0.5, 65.0, 0.5);
+        }
+        CHECK(agrees());
+        fx.tick(scene.w());
+        CHECK(agrees());
+        for (int s = 0; s < entity::kParticleSheetCount; ++s) {
+            emptied[s] = emptied[s] || !fx.hasSheet(entity::ParticleSheet(s));
+        }
+    }
+    CHECK(emptied[0] && emptied[1] && emptied[2]);
+
+    fx.addBlockDestroy(scene.w(), 0, 63, 0);
+    CHECK(fx.hasSheet(entity::ParticleSheet::Terrain));
+    fx.clear();
+    CHECK(agrees());
+}

@@ -12,6 +12,16 @@ constexpr int kDx[6] = {-1, 1, 0, 0, 0, 0};
 constexpr int kDy[6] = {0, 0, -1, 1, 0, 0};
 constexpr int kDz[6] = {0, 0, 0, 0, -1, 1};
 
+// `Section::index` taken apart: four bits each of x, z and y, from the top. A
+// step along an axis adds or takes that axis's one, and off the end of a
+// section it wraps to the far side of the next.
+constexpr int kLocal = Section::kSize - 1;
+constexpr int kAxisShift[3] = {8, 0, 4};  // x, y, z
+static_assert(Section::kSize == 16 && Section::index(1, 0, 0) == 1 << kAxisShift[0]
+                  && Section::index(0, 1, 0) == 1 << kAxisShift[1]
+                  && Section::index(0, 0, 1) == 1 << kAxisShift[2],
+              "the steps below are Section::index's own layout");
+
 int localOf(i32 v) { return int(v & 15); }
 
 }  // namespace
@@ -24,89 +34,78 @@ LightUpdater::LightUpdater(LightAccess access) : access_(access)
     }
 }
 
-ChunkColumn* LightUpdater::columnAtBlock(i32 x, i32 z)
+ChunkColumn* LightUpdater::columnAt(i32 chunkX, i32 chunkZ)
 {
-    const i32 chunkX = x >> 4;
-    const i32 chunkZ = z >> 4;
-    if (cachedValid_ && cachedX_ == chunkX && cachedZ_ == chunkZ) return cached_;
+    if (ChunkColumn* held = columns_.find(chunkX, chunkZ)) return held;
     if (access_.column == nullptr) return nullptr;
-    cached_ = access_.column(access_.ctx, chunkX, chunkZ);
-    cachedX_ = chunkX;
-    cachedZ_ = chunkZ;
-    cachedValid_ = true;
-    return cached_;
+    ChunkColumn* column = access_.column(access_.ctx, chunkX, chunkZ);
+    columns_.keep(chunkX, chunkZ, column);
+    return column;
 }
 
-u8 LightUpdater::lightAt(Kind kind, i32 x, int y, i32 z)
+LightUpdater::Spot LightUpdater::spotAt(i32 x, int y, i32 z)
 {
-    // **Outside the world vertically, sky reads 15 and block reads 0**, and
-    // that is `getSavedLightValue` answering with the light type's default
-    // rather than a clamp of ours. LightEngine transcribes the same quirk when
-    // it seeds the top and bottom of every column, so the two agree at the
-    // floor and the ceiling as well as in between.
-    if (y < 0 || y >= kHeight) return kind == Kind::Sky ? u8(15) : u8(0);
-    ChunkColumn* column = columnAtBlock(x, z);
-    if (column == nullptr) return 0;
-    const int lx = localOf(x);
-    const int lz = localOf(z);
-    return kind == Kind::Sky ? column->skyLight(lx, y, lz) : column->blockLight(lx, y, lz);
+    Spot at;
+    at.x = x;
+    at.y = y;
+    at.z = z;
+    if (y < 0 || y >= kHeight) return at;
+    at.column = columnAt(x >> 4, z >> 4);
+    if (at.column == nullptr) return at;
+    at.section = &at.column->section(y >> 4);
+    at.index = Section::index(localOf(x), y & kLocal, localOf(z));
+    return at;
 }
 
-void LightUpdater::setLightAt(Kind kind, i32 x, int y, i32 z, u8 value)
+LightUpdater::Spot LightUpdater::beside(const Spot& from, int d)
 {
-    if (y < 0 || y >= kHeight) return;
-    ChunkColumn* column = columnAtBlock(x, z);
-    if (column == nullptr) return;
-    const int lx = localOf(x);
-    const int lz = localOf(z);
-    const u8 before = kind == Kind::Sky ? column->skyLight(lx, y, lz)
-                                        : column->blockLight(lx, y, lz);
-    if (before == value) return;
-
-    if (kind == Kind::Sky) {
-        column->setSkyLight(lx, y, lz, value);
-    } else {
-        column->setBlockLight(lx, y, lz, value);
+    const int shift = kAxisShift[d >> 1];
+    const int along = (from.index >> shift) & kLocal;
+    // Off this section's edge, which one step in sixteen is.
+    if (along == ((d & 1) != 0 ? kLocal : 0)) {
+        return spotAt(from.x + kDx[d], from.y + kDy[d], from.z + kDz[d]);
     }
-    ++stats_.cellsSettled;
-    noteSectionLit(x, y, z);
+    Spot at = from;
+    at.index += (d & 1) != 0 ? 1 << shift : -(1 << shift);
+    at.x += kDx[d];
+    at.y += kDy[d];
+    at.z += kDz[d];
+    return at;
 }
 
-u8 LightUpdater::sourceAt(Kind kind, i32 x, int y, i32 z)
+void LightUpdater::setLightAt(Kind kind, const Spot& at, u8 value)
 {
-    if (y < 0 || y >= kHeight) return 0;
-    ChunkColumn* column = columnAtBlock(x, z);
-    if (column == nullptr) return 0;
-    const int lx = localOf(x);
-    const int lz = localOf(z);
+    NibbleArray& light = plane(kind, *at.section);
+    if (light.get(at.index) == value) return;
+    light.set(at.index, value);
+    ++stats_.cellsSettled;
+    noteSectionLit(at.x, at.y, at.z);
+}
 
+u8 LightUpdater::sourceAt(Kind kind, const Spot& at)
+{
     if (kind == Kind::Block) {
-        return emittedLight(column->block(lx, y, lz));
+        return emittedLight(at.section->block(at.index));
     }
 
     // Sky: everything at or above the height map sees the sky and is 15. The
     // height map is the one piece of derived state a tick already maintains --
     // `TickWorld::refreshHeight` moves it on every write -- so this needs no
     // separate notion of what changed.
-    if (y >= int(column->heightMap[usize(lz * 16 + lx)])) return 15;
+    const int lx = at.index >> kAxisShift[0];
+    const int lz = (at.index >> kAxisShift[2]) & kLocal;
+    if (at.y >= int(at.column->heightMap[usize(lz * 16 + lx)])) return 15;
 
-    // The floor and the ceiling are sky sources too, for the same reason
-    // lightAt answers 15 outside the world: the cell at y = 127 sees the
-    // default from above and the cell at y = 0 sees it from below, whether or
-    // not either can see the actual sky. Transcribed from LightEngine::seedSky.
-    if (y == kHeight - 1 || y == 0) {
-        const u8 opacity = clampedOpacity(column->block(lx, y, lz));
+    // The floor and the ceiling are sky sources too: outside the world
+    // vertically, `getSavedLightValue` answers with the light type's default,
+    // which is 15 for the sky. The cell at y = 127 sees that from above and the
+    // cell at y = 0 sees it from below, whether or not either can see the
+    // actual sky. Transcribed from LightEngine::seedSky.
+    if (at.y == kHeight - 1 || at.y == 0) {
+        const u8 opacity = clampedOpacity(at.section->block(at.index));
         return opacity >= 15 ? u8(0) : u8(15 - opacity);
     }
     return 0;
-}
-
-u8 LightUpdater::opacityAt(i32 x, int y, i32 z)
-{
-    if (y < 0 || y >= kHeight) return 15;
-    ChunkColumn* column = columnAtBlock(x, z);
-    if (column == nullptr) return 15;
-    return clampedOpacity(column->block(localOf(x), y, localOf(z)));
 }
 
 void LightUpdater::push(Queue* queue, i32 x, int y, i32 z, u8 level)
@@ -141,7 +140,7 @@ void LightUpdater::noteSectionLit(i32 x, int y, i32 z)
 
     const i32 chunkX = x >> 4;
     const i32 chunkZ = z >> 4;
-    const int sectionY = y / Section::kSize;
+    const int sectionY = y >> 4;
     // Only the cell's own section is remembered. The neighbours noted below
     // would take its place at every section edge, and the next cell is far more
     // likely to be on this side of it.
@@ -156,7 +155,7 @@ void LightUpdater::noteSectionLit(i32 x, int y, i32 z)
     // border: dark lines along section and chunk edges.
     const int lx = localOf(x);
     const int lz = localOf(z);
-    const int ly = y % Section::kSize;
+    const int ly = y & kLocal;
     if (lx == 0) note(chunkX - 1, chunkZ, sectionY);
     if (lx == 15) note(chunkX + 1, chunkZ, sectionY);
     if (lz == 0) note(chunkX, chunkZ - 1, sectionY);
@@ -184,15 +183,16 @@ void LightUpdater::blockChanged(i32 x, int y, i32 z)
     // The grid may have moved since the last call; nothing here holds a column
     // pointer across a frame, but the cache does across a call.
     invalidateColumnCache();
-    if (columnAtBlock(x, z) == nullptr) return;
+    const Spot at = spotAt(x, y, z);
+    if (at.column == nullptr) return;
 
     for (int k = 0; k < 2; ++k) {
         const Kind kind = k == 0 ? Kind::Sky : Kind::Block;
 
-        const u8 held = lightAt(kind, x, y, z);
+        const u8 held = lightAt(kind, at);
         // What the cell holds up by itself: the block's own emission, or 15
         // where the height map says it sees the sky.
-        const u8 source = sourceAt(kind, x, y, z);
+        const u8 source = sourceAt(kind, at);
 
         if (source >= held) {
             // **Nothing to take back**, and checking this first is not an
@@ -203,13 +203,13 @@ void LightUpdater::blockChanged(i32 x, int y, i32 z)
             // from the same value. The commonest edit in the game would have
             // been the most expensive one.
             if (source > held) {
-                setLightAt(kind, x, y, z, source);
+                setLightAt(kind, at, source);
             }
             // Still worth propagating: the block's opacity may have changed
             // even where its own light did not, so what passes *through* here
             // is different.
             if (source > 0) {
-                push(&add_[k], x, y, z, source);
+                push(&add_[k], at, source);
             }
         } else {
             // **Take the cell's light away and let it be rebuilt.** Seeding the
@@ -217,26 +217,24 @@ void LightUpdater::blockChanged(i32 x, int y, i32 z)
             // correct: the removal walk finds exactly the cells that were lit
             // *through* here, and every cell it meets that is bright enough to
             // have been lit from somewhere else becomes an addition source.
-            push(&remove_[k], x, y, z, held);
-            setLightAt(kind, x, y, z, 0);
+            push(&remove_[k], at, held);
+            setLightAt(kind, at, 0);
 
             // The block that replaced it may still be a source in its own right,
             // just a dimmer one.
             if (source > 0) {
-                setLightAt(kind, x, y, z, source);
-                push(&add_[k], x, y, z, source);
+                setLightAt(kind, at, source);
+                push(&add_[k], at, source);
             }
         }
 
         // And its neighbours may light it: the block that was here may have
         // been opaque and may not be now.
         for (int d = 0; d < 6; ++d) {
-            const i32 nx = x + kDx[d];
-            const int ny = y + kDy[d];
-            const i32 nz = z + kDz[d];
-            const u8 neighbour = lightAt(kind, nx, ny, nz);
+            const Spot next = beside(at, d);
+            const u8 neighbour = lightAt(kind, next);
             if (neighbour > 0) {
-                push(&add_[k], nx, ny, nz, neighbour);
+                push(&add_[k], next, neighbour);
             }
         }
     }
@@ -252,39 +250,48 @@ void LightUpdater::blockChanged(i32 x, int y, i32 z)
     // value throughout has nothing to find when it lies wholly on one side of
     // the height map and holds what that side expects: 15 above, anything but
     // 15 below. That is the open sky over the terrain and the rock under it.
-    ChunkColumn* column = columnAtBlock(x, z);
-    if (column == nullptr) return;
+    // One that holds many is read as the eight bytes its sixteen cells are.
+    ChunkColumn* const column = at.column;
     const int lx = localOf(x);
     const int lz = localOf(z);
     const int height = int(column->heightMap[usize(lz * 16 + lx)]);
 
-    for (int cy = 0; cy < kHeight; ++cy) {
-        if (cy % Section::kSize == 0) {
-            const NibbleArray& sky = column->section(cy / Section::kSize).skyLight();
-            const bool allAbove = cy >= height;
-            const bool allBelow = cy + Section::kSize <= height;
-            if (sky.isUniform()
-                && (sky.uniformValue() == 15 ? allAbove : allBelow)) {
-                cy += Section::kSize - 1;
-                continue;
+    for (int base = 0; base < kHeight; base += Section::kSize) {
+        const NibbleArray& sky = column->section(base >> 4).skyLight();
+        const bool allAbove = base >= height;
+        const bool allBelow = base + Section::kSize <= height;
+        if (sky.isUniform()) {
+            if (sky.uniformValue() == 15 ? allAbove : allBelow) continue;
+        } else if (allAbove || allBelow) {
+            const u8* const cells = sky.bytes() + (Section::index(lx, 0, lz) >> 1);
+            bool settled = true;
+            for (int i = 0; i < Section::kSize / 2; ++i) {
+                const u8 pair = cells[i];
+                settled = settled
+                          && (allAbove ? pair == 0xFF
+                                       : (pair & 0x0F) != 0x0F && (pair & 0xF0) != 0xF0);
             }
+            if (settled) continue;
         }
-        const u8 stored = column->skyLight(lx, cy, lz);
-        if (cy >= height) {
-            // Sees the sky and is not 15: newly exposed.
-            if (stored != 15) {
-                column->setSkyLight(lx, cy, lz, 15);
+
+        for (int cy = base; cy < base + Section::kSize; ++cy) {
+            const u8 stored = column->skyLight(lx, cy, lz);
+            if (cy >= height) {
+                // Sees the sky and is not 15: newly exposed.
+                if (stored != 15) {
+                    column->setSkyLight(lx, cy, lz, 15);
+                    ++stats_.cellsSettled;
+                    noteSectionLit(x, cy, z);
+                    push(&add_[int(Kind::Sky)], x, cy, z, 15);
+                }
+            } else if (stored == 15) {
+                // Was exposed and is not any more. Whatever it was feeding has to
+                // be taken back before it can be refilled from a real source.
+                column->setSkyLight(lx, cy, lz, 0);
                 ++stats_.cellsSettled;
                 noteSectionLit(x, cy, z);
-                push(&add_[int(Kind::Sky)], x, cy, z, 15);
+                push(&remove_[int(Kind::Sky)], x, cy, z, 15);
             }
-        } else if (stored == 15) {
-            // Was exposed and is not any more. Whatever it was feeding has to
-            // be taken back before it can be refilled from a real source.
-            column->setSkyLight(lx, cy, lz, 0);
-            ++stats_.cellsSettled;
-            noteSectionLit(x, cy, z);
-            push(&remove_[int(Kind::Sky)], x, cy, z, 15);
         }
     }
 }
@@ -297,30 +304,31 @@ bool LightUpdater::stepRemoval(Kind kind)
     const Cell cell = queue.pop();
     ++stats_.cellsVisited;
 
+    const Spot at = spotAt(cell.x, int(cell.y), cell.z);
     for (int d = 0; d < 6; ++d) {
-        const i32 nx = cell.x + kDx[d];
-        const int ny = int(cell.y) + kDy[d];
-        const i32 nz = cell.z + kDz[d];
-        if (ny < 0 || ny >= kHeight) continue;
-
-        const u8 neighbour = lightAt(kind, nx, ny, nz);
+        // From a cell whose own column has gone there is no section to step in,
+        // and its neighbours are looked up from nothing.
+        const Spot next = at.column != nullptr
+                              ? beside(at, d)
+                              : spotAt(at.x + kDx[d], at.y + kDy[d], at.z + kDz[d]);
+        const u8 neighbour = lightAt(kind, next);
         if (neighbour == 0) continue;
 
         if (neighbour < cell.level) {
             // Dimmer than what was here, so it was lit through this cell -- but
             // only if it is not holding that value of its own accord. A lava
             // block beside a lava block is not lit by its neighbour.
-            const u8 source = sourceAt(kind, nx, ny, nz);
+            const u8 source = sourceAt(kind, next);
             if (source >= neighbour) {
-                push(&add_[int(kind)], nx, ny, nz, neighbour);
+                push(&add_[int(kind)], next, neighbour);
                 continue;
             }
-            setLightAt(kind, nx, ny, nz, 0);
-            push(&remove_[int(kind)], nx, ny, nz, neighbour);
+            setLightAt(kind, next, 0);
+            push(&remove_[int(kind)], next, neighbour);
         } else {
             // As bright or brighter, so it has another supply and will refill
             // whatever the removal empties.
-            push(&add_[int(kind)], nx, ny, nz, neighbour);
+            push(&add_[int(kind)], next, neighbour);
         }
     }
     return true;
@@ -336,21 +344,24 @@ bool LightUpdater::stepAddition(Kind kind)
 
     // The queued level is what the cell held when it was queued; it may have
     // been raised or emptied since, so the current value is what propagates.
-    const u8 level = lightAt(kind, cell.x, int(cell.y), cell.z);
+    const Spot at = spotAt(cell.x, int(cell.y), cell.z);
+    const int level = int(lightAt(kind, at));
     if (level <= 1) return true;
 
     for (int d = 0; d < 6; ++d) {
-        const i32 nx = cell.x + kDx[d];
-        const int ny = int(cell.y) + kDy[d];
-        const i32 nz = cell.z + kDz[d];
-        if (ny < 0 || ny >= kHeight) continue;
+        const Spot next = beside(at, d);
+        if (next.column == nullptr) continue;
 
-        const int value = int(level) - int(opacityAt(nx, ny, nz));
-        if (value <= 0) continue;
-        if (value <= int(lightAt(kind, nx, ny, nz))) continue;
+        // **The light before the opacity**: a block takes at least one level off,
+        // so a neighbour this bright already is one nothing here can raise, and
+        // in a lit room most of them are.
+        const int held = int(lightAt(kind, next));
+        if (held >= level - 1) continue;
+        const int value = level - int(clampedOpacity(next.section->block(next.index)));
+        if (value <= held) continue;
 
-        setLightAt(kind, nx, ny, nz, u8(value));
-        push(&add_[int(kind)], nx, ny, nz, u8(value));
+        setLightAt(kind, next, u8(value));
+        push(&add_[int(kind)], next, u8(value));
     }
     return true;
 }

@@ -814,6 +814,82 @@ TEST(lifting_the_budget_lets_the_radius_grow_back)
     streamer.close(kNow);
 }
 
+// The walks over the grid are skipped while nothing in it has moved, so the
+// counts they make have to be the grid's own on every frame all the same.
+TEST(the_grid_counts_are_right_on_every_frame_of_a_walk)
+{
+    TempDir temp;
+    CHECK(temp.path[0] != '\0');
+    const std::string dir = temp.world("Counted");
+    {
+        io::PosixFileSystem fs;
+        mcver::Storage storage(fs);
+        CHECK(storage.create(dir.c_str(), 77LL, kNow) == world::OpenResult::Ok);
+        CHECK(storage.close(kNow));
+    }
+
+    TestAllocator allocator;
+    ChunkRenderer renderer;
+    ChunkRendererConfig config;
+    config.meshDistance = 1;
+    config.budget = {0, 8 * 1024 * 1024};
+    renderer.reset(&allocator, config);
+
+    WorldStreamer streamer;
+    streamer.setGenerateMissing(true);
+    streamer.setGenerationThreaded(false);
+    CHECK(streamer.open(dir.c_str(), 1, kNow));
+
+    WorldStreamer::Budget budget;
+    budget.columnsPerFrame = 4;
+    budget.generatedPerFrame = 8;
+
+    int settled = 0;
+    int wrong = 0;
+    int held = 0;
+    auto evictedBefore = streamer.stats().evictedForMemory;
+    i32 cx = 0;
+    for (int i = 0; i < 260; ++i) {
+        // Stand long enough for the grid to settle, then step, squeeze and let go.
+        if (i % 60 == 59) {
+            cx += 2;
+        }
+        if (i == 130) {
+            streamer.setMemoryBudget(64 * 1024);
+        } else if (i == 190) {
+            streamer.setMemoryBudget(0);
+        }
+        frame(streamer, renderer, u32(i), cx, 0, budget);
+        if (i == 0) {
+            // With no budget set, the load radius. A column the walk has left
+            // stays in the ring outside it for a while and is not counted.
+            held = streamer.stats().admitRadius;
+        }
+        int resident = 0;
+        for (i32 z = -held; z <= held; ++z) {
+            for (i32 x = -held; x <= held; ++x) {
+                resident += streamer.residentColumn(cx + x, z) != nullptr ? 1 : 0;
+            }
+        }
+        const WorldStreamer::Stats& stats = streamer.stats();
+        // The frame that evicts takes the columns of the outside ring off the
+        // count too, which never had them; the next frame counts again.
+        const bool evicted = stats.evictedForMemory != evictedBefore;
+        evictedBefore = stats.evictedForMemory;
+        wrong += !evicted && resident != stats.columnsResident ? 1 : 0;
+        // What a skipped scan reports has to be what a walked one would.
+        const bool owes = stats.pendingGeneration != 0 || stats.pendingColumns != 0;
+        if (i < 130 && !owes) {
+            wrong += stats.columnsMissing != 0 || stats.unclassified != 0 ? 1 : 0;
+            ++settled;
+        }
+    }
+    CHECK_EQ(wrong, 0);
+    CHECK(settled > 0);
+    streamer.close(kNow);
+    renderer.shutdown();
+}
+
 TEST(no_budget_changes_nothing)
 {
     TempDir temp;

@@ -53,7 +53,11 @@ void MapStore::setCapacity(int chunks)
     }
     index_.assign(slots, -1);
 
+    // The ticks start again, so a remembered one could match by accident.
     tick_ = 0;
+    oldestCount_ = 0;
+    oldestNext_ = 0;
+    loseChanges();
     stats_ = Stats{};
 }
 
@@ -114,25 +118,92 @@ MapPixel* MapStore::claimPatch(i32 chunkX, i32 chunkZ, u32 stamp)
     return entry.patch.pixels;
 }
 
-void MapStore::touch(i32 chunkX, i32 chunkZ)
+bool MapStore::touch(i32 chunkX, i32 chunkZ)
 {
     const int slot = slotOf(chunkX, chunkZ);
-    if (slot >= 0) {
-        keys_[usize(index_[usize(slot)])].used = ++tick_;
+    if (slot < 0) {
+        return false;
+    }
+    keys_[usize(index_[usize(slot)])].used = ++tick_;
+    return true;
+}
+
+void MapStore::addToIndex(i32 chunkX, i32 chunkZ, i32 at)
+{
+    const usize mask = index_.size() - 1;
+    usize slot = usize(hashChunk(chunkX, chunkZ)) & mask;
+    while (index_[slot] >= 0) {
+        slot = (slot + 1) & mask;
+    }
+    index_[slot] = at;
+}
+
+void MapStore::removeFromIndex(i32 chunkX, i32 chunkZ)
+{
+    const int found = slotOf(chunkX, chunkZ);
+    if (found < 0) {
+        return;
+    }
+    const usize mask = index_.size() - 1;
+    usize hole = usize(found);
+    for (usize slot = (hole + 1) & mask; index_[slot] >= 0; slot = (slot + 1) & mask) {
+        // An entry may move back to the hole unless the hole is before its own
+        // first slot, where a probe for it would never look.
+        const Key& key = keys_[usize(index_[slot])];
+        const usize home = usize(hashChunk(key.x, key.z)) & mask;
+        if (((slot - home) & mask) >= ((slot - hole) & mask)) {
+            index_[hole] = index_[slot];
+            hole = slot;
+        }
+    }
+    index_[hole] = -1;
+}
+
+usize MapStore::takeOldest()
+{
+    for (;;) {
+        while (oldestNext_ < oldestCount_) {
+            const Candidate& candidate = oldest_[oldestNext_++];
+            if (keys_[usize(candidate.at)].used == candidate.used) {
+                return usize(candidate.at);
+            }
+        }
+
+        // Kept sorted as it is gathered. Nearly every key loses the first
+        // comparison once the list is full.
+        oldestCount_ = 0;
+        oldestNext_ = 0;
+        for (usize i = 0; i < keys_.size(); ++i) {
+            const u32 used = keys_[i].used;
+            if (oldestCount_ == kOldest && used >= oldest_[kOldest - 1].used) {
+                continue;
+            }
+            int at = oldestCount_ < kOldest ? oldestCount_++ : kOldest - 1;
+            // Unrolled, this loop alone is a kilobyte of ARM.
+#pragma GCC unroll 1
+            for (; at > 0 && oldest_[at - 1].used > used; --at) {
+                oldest_[at] = oldest_[at - 1];
+            }
+            oldest_[at] = Candidate{used, i32(i)};
+        }
     }
 }
 
-void MapStore::rebuildIndex()
+void MapStore::noteChanged(i32 chunkX, i32 chunkZ)
 {
-    std::memset(index_.data(), 0xFF, index_.size() * sizeof(i32));
-    const usize mask = index_.size() - 1;
-    for (usize i = 0; i < keys_.size(); ++i) {
-        usize slot = usize(hashChunk(keys_[i].x, keys_[i].z)) & mask;
-        while (index_[slot] >= 0) {
-            slot = (slot + 1) & mask;
-        }
-        index_[slot] = i32(i);
+    if (changesLost_) {
+        return;
     }
+    for (int i = 0; i < changedCount_; ++i) {
+        if (changed_[i].x == chunkX && changed_[i].z == chunkZ) {
+            return;
+        }
+    }
+    if (changedCount_ == kMaxChanges) {
+        loseChanges();
+        return;
+    }
+    changed_[changedCount_++] = MapChunkPos{chunkX, chunkZ};
 }
 
 u32 MapStore::sampleSerial(i32 chunkX, i32 chunkZ) const
@@ -166,6 +237,7 @@ bool MapStore::store(i32 chunkX, i32 chunkZ, const MapChunkSample& sample, u32 s
             return false;
         }
         ++stats_.stored;
+        noteChanged(chunkX, chunkZ);
         invalidateSouthOf(chunkX, chunkZ);
         entry.sample = sample;
         entry.stamp = 0;
@@ -173,6 +245,7 @@ bool MapStore::store(i32 chunkX, i32 chunkZ, const MapChunkSample& sample, u32 s
     }
 
     ++stats_.stored;
+    noteChanged(chunkX, chunkZ);
 
     // **The chunk to the south is stale now too.** Its first row of pixels
     // shades against this one's last row of heights, so a chunk arriving
@@ -188,12 +261,7 @@ bool MapStore::store(i32 chunkX, i32 chunkZ, const MapChunkSample& sample, u32 s
         entry.serial = serial;
         entry.sample = sample;
 
-        const usize mask = index_.size() - 1;
-        usize free = usize(hashChunk(chunkX, chunkZ)) & mask;
-        while (index_[free] >= 0) {
-            free = (free + 1) & mask;
-        }
-        index_[free] = i32(entries_.size() - 1);
+        addToIndex(chunkX, chunkZ, i32(entries_.size() - 1));
 
         stats_.chunks = int(entries_.size());
         stats_.bytes = entries_.size() * sizeof(MapChunkSample);
@@ -203,19 +271,17 @@ bool MapStore::store(i32 chunkX, i32 chunkZ, const MapChunkSample& sample, u32 s
     // Full: the oldest use goes. Found by a scan rather than by a linked list,
     // because the list would be maintained on every touch -- once per visible
     // chunk per redraw -- to save a scan that happens once per sampled chunk.
-    usize oldest = 0;
-    for (usize i = 1; i < keys_.size(); ++i) {
-        if (keys_[i].used < keys_[oldest].used) {
-            oldest = i;
-        }
-    }
+    const usize oldest = takeOldest();
+    const Key gone = keys_[oldest];
+    noteChanged(gone.x, gone.z);
+    removeFromIndex(gone.x, gone.z);
+    addToIndex(chunkX, chunkZ, i32(oldest));
 
     keys_[oldest] = Key{chunkX, chunkZ, ++tick_};
     entries_[oldest].stamp = 0;
     entries_[oldest].serial = serial;
     entries_[oldest].sample = sample;
     ++stats_.evicted;
-    rebuildIndex();
     return true;
 }
 
@@ -224,6 +290,7 @@ void MapStore::invalidateSouthOf(i32 chunkX, i32 chunkZ)
     const int slot = slotOf(chunkX, chunkZ + 1);
     if (slot >= 0) {
         entries_[usize(index_[usize(slot)])].stamp = 0;
+        noteChanged(chunkX, chunkZ + 1);
     }
 }
 
@@ -235,6 +302,9 @@ void MapStore::clear()
         std::memset(index_.data(), 0xFF, index_.size() * sizeof(i32));
     }
     tick_ = 0;
+    oldestCount_ = 0;
+    oldestNext_ = 0;
+    loseChanges();
     const Stats keep = stats_;
     stats_ = Stats{};
     stats_.stored = keep.stored;

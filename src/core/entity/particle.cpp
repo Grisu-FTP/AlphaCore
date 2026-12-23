@@ -188,6 +188,7 @@ void ParticleSystem::spawn(const tick::TickWorld& world, ParticleKind kind, doub
     }
     Particle& p = *slot;
     p.kind = kind;
+    sheets_ |= sheetBit(sheetOf(kind));
 
     switch (kind) {
     case ParticleKind::Bubble:
@@ -360,6 +361,7 @@ void ParticleSystem::spawnDigging(const tick::TickWorld& world, double px, doubl
     }
     Particle& p = *slot;
     p.kind = ParticleKind::Digging;
+    sheets_ |= sheetBit(ParticleSheet::Terrain);
     p.tile = block::def(block).texture;
     p.gravity = kParticleGravity;
     p.red = p.green = p.blue = tint(0.6f);
@@ -456,6 +458,7 @@ void ParticleSystem::addBlockHit(const tick::TickWorld& world, i32 x, int y, i32
 void ParticleSystem::tick(const tick::TickWorld& world)
 {
     int live = 0;
+    u8 sheets = 0;
     for (int i = 0; i < particles_.size(); ++i) {
         Particle& p = particles_[i];
 
@@ -658,12 +661,15 @@ void ParticleSystem::tick(const tick::TickWorld& world)
 
         Particle& kept = particles_[i];
         kept.light = packedLightAt(world, kept.x, kept.y, kept.z);
+        sheets |= sheetBit(kept.sheet());
 
         if (live != i) {
             particles_[live] = kept;
         }
         ++live;
     }
+    // What this tick threw was walked too, so this is every one of them.
+    sheets_ = sheets;
     particles_.truncate(live);
     particles_.trim();
 }
