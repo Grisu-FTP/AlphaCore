@@ -381,6 +381,9 @@ private:
     JavaRandom rand_;
 };
 
+// `distanceSq > 256` in `RenderGlobal.spawnParticle`.
+inline constexpr double kParticleSpawnRange = 16.0;
+
 // **Installs `system` as the world's `World`'s method.**
 //
 // Everything in `core/tick` and every other entity pool reaches the particles

@@ -271,6 +271,7 @@ void buildVisibleSet(const SectionField& field, const Frustum& frustum,
     // console whose old model has no L2 cache at all. A counter that only goes
     // up needs the array cleared once every 65,535 frames instead.
     std::vector<u16>& visited = out->visited;
+    std::vector<u8>& entered = out->entered;
     std::vector<Step>& queue = out->queue;
     u16& visitStamp = out->visitStamp;
 
@@ -279,11 +280,36 @@ void buildVisibleSet(const SectionField& field, const Frustum& frustum,
     // one value that would alias a live entry never gets handed out.
     if (visited.size() != cellCount || visitStamp == 0xFFFF) {
         visited.assign(cellCount, 0);
+        entered.assign(cellCount, 0);
         visitStamp = 0;
     }
     ++visitStamp;
 
     queue.clear();
+
+    // **Every face a section is entered through counts, not just the first.**
+    // A lake's section can be reached from the side through a cave under the
+    // shore and from above through the water; the cave leads nowhere, and with
+    // the first way in deciding alone, whatever is seen through the water
+    // behind it was never reached.
+    //
+    // One queue entry per section is still enough. No step goes back toward the
+    // camera, so every way to a section takes the same number of steps, and
+    // breadth first has collected all of them by the time the section is taken
+    // off the queue.
+    const auto enter = [&](i32 chunkX, int sectionY, i32 chunkZ, int cell, int face) {
+        const usize index =
+            static_cast<usize>(cell) * SectionField::kSectionsY + static_cast<usize>(sectionY);
+        const u8 bit = static_cast<u8>(1u << face);
+        if (visited[index] == visitStamp) {
+            entered[index] = static_cast<u8>(entered[index] | bit);
+            return;
+        }
+        visited[index] = visitStamp;
+        entered[index] = bit;
+        queue.push_back(
+            Step{chunkX, chunkZ, static_cast<i16>(sectionY), static_cast<u32>(index)});
+    };
 
     HorizonCuller& horizon = out->horizon;
     if (eye != nullptr) {
@@ -299,9 +325,12 @@ void buildVisibleSet(const SectionField& field, const Frustum& frustum,
     // cellIndex() gives for a camera that is in range.
     const int cameraCell = floorMod(cameraChunkZ, edge) * edge + floorMod(cameraChunkX, edge);
 
-    visited[static_cast<usize>(cameraCell) * SectionField::kSectionsY
-            + static_cast<usize>(startY)] = visitStamp;
-    queue.push_back(Step{cameraChunkX, cameraChunkZ, static_cast<i16>(startY), -1});
+    const usize cameraIndex = static_cast<usize>(cameraCell) * SectionField::kSectionsY
+                              + static_cast<usize>(startY);
+    visited[cameraIndex] = visitStamp;
+    entered[cameraIndex] = 0;
+    queue.push_back(Step{cameraChunkX, cameraChunkZ, static_cast<i16>(startY),
+                         static_cast<u32>(cameraIndex)});
 
     // **A camera above the build limit (or below bedrock) seeds every column.**
     // The walk only expands through sections the frustum accepts, and the one
@@ -310,35 +339,49 @@ void buildVisibleSet(const SectionField& field, const Frustum& frustum,
     // cone, the walk ends on the spot and the whole world is culled at once.
     // A ray from out there really does enter each column through its top
     // face, so the top row of every column in range is a start of its own,
-    // entered from the open side, nearest ring first to keep the draw order
-    // near-to-far. The usual walk then goes down from each; the monotone rule
-    // still holds because every seed is on a line from the eye.
-    if (cameraSectionY < 0 || cameraSectionY >= SectionField::kSectionsY) {
-        const i16 entry = static_cast<i16>(cameraSectionY < 0 ? mesh::kFaceNegY : mesh::kFacePosY);
-        const int half = edge / 2;
-        for (int r = 1; r <= half; ++r) {
-            for (int dz = -r; dz <= r; ++dz) {
-                const int stride = (dz == -r || dz == r) ? 1 : 2 * r;
-                for (int dx = -r; dx <= r; dx += stride) {
-                    const i32 nx = cameraChunkX + dx;
-                    const i32 nz = cameraChunkZ + dz;
-                    const int cell = field.cellOf(nx, nz);
-                    if (cell < 0) {
-                        continue;
-                    }
-                    u16& stamp = visited[static_cast<usize>(cell) * SectionField::kSectionsY
-                                         + static_cast<usize>(startY)];
-                    if (stamp == visitStamp) {
-                        continue;
-                    }
-                    stamp = visitStamp;
-                    queue.push_back(Step{nx, nz, static_cast<i16>(startY), entry});
+    // entered from the open side. The usual walk then goes down from each; the
+    // monotone rule still holds because every seed is on a line from the eye.
+    //
+    // A seed joins the queue with the sections as many steps from the camera as
+    // it is, |dx| + |dz|. That keeps the draw order near-to-far, and it is what
+    // `enter` relies on: all the ways into a section are as long as each other.
+    const bool seeded = cameraSectionY < 0 || cameraSectionY >= SectionField::kSectionsY;
+    const int half = edge / 2;
+    const int seedSteps = seeded ? 2 * half : 0;
+    const auto enterSeeds = [&](int distance) {
+        const int entry = cameraSectionY < 0 ? mesh::kFaceNegY : mesh::kFacePosY;
+        const int reach = distance < half ? distance : half;
+        for (int dz = -reach; dz <= reach; ++dz) {
+            const int dx = distance - std::abs(dz);
+            if (dx > half) {
+                continue;
+            }
+            for (int side = dx == 0 ? 1 : -1; side <= 1; side += 2) {
+                const i32 nx = cameraChunkX + side * dx;
+                const i32 nz = cameraChunkZ + dz;
+                const int cell = field.cellOf(nx, nz);
+                if (cell >= 0) {
+                    enter(nx, startY, nz, cell, entry);
                 }
             }
         }
-    }
+    };
 
-    for (usize head = 0; head < queue.size(); ++head) {
+    // `levelEnd` is where the sections `steps` from the camera end in the queue.
+    int steps = 0;
+    usize levelEnd = 0;
+    for (usize head = 0;; ++head) {
+        while (head == levelEnd && (head < queue.size() || steps < seedSteps)) {
+            levelEnd = queue.size();
+            ++steps;
+            if (steps <= seedSteps) {
+                enterSeeds(steps);
+            }
+        }
+        if (head == queue.size()) {
+            break;
+        }
+
         const Step step = queue[head];
         const bool isCamera = head == 0;
 
@@ -402,22 +445,12 @@ void buildVisibleSet(const SectionField& field, const Frustum& frustum,
         }
 
         // An empty ref reads as mask 0, which is what the walk wants: an unloaded
-        // column is opaque to it. The camera reaches here with entryFace < 0 and
-        // never consults the mask at all.
+        // column is opaque to it. The camera never consults the mask at all.
         const SectionVisibility vis = col.visibility(step.sectionY);
 
-        for (int face = 0; face < mesh::kFaceCount; ++face) {
-            // entryFace < 0 is the camera's own section, and it may be left by
-            // any face. The mask cannot help there: it says which faces are
-            // mutually reachable, not which of the section's air volumes the
-            // camera happens to be standing in. Consulting it would blank the
-            // world whenever the player stood in a pocket that reaches only one
-            // face -- a covered doorway, the bottom of a shaft. Over-drawing the
-            // six neighbours is the cheap direction to be wrong in.
-            if (step.entryFace >= 0 && !vis.connects(step.entryFace, face)) {
-                continue;
-            }
+        const u32 entries = entered[step.index];
 
+        for (int face = 0; face < mesh::kFaceCount; ++face) {
             const mesh::FaceOffset& offset = mesh::kFaceOffset[face];
 
             // **Never step back toward the camera along an axis.** A straight
@@ -439,6 +472,23 @@ void buildVisibleSet(const SectionField& field, const Frustum& frustum,
                 continue;
             }
 
+            // The camera's own section may be left by any face. The mask
+            // cannot help there: it says which faces are mutually reachable, not
+            // which of the section's air volumes the camera happens to be
+            // standing in. Consulting it would blank the world whenever the
+            // player stood in a pocket that reaches only one face -- a covered
+            // doorway, the bottom of a shaft. Over-drawing the six neighbours is
+            // the cheap direction to be wrong in.
+            if (!isCamera) {
+                bool open = false;
+                for (int entry = 0; entry < mesh::kFaceCount && !open; ++entry) {
+                    open = (entries & (1u << entry)) != 0 && vis.connects(entry, face);
+                }
+                if (!open) {
+                    continue;
+                }
+            }
+
             const i32 nx = step.chunkX + offset.dx;
             const int ny = step.sectionY + offset.dy;
             const i32 nz = step.chunkZ + offset.dz;
@@ -454,15 +504,7 @@ void buildVisibleSet(const SectionField& field, const Frustum& frustum,
                 continue;
             }
 
-            const usize index =
-                static_cast<usize>(cell) * SectionField::kSectionsY + static_cast<usize>(ny);
-            if (visited[index] == visitStamp) {
-                continue;
-            }
-            visited[index] = visitStamp;
-
-            queue.push_back(Step{nx, nz, static_cast<i16>(ny),
-                                 static_cast<i16>(opposite(face))});
+            enter(nx, ny, nz, cell, opposite(face));
         }
     }
 }

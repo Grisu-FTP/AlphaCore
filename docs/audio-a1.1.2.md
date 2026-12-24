@@ -467,6 +467,7 @@ class — is one line, `y()`, so an entity reaches `onEntityUpdate` exactly when
 | `EntityItem` | EntityItem | yes | ✔ |
 | `EntityArrow` | EntityArrow | yes | ✔ |
 | `EntityBoat` | EntityBoat | yes | ✔ |
+| `ao` | EntitySnowball | yes | ✔ |
 | `ff` | EntityFallingSand | **no** | ✘ |
 | `EntityTNTPrimed` | EntityTNTPrimed | **no** | ✘ |
 | `EntityPainting` | EntityPainting | **no** | ✘ |
@@ -481,9 +482,9 @@ anywhere in it. That is the version's, not a gap here.
 | Entering water — `Entity`'s method | `random.splash` | `min(1, sqrt(mx²·0.2 + my² + mz²·0.2) · 0.2)` | `1.0 + (r − r) · 0.4` | `posY − yOffset` |
 | A burning entity getting wet — `Entity`'s method's tail | `random.fizz` | 0.7 | `1.6 + (r − r) · 0.4` | the same |
 | A stack landing in lava — `EntityItem`'s method | `random.fizz` | **0.4** | **`2.0 + r · 0.4`** | the same |
-| A stack picked up — `EntityItem`'s method | `random.pop` | 0.2 | `((r − r) · 0.7 + 1) · 2` | the same |
+| A stack picked up — `EntityItem`'s method; an arrow, `EntityArrow`'s; in multiplayer anybody's, the Collect handler | `random.pop` | 0.2 | `((r − r) · 0.7 + 1) · 2` | the same |
 | An arrow striking anything — `EntityArrow`'s method, both sites | `random.drr` | 1.0 | `1.2 / (r · 0.2 + 0.9)` | the same |
-| A mob's idle, hurt and death — `EntityLiving`'s method, `EntityLiving`'s method | `mob.*` per `MobDef` | `getSoundVolume` | `(r − r) · 0.2 + 1.0` | mid-height |
+| A mob's idle, hurt and death — `EntityLiving`'s method, `EntityLiving`'s method | `mob.*` per `MobDef` | `getSoundVolume` | `(r − r) · 0.2 + 1.0` | the same, so the feet |
 | A chicken laying — a method of another original class | `mob.chickenplop` | 1.0 | `(r − r) · 0.2 + 1.0` | the same |
 | A skeleton loosing — a method of another original class | `random.bow` | 1.0 | `1.0 / (r · 0.4 + 0.8)` | at the skeleton |
 | A creeper lighting — a method of another original class | `random.fuse` | 1.0 | **0.5**, flat | the same |

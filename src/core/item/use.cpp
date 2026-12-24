@@ -211,8 +211,8 @@ bool useSign(tick::TickWorld& world, const entity::RayHit& hit, float yawDegrees
         return false;
     }
 
+    // **No sound**: `ItemSign.onItemUse` plays none, as the door's does not.
     world.setBlockAndDataWithNotify(x, y, z, placed, metadata);
-    playAt(effects, audio::placeCue(placed), x, y, z);
     return true;
 }
 
@@ -344,7 +344,13 @@ bool useBlock(tick::TickWorld& world, BlockId placed, const entity::RayHit& hit,
     // `stepSound.getStepSound()` against `onPlayerDestroyBlock`'s
     // `getBreakSound()`. See core/audio/block_sound.hpp for the table of the
     // three.
-    playAt(effects, audio::placeCue(placed), x, y, z);
+    //
+    // **Redstone dust is silent**: it is `ItemRedstone`, not `ItemBlock`, and its
+    // `onItemUse` plays nothing. The wire's own ItemBlock would sound, and like
+    // fire's it is not obtainable.
+    if (block::def(placed).tick != TickBehaviour::RedstoneWire) {
+        playAt(effects, audio::placeCue(placed), x, y, z);
+    }
     return true;
 }
 

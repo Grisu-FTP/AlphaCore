@@ -1,9 +1,14 @@
 #include "framework.hpp"
 
+#include "core/block/registry.hpp"
+#include "core/mesh/visibility.hpp"
 #include "core/render/visible_set.hpp"
+#include "core/world/section.hpp"
 
+#include <cstdlib>
 #include <set>
 #include <tuple>
+#include <vector>
 
 using namespace mc;
 using mesh::SectionVisibility;
@@ -756,5 +761,155 @@ TEST(one_column_lookup_answers_the_same_as_the_four_accessors)
         CHECK_EQ(absent.visibility(sy).mask(), field.visibility(2, sy, 2).mask());
         CHECK_EQ(absent.meshSlot(sy), field.meshSlot(2, sy, 2));
         CHECK_EQ(absent.dirty(sy), field.sectionDirty(2, sy, 2));
+    }
+}
+
+// ---------------------------------------------------------------------------
+// A section reached through more than one face
+// ---------------------------------------------------------------------------
+
+TEST(a_section_behind_a_neighbours_water_is_reached_though_a_cave_got_there_first)
+{
+    // The eye is over the shore, looking down across a lake. The line to the
+    // far section goes in through the top of the lake and out of its side, and
+    // the air above the far section is out of view. A tunnel under the shore
+    // reaches the lake's section as early as the air does, through the shore
+    // side, where there is only a cave: whichever comes first, the way in
+    // through the water counts.
+    static mesh::VisibilityScratch scratch;
+    const u16 stone = u16(mcver::Block::Stone);
+    const u16 water = u16(mcver::Block::Water);
+
+    world::Section shore(stone);
+    for (int y = 4; y < 16; ++y) {
+        shore.setBlock(8, y, 8, 0);
+    }
+    for (int x = 8; x < 16; ++x) {
+        shore.setBlock(x, 4, 8, 0);
+    }
+    world::Section lake(stone);
+    for (int x = 1; x < 16; ++x) {
+        for (int z = 0; z < 16; ++z) {
+            for (int y = 8; y < 16; ++y) {
+                lake.setBlock(x, y, z, water);
+            }
+        }
+    }
+    for (int x = 0; x < 4; ++x) {
+        lake.setBlock(x, 4, 8, 0);
+    }
+
+    const SectionVisibility lakeMask = mesh::computeVisibility(lake, scratch);
+    CHECK(lakeMask.connects(mesh::kFacePosY, mesh::kFacePosX));
+    CHECK(!lakeMask.connects(mesh::kFaceNegX, mesh::kFacePosX));
+
+    SectionField field;
+    field.reset(2);
+    field.setCentre(0, 0);
+    const SectionVisibility solid(0);
+    const SectionVisibility open(mesh::kVisibilityAll);
+    const SectionVisibility shoreMask = mesh::computeVisibility(shore, scratch);
+    for (i32 cx = 0; cx <= 2; ++cx) {
+        const SectionVisibility surface = cx == 0 ? shoreMask : lakeMask;
+        const SectionVisibility masks[kSectionsY] = {solid, solid, solid, surface,
+                                                     open,  open,  open,  open};
+        field.setColumn(cx, 0, masks);
+        for (int sy = 0; sy < kSectionsY; ++sy) {
+            field.setMeshSlot(cx, sy, 0, 0);
+        }
+    }
+
+    // The top of the screen, as the one plane that matters.
+    const Vec3 eye{8.0f, 72.0f, 8.0f};
+    Frustum frustum = openFrustum();
+    frustum.setPlane(0, Plane{-0.4f, -1.0f, 0.0f, eye.y + 0.4f * eye.x});
+    CHECK(!frustum.testSection(2, 4, 0));
+    CHECK(frustum.testSection(2, 3, 0));
+
+    VisibleSet set;
+    render::buildVisibleSet(field, frustum, 0, 4, 0, &set, &eye);
+    CHECK(contains(set.draw, 1, 3, 0));
+    CHECK(contains(set.draw, 2, 3, 0));
+}
+
+TEST(the_walk_reaches_what_a_search_over_every_entry_face_reaches)
+{
+    // Random masks, against a plain search whose nodes are a section *and* the
+    // face it was entered by, so that nothing is lost to the order of arrival.
+    constexpr int kRadius = 3;
+    constexpr int kEdge = kRadius * 2 + 1;
+    u32 random = 12345;
+
+    for (int round = 0; round < 60; ++round) {
+        SectionField field;
+        field.reset(kRadius);
+        field.setCentre(0, 0);
+        for (i32 cz = -kRadius; cz <= kRadius; ++cz) {
+            for (i32 cx = -kRadius; cx <= kRadius; ++cx) {
+                SectionVisibility masks[kSectionsY];
+                for (SectionVisibility& mask : masks) {
+                    random = random * 1664525u + 1013904223u;
+                    const u16 a = u16(random >> 16);
+                    random = random * 1664525u + 1013904223u;
+                    mask = SectionVisibility(u16(a & (random >> 16) & mesh::kVisibilityAll));
+                }
+                field.setColumn(cx, cz, masks);
+                for (int sy = 0; sy < kSectionsY; ++sy) {
+                    field.setMeshSlot(cx, sy, cz, 0);
+                }
+            }
+        }
+
+        // Inside the world, and above it, where every column is a start.
+        for (const int cameraY : {4, 99}) {
+            const int startY = cameraY == 99 ? kSectionsY - 1 : cameraY;
+            struct Node {
+                i32 x, z;
+                int y, entry;
+            };
+            std::vector<Node> stack{{0, 0, startY, -1}};
+            if (cameraY == 99) {
+                for (i32 z = -kRadius; z <= kRadius; ++z) {
+                    for (i32 x = -kRadius; x <= kRadius; ++x) {
+                        if (x != 0 || z != 0) {
+                            stack.push_back({x, z, startY, mesh::kFacePosY});
+                        }
+                    }
+                }
+            }
+            std::set<std::tuple<i32, int, i32, int>> seen;
+            std::set<std::tuple<i32, int, i32>> expected;
+            while (!stack.empty()) {
+                const Node n = stack.back();
+                stack.pop_back();
+                if (!seen.insert({n.x, n.y, n.z, n.entry}).second) {
+                    continue;
+                }
+                expected.insert({n.x, n.y, n.z});
+                for (int face = 0; face < mesh::kFaceCount; ++face) {
+                    if (n.entry >= 0
+                        && !field.visibility(n.x, n.y, n.z).connects(n.entry, face)) {
+                        continue;
+                    }
+                    const mesh::FaceOffset& o = mesh::kFaceOffset[face];
+                    if (o.dx * n.x < 0 || o.dz * n.z < 0 || o.dy * (n.y - startY) < 0) {
+                        continue;
+                    }
+                    const Node next{n.x + o.dx, n.z + o.dz, n.y + o.dy, face ^ 1};
+                    if (next.y >= 0 && next.y < kSectionsY && std::abs(next.x) < kEdge - kRadius
+                        && std::abs(next.z) < kEdge - kRadius) {
+                        stack.push_back(next);
+                    }
+                }
+            }
+
+            VisibleSet set;
+            render::buildVisibleSet(field, openFrustum(), 0, cameraY, 0, &set);
+            std::set<std::tuple<i32, int, i32>> reached;
+            for (const VisibleSection& s : set.draw) {
+                CHECK(reached.insert({s.chunkX, int(s.sectionY), s.chunkZ}).second);
+            }
+            CHECK(reached == expected);
+        }
     }
 }

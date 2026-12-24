@@ -55,6 +55,7 @@
 #include "core/net/packets.hpp"
 #include "core/net/player_sync.hpp"
 #include "core/net/tile_sync.hpp"
+#include "core/util/java_random.hpp"
 #include "core/util/types.hpp"
 #include "core/world/chunk.hpp"
 
@@ -754,6 +755,10 @@ private:
     static bool adoptWorn(Player& player, const WireStack* worn, usize count);
     void acceptTile(Player& player, const TileSnapshot& snapshot);
     void collectFor(Player& player, entity::ItemEntitySystem& items);
+    // A guest's pickup, heard on the host: `random.pop` where the thing lay.
+    void popAt(double x, double y, double z);
+    // "`player` took it", to everybody.
+    void tellCollected(i32 entityId, const Player& player);
 
     // A guest still waiting for ground that is never coming. See
     // `kPlacementPatienceMs`.
@@ -784,6 +789,7 @@ private:
     std::vector<DirtyColumn> dirty_;
     std::vector<u8> scratch_;   // serializeRegion's output, reused
     Packet packet_;             // the packet being built, reused
+    JavaRandom popRand_;        // `popAt`'s pitch
     // The screens a guest's chest click may have been made on, decoded for
     // `acceptTile` -- here rather than on its frame, which they would nearly fill.
     TileSnapshot tileBases_[1 + Player::kTileHistory];

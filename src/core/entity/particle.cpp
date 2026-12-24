@@ -689,6 +689,11 @@ void bindParticles(tick::TickWorld& world, ParticleSystem* system)
                 return;
             }
             auto* pool = static_cast<ParticleSystem*>(ctx);
+            // `RenderGlobal.spawnParticle` makes nothing further than this from
+            // the player's eye. A broken block's cloud does not come this way.
+            if (!pool->world_->nearListener(x, y, z, kParticleSpawnRange)) {
+                return;
+            }
             pool->spawn(*pool->world_, ParticleKind(kind), x, y, z, mx, my, mz);
         },
         system);

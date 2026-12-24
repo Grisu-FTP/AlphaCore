@@ -141,6 +141,17 @@ inline constexpr int kThrownByClientPickupDelay = 10;
 // `EntityPickupFX.maxAge`: ticks a collected stack takes to reach the collector.
 inline constexpr int kCollectTicks = 3;
 
+// The sound of a stack or an arrow being picked up: quiet, and around twice the
+// file's own pitch. Two draws.
+inline constexpr const char* kPickupSound = "random.pop";
+inline constexpr float kPickupVolume = 0.2f;
+inline float pickupPitch(JavaRandom& rand)
+{
+    const float a = rand.nextFloat();
+    const float b = rand.nextFloat();
+    return ((a - b) * 0.7f + 1.0f) * 2.0f;
+}
+
 // `Explosion`, from core/entity/explosion.hpp. Only `takeBlast` names it.
 class Explosion;
 

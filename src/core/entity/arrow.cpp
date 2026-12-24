@@ -3,6 +3,8 @@
 
 #include "core/entity/arrow.hpp"
 
+#include "core/entity/item_entity.hpp"
+
 #include "core/entity/mob.hpp"
 
 #include "core/block/fluid_flow.hpp"
@@ -372,13 +374,62 @@ int ArrowSystem::collect(const AABB& reach, item::Inventory& inventory)
             continue;
         }
         ++taken;
+        // Off the ground, not off the screen: it flies to the chest, as an item does.
+        beginFlight(a, (reach.minX + reach.maxX) / 2.0, reach.minY + 0.9,
+                    (reach.minZ + reach.maxZ) / 2.0);
         arrows_.swapRemove(i);
     }
     return taken;
 }
 
+void ArrowSystem::beginFlight(const Arrow& a, double tx, double ty, double tz)
+{
+    // No room costs the three ticks of drawing and nothing else.
+    ArrowFlight* flight = flights_.push();
+    if (flight == nullptr) {
+        return;
+    }
+    *flight = ArrowFlight{};
+    flight->arrow = a;
+    flight->arrow.prevYaw = a.yaw;
+    flight->arrow.prevPitch = a.pitch;
+    flight->arrow.shake = 0;
+    flight->ticks = 1;
+    flight->toX = tx;
+    flight->toY = ty;
+    flight->toZ = tz;
+}
+
+bool ArrowSystem::collectById(i32 entityId, double tx, double ty, double tz)
+{
+    const Arrow* a = findById(entityId);
+    if (a == nullptr) {
+        return false;
+    }
+    beginFlight(*a, tx, ty, tz);
+    return removeById(entityId);
+}
+
+bool ArrowSystem::flightOf(i32 entityId) const
+{
+    for (int i = 0; i < flights_.size(); ++i) {
+        if (entityId != 0 && flights_[i].arrow.entityId == entityId) {
+            return true;
+        }
+    }
+    return false;
+}
+
 void ArrowSystem::tick(tick::TickWorld& world, const ArrowTargets& targets)
 {
+    for (int i = 0; i < flights_.size();) {
+        if (++flights_[i].ticks > kCollectTicks) {
+            flights_.swapRemove(i);
+        } else {
+            ++i;
+        }
+    }
+
     for (int i = 0; i < arrows_.size();) {
         Arrow& a = arrows_[i];
         a.prevX = a.x;
@@ -443,6 +494,8 @@ void ArrowSystem::tick(tick::TickWorld& world, const ArrowTargets& targets)
                                  });
             if (wet.splash) {
                 world.playSoundAt(kSplashSound, a.x, a.y, a.z, wet.volume, splashPitch(rand_));
+                waterEntryParticles(world, rand_, a.x, a.box.minY, a.z, float(kArrowSize),
+                                    a.motionX, a.motionY, a.motionZ);
             }
         }
 

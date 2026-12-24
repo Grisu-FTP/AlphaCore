@@ -2,6 +2,7 @@
 
 #include "core/render/arrow_mesh.hpp"
 
+#include "core/entity/item_entity.hpp"
 #include "core/render/draw_budget.hpp"
 #include "core/render/entity_units.hpp"
 #include "core/texture/entity_skins.hpp"
@@ -125,12 +126,30 @@ int buildArrows(const entity::ArrowSystem& system, double originX, double origin
     int originV = 0;
     texture::skinOrigin(texture::EntitySkin::Arrow, &originU, &originV);
 
+    // The pool, then the ones flying to whoever picked them up.
+    const int total = system.count() + system.flightCount();
+    const auto arrowAt = [&](int index) -> const entity::Arrow& {
+        return index < system.count() ? system[index]
+                                      : system.flight(index - system.count()).arrow;
+    };
+
     // Where an arrow is drawn relative to the origin, and whether it is drawn
     // at all. Shared by the nearest-first count and the build, which must agree.
     const auto place = [&](int index, double* rx, double* ry, double* rz) {
-        const entity::Arrow& a = system[index];
+        const entity::Arrow& a = arrowAt(index);
         if (!a.alive) {
             return false;
+        }
+        if (index >= system.count()) {
+            // `EntityPickupFX.renderParticle`, as `buildItemEntities` has it: a
+            // particle, which nothing range-checks.
+            const entity::ArrowFlight& flight = system.flight(index - system.count());
+            float f = (float(flight.ticks - 1) + partial) / float(entity::kCollectTicks);
+            f = f > 1.0f ? 1.0f : f * f;
+            *rx = a.x + (flight.toX - a.x) * double(f) - originX;
+            *ry = a.y + (flight.toY - a.y) * double(f) - originY;
+            *rz = a.z + (flight.toZ - a.z) * double(f) - originZ;
+            return withinEntityReach(*rx, *ry, *rz) && canSee(view, *rx, *ry, *rz, 1.5);
         }
         *rx = a.prevX + (a.x - a.prevX) * double(partial) - originX;
         *ry = a.prevY + (a.y - a.prevY) * double(partial) - originY;
@@ -142,13 +161,13 @@ int buildArrows(const entity::ArrowSystem& system, double originX, double origin
     };
     // Nearest first when the buffer cannot take them all; see draw_budget.hpp.
     DrawCutoff cutoff;
-    if (system.count() * kArrowVerticesEach > max) {
-        cutoff.compute(system.count(), max, place, [](int) { return kArrowVerticesEach; });
+    if (total * kArrowVerticesEach > max) {
+        cutoff.compute(total, max, place, [](int) { return kArrowVerticesEach; });
     }
 
     int written = 0;
-    for (int index = 0; index < system.count(); ++index) {
-        const entity::Arrow& a = system[index];
+    for (int index = 0; index < total; ++index) {
+        const entity::Arrow& a = arrowAt(index);
         double rx = 0.0;
         double ry = 0.0;
         double rz = 0.0;

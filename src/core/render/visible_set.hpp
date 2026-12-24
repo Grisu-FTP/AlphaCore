@@ -230,12 +230,12 @@ struct VisibleSection {
     u16 slotGeneration = 0;
 };
 
-// One step of the walk: a section, and the face it was entered through.
+// One step of the walk: a section, and where its entry in the scratch arrays is.
 struct VisibleWalkStep {
     i32 chunkX;
     i32 chunkZ;
     i16 sectionY;
-    i16 entryFace;  // -1 at the camera, which may be left by any face
+    u32 index;  // cell * kSectionsY + sectionY
 };
 
 struct VisibleSet {
@@ -254,9 +254,11 @@ struct VisibleSet {
     // **The walk's scratch, owned by the set it fills** rather than kept in
     // function statics: every caller already owns its VisibleSet, so this is one
     // copy per walker, and it keeps its capacity across frames. clear() leaves
-    // it alone on purpose. `visited` holds a stamp, not a flag -- see
+    // it alone on purpose. `visited` holds a stamp, not a flag, and `entered`
+    // the faces a stamped section was entered through, one bit each -- see
     // buildVisibleSet.
     std::vector<u16> visited;
+    std::vector<u8> entered;
     std::vector<VisibleWalkStep> queue;
     u16 visitStamp = 0;
 
@@ -275,8 +277,8 @@ struct VisibleSet {
 };
 
 // Walks outward from the camera's section through the visibility graph,
-// stepping into a neighbour only when the section's own mask says the face it
-// entered by connects to the face it wants to leave by.
+// stepping into a neighbour only when the section's own mask says a face it
+// was entered by connects to the face it wants to leave by.
 //
 // The camera's section is always included even when it fails the frustum test
 // or is not loaded: you are standing inside it.

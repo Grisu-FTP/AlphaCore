@@ -2,6 +2,8 @@
 
 #include "core/net/entities.hpp"
 
+#include "core/block/fluid_flow.hpp"
+#include "core/block/registry.hpp"
 #include "core/entity/explosion.hpp"
 #include "core/entity/particle.hpp"
 #include "core/entity/player_body.hpp"
@@ -677,27 +679,41 @@ bool RemoteEntities::apply(const Packet& packet, tick::TickWorld* world)
 
     case packet::Collect:
         // `bm`: the collected entity is gone, and whoever collected it is told
-        // separately with Add To Inventory. a1.1.2 animates the item flying to
-        // the collector, so it does when it knows where the collector is and
-        // simply goes when it does not.
-        if (items_ != nullptr) {
-            const RemotePlayer* collector = findPlayer(i32(packet.integer(1)));
-            if (collector != nullptr) {
-                items_->collectById(i32(packet.integer(0)), collector->x, collector->y + 0.9,
-                                    collector->z);
-            } else if (hasLocalFeet_) {
-                items_->collectById(i32(packet.integer(0)), localFeet_[0], localFeet_[1] + 0.9,
-                                    localFeet_[2]);
-            } else {
-                items_->removeById(i32(packet.integer(0)));
-            }
-        }
+        // separately with Add To Inventory. a1.1.2 pops where the item lay,
+        // whoever took it, and animates it flying to the collector, so it does
+        // when it knows where the collector is and simply goes when it does not.
         // A stuck arrow its shooter walked over goes the same way.
-        if (arrows_ != nullptr) {
-            arrows_->removeById(i32(packet.integer(0)));
-        }
-        if (arrows_ != nullptr) {
-            arrows_->removeById(i32(packet.integer(0)));
+        {
+            const i32 id = i32(packet.integer(0));
+            const RemotePlayer* collector = findPlayer(i32(packet.integer(1)));
+            const bool known = collector != nullptr || hasLocalFeet_;
+            const double toX = collector != nullptr ? collector->x : localFeet_[0];
+            const double toY = (collector != nullptr ? collector->y : localFeet_[1]) + 0.9;
+            const double toZ = collector != nullptr ? collector->z : localFeet_[2];
+            const auto pop = [&](double x, double y, double z) {
+                if (world != nullptr) {
+                    world->playSoundAt(entity::kPickupSound, x, y, z, entity::kPickupVolume,
+                                       entity::pickupPitch(rand_));
+                }
+            };
+            const entity::ItemEntity* item = items_ != nullptr ? items_->findById(id) : nullptr;
+            if (item != nullptr && !item->collecting()) {
+                pop(item->x, item->box.minY, item->z);
+                if (known) {
+                    items_->collectById(id, toX, toY, toZ);
+                } else {
+                    items_->removeById(id);
+                }
+            }
+            const entity::Arrow* arrow = arrows_ != nullptr ? arrows_->findById(id) : nullptr;
+            if (arrow != nullptr) {
+                pop(arrow->x, arrow->y, arrow->z);
+                if (known) {
+                    arrows_->collectById(id, toX, toY, toZ);
+                } else {
+                    arrows_->removeById(id);
+                }
+            }
         }
         if (snowballs_ != nullptr) {
             snowballs_->removeById(i32(packet.integer(0)));
@@ -1134,6 +1150,10 @@ void RemoteEntities::tick(const tick::TickWorld* world)
         player.limbSwing += player.limbAmount;
         player.turnBody(dx, dz);
 
+        if (world != nullptr) {
+            splash(&player, *world);
+        }
+
         // `EntityPlayer`'s field's swing counter, exactly as the local hand runs it.
         player.prevSwing = player.swing;
         if (player.swinging) {
@@ -1175,6 +1195,37 @@ void RemoteEntities::tick(const tick::TickWorld* world)
             player.light = u8((world->skyLightAt(bx, by, bz) << 4)
                               | world->blockLightAt(bx, by, bz));
         }
+    }
+}
+
+// `EntityOtherPlayerMP.onUpdate` calls up to `Entity.onEntityUpdate`, so another
+// player throws the same spray going into water as this console's own does.
+// **Without the sound**: nothing gives them a motion there, and the splash's
+// volume is the motion, so a1.1.2 plays it at zero.
+void RemoteEntities::splash(RemotePlayer* player, const tick::TickWorld& world)
+{
+    // Ground that has not arrived is not dry land.
+    if (!world.chunkResident(MathHelper::floorDouble(player->x) >> 4,
+                             MathHelper::floorDouble(player->z) >> 4)) {
+        return;
+    }
+    constexpr double kHalf = double(entity::kPlayerWidth) / 2.0;
+    const AABB box{player->x - kHalf, player->y, player->z - kHalf, player->x + kHalf,
+                   player->y + double(entity::kPlayerHeight), player->z + kHalf};
+    const u8 water = mcver::kBlocks[int(mcver::Block::Water)].material;
+    // The current's push, which the server's word on where they are replaces.
+    double pushX = 0.0;
+    double pushY = 0.0;
+    double pushZ = 0.0;
+    const bool inWater =
+        block::handleWaterMovement(world, box, water, &pushX, &pushY, &pushZ);
+    const entity::WaterEntryResult wet =
+        entity::updateWaterEntry(player->water, inWater, 0.0, 0.0, 0.0,
+                                 [&] { return block::isMaterialInBox(world, box, water); });
+    // Not around the camera looking out of them.
+    if (wet.splash && !player->hidden) {
+        entity::waterEntryParticles(world, rand_, player->x, box.minY, player->z,
+                                    float(entity::kPlayerWidth), 0.0, 0.0, 0.0);
     }
 }
 

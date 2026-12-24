@@ -8,8 +8,9 @@
 // **Which entities splash is derived, not assumed.** `Entity.onUpdate` on
 // the base class is one line, `onEntityUpdate()`, so an entity reaches this branch
 // exactly when its own `onUpdate` calls `super.onUpdate()`. Disassembling the
-// eight entity classes this port has says that is `EntityLiving` (so the player and all
-// four animals), `EntityItem` (the dropped item), `EntityArrow` (the arrow) and `EntityBoat` (the boat).
+// entity classes this port has says that is `EntityLiving` (so every player and
+// mob), `EntityItem` (the dropped item), `EntityArrow` (the arrow),
+// `EntitySnowball` and `EntityBoat` (the boat).
 // **`ff`, `EntityPainting` and `EntityMinecart` -- the falling block, the painting and the minecart --
 // re-implement `onUpdate` and never call up to it, so those three enter water
 // in silence.** That is a1.1.2's, not a gap here; a falling sand block landing

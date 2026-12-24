@@ -1597,17 +1597,16 @@ void WorldServer::collectArrowsFor(Player& player, entity::ArrowSystem& arrows)
         }
         announceArrow(arrow);
         const i32 arrowId = arrow.entityId;
-        packet_.reset(packet::Collect);
-        packet_.pushInt(arrowId);
-        packet_.pushInt(player.entityId);
-        broadcast(packet_, 0);
+        tellCollected(arrowId, player);
         packet_.reset(packet::AddToInventory);
         packet_.pushInt(i64(mcver::Item::Arrow));
         packet_.pushInt(1);
         packet_.pushInt(0);
         write(player, packet_);
 
-        arrows.removeById(arrowId);
+        // Here too it pops and flies to whoever took it.
+        popAt(arrow.x, arrow.y, arrow.z);
+        arrows.collectById(arrowId, player.x, player.feetY + 0.9, player.z);
         for (usize k = 0; k < knownArrows_.size(); ++k) {
             if (knownArrows_[k].entityId == arrowId) {
                 knownArrows_[k] = knownArrows_.back();
@@ -1686,15 +1685,19 @@ void WorldServer::syncArrows(i64 nowMillis)
     }
 
     // Spent on a target, aged out, fallen out of the world, or taken back by
-    // the host's own player.
+    // the host's own player -- which the guests see and hear as a pickup.
     for (usize i = 0; i < knownArrows_.size();) {
         if (knownArrows_[i].seen) {
             ++i;
             continue;
         }
-        packet_.reset(packet::DestroyEntity);
-        packet_.pushInt(knownArrows_[i].entityId);
-        broadcast(packet_, 0);
+        if (arrows->flightOf(knownArrows_[i].entityId)) {
+            tellCollected(knownArrows_[i].entityId, host());
+        } else {
+            packet_.reset(packet::DestroyEntity);
+            packet_.pushInt(knownArrows_[i].entityId);
+            broadcast(packet_, 0);
+        }
         knownArrows_[i] = knownArrows_.back();
         knownArrows_.pop_back();
     }
@@ -2483,6 +2486,22 @@ void WorldServer::syncTiles(i64 nowMillis)
 
 // ---- the items on the ground -----------------------------------------------
 
+void WorldServer::popAt(double x, double y, double z)
+{
+    if (const tick::TickWorld* world = world_->tickWorld()) {
+        world->playSoundAt(entity::kPickupSound, x, y, z, entity::kPickupVolume,
+                           entity::pickupPitch(popRand_));
+    }
+}
+
+void WorldServer::tellCollected(i32 entityId, const Player& player)
+{
+    packet_.reset(packet::Collect);
+    packet_.pushInt(entityId);
+    packet_.pushInt(player.entityId);
+    broadcast(packet_, 0);
+}
+
 void WorldServer::collectFor(Player& player, entity::ItemEntitySystem& items)
 {
     // `EntityPlayer.onUpdate` expands the player's box by one block
@@ -2532,10 +2551,7 @@ void WorldServer::collectFor(Player& player, entity::ItemEntitySystem& items)
         const bool whole = taken == count;
 
         if (whole) {
-            packet_.reset(packet::Collect);
-            packet_.pushInt(itemId);
-            packet_.pushInt(player.entityId);
-            broadcast(packet_, 0);
+            tellCollected(itemId, player);
         }
 
         packet_.reset(packet::AddToInventory);
@@ -2548,7 +2564,9 @@ void WorldServer::collectFor(Player& player, entity::ItemEntitySystem& items)
             item.count = count - taken;
             continue;
         }
-        items.removeById(itemId);
+        // Here too it pops and flies to whoever took it.
+        popAt(item.x, item.box.minY, item.z);
+        items.collectById(itemId, player.x, player.feetY + 0.9, player.z);
         for (usize k = 0; k < knownItems_.size(); ++k) {
             if (knownItems_[k].entityId == itemId) {
                 knownItems_[k] = knownItems_.back();
@@ -2640,16 +2658,22 @@ void WorldServer::syncItems(i64 nowMillis)
         broadcastMove(packet_, 0);
     }
 
-    // What the pool no longer holds: aged out, blown up, or picked up by the
-    // host's own player.
+    // What is no longer on the ground: aged out, blown up, or picked up by the
+    // host's own player -- which the guests see and hear as a pickup. A guest's
+    // was told, and forgotten, in `collectFor`.
     for (usize i = 0; i < knownItems_.size();) {
         if (knownItems_[i].seen) {
             ++i;
             continue;
         }
-        packet_.reset(packet::DestroyEntity);
-        packet_.pushInt(knownItems_[i].entityId);
-        broadcast(packet_, 0);
+        const entity::ItemEntity* item = items->findById(knownItems_[i].entityId);
+        if (item != nullptr && item->collecting()) {
+            tellCollected(knownItems_[i].entityId, host());
+        } else {
+            packet_.reset(packet::DestroyEntity);
+            packet_.pushInt(knownItems_[i].entityId);
+            broadcast(packet_, 0);
+        }
         knownItems_[i] = knownItems_.back();
         knownItems_.pop_back();
     }

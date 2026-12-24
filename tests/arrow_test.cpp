@@ -12,6 +12,7 @@
 #include "core/block/registry.hpp"
 #include "core/entity/arrow.hpp"
 #include "core/entity/boat.hpp"
+#include "core/entity/item_entity.hpp"
 #include "core/entity/minecart.hpp"
 #include "core/entity/painting.hpp"
 #include "core/entity/player_body.hpp"
@@ -800,6 +801,18 @@ TEST(the_player_takes_back_their_own_arrow_once_it_stops_shaking)
     CHECK_EQ(range.arrows.collect(reach, inventory), 1);
     CHECK_EQ(range.arrows.count(), 0);
     CHECK_EQ(arrowsHeld(inventory), 1);
+
+    // **Drawn on its way for three ticks** -- `EntityPickupFX`, as for an item.
+    CHECK_EQ(range.arrows.flightCount(), 1);
+    CHECK_EQ(range.arrows.flight(0).toY, reach.minY + 0.9);
+    mesh::DetailVertex verts[render::kArrowVerticesEach];
+    CHECK_EQ(render::buildArrows(range.arrows, 0.0, 64.0, 0.0, 0.5f, verts,
+                                 render::kArrowVerticesEach),
+             render::kArrowVerticesEach);
+    range.run(entity::kCollectTicks - 1);
+    CHECK_EQ(range.arrows.flightCount(), 1);
+    range.run(1);
+    CHECK_EQ(range.arrows.flightCount(), 0);
 }
 
 TEST(nobody_takes_an_arrow_they_did_not_fire)

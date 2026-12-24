@@ -537,3 +537,24 @@ TEST(the_sheet_mask_says_which_sheets_have_a_particle)
     fx.clear();
     CHECK(agrees());
 }
+
+// `RenderGlobal.spawnParticle` makes nothing more than 16 blocks from the player;
+// the cloud of a broken block goes past it, straight to the renderer.
+TEST(the_world_makes_no_particle_more_than_sixteen_blocks_from_the_listener)
+{
+    Scene scene;
+    ParticleSystem fx(1);
+    entity::bindParticles(scene.world.w(), &fx);
+    const int smoke = int(entity::ParticleKind::Smoke);
+
+    // With nobody listening, nothing is dropped.
+    scene.world.w().spawnParticle(smoke, 0.5, 65.0, 40.5);
+    CHECK_EQ(fx.count(), 1);
+
+    scene.world.w().setListener(0.5, 65.0, 0.5);
+    scene.world.w().spawnParticle(smoke, 0.5, 65.0, 16.5);
+    CHECK_EQ(fx.count(), 2);
+    scene.world.w().spawnParticle(smoke, 0.5, 65.0, 16.75);
+    CHECK_EQ(fx.count(), 2);
+    entity::bindParticles(scene.world.w(), nullptr);
+}

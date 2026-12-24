@@ -231,6 +231,8 @@ void SnowballSystem::tick(tick::TickWorld& world, const ArrowTargets& targets)
                 });
             if (wet.splash) {
                 world.playSoundAt(kSplashSound, s.x, s.y, s.z, wet.volume, splashPitch(rand_));
+                waterEntryParticles(world, rand_, s.x, s.box.minY, s.z, float(kSnowballSize),
+                                    s.motionX, s.motionY, s.motionZ);
             }
         }
 

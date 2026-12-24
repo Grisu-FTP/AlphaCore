@@ -2053,10 +2053,8 @@ void Game::finishPlayerTick(tick::TickWorld* tick)
         // with. Volume 0.2 and the original's own pitch expression --
         // two draws subtracted, so most pickups land near 2.0.
         for (int p = 0; p < picked && sound_ != nullptr; ++p) {
-            const float pitch =
-                ((pickupRand_.nextFloat() - pickupRand_.nextFloat()) * 0.7f + 1.0f)
-                * 2.0f;
-            sound_->playSoundAt("random.pop", body_.x, body_.y, body_.z, 0.2f, pitch);
+            sound_->playSoundAt(entity::kPickupSound, body_.x, body_.y, body_.z,
+                                entity::kPickupVolume, entity::pickupPitch(pickupRand_));
         }
     }
 

@@ -30,6 +30,7 @@
 #include "blocks.hpp"  // generated; see tools/configure.py
 #include "items.hpp"   // generated; see tools/configure.py
 #include "scene_world.hpp"
+#include "sound_catcher.hpp"
 
 #include <chrono>
 #include <cmath>
@@ -796,9 +797,38 @@ TEST(an_item_on_the_ground_is_announced_and_then_destroyed)
     server.close();
 }
 
+TEST(the_guests_are_told_the_host_picked_an_item_up_and_not_that_it_vanished)
+{
+    ItemWorldFixture fixture;
+    Sink sink;
+    WorldServer server;
+    server.open(&fixture.world, &Sink::send, &sink, "host");
+    server.addPlayer(kGuest, "guest");
+    settle(server, 40);
+
+    CHECK(fixture.drops.spawn(*fixture.ticks, 8.5, 45.0, 8.5, item::ItemId(4), 3, 0));
+    server.pump(9000);
+    const i64 id = sink.last(kGuest, packet::PickupSpawn).integer(0);
+    fixture.drops.at(0)->pickupDelay = 0;
+    item::Inventory pack;
+    pack.clear();
+    CHECK_EQ(fixture.drops.collect(AABB{7.0, 44.0, 7.0, 10.0, 46.0, 10.0}, pack), 1);
+    server.pump(9100);
+    server.pump(9200);
+
+    CHECK_EQ(sink.count(kGuest, packet::Collect), 1);
+    CHECK_EQ(sink.last(kGuest, packet::Collect).integer(0), id);
+    CHECK(sink.last(kGuest, packet::Collect).integer(1) != i64(kGuest));
+    CHECK_EQ(sink.count(kGuest, packet::DestroyEntity), 0);
+    server.close();
+}
+
 TEST(a_guest_standing_on_an_item_picks_it_up)
 {
     ItemWorldFixture fixture;
+    test::SoundCatcher heard;
+    heard.watch(*fixture.ticks);
+    fixture.world.tickw = fixture.ticks.get();
     Sink sink;
     WorldServer server;
     server.open(&fixture.world, &Sink::send, &sink, "host");
@@ -812,8 +842,13 @@ TEST(a_guest_standing_on_an_item_picks_it_up)
     server.pump(9000);
     server.pump(9100);
 
-    CHECK(fixture.drops.count() == 0);
+    // Off the ground here and still drawn, flying to them, and heard once.
+    CHECK(fixture.drops.count() == 1);
+    CHECK(fixture.drops.at(0)->collecting());
+    CHECK_EQ(heard.countOf(entity::kPickupSound), 1);
     CHECK(sink.count(kGuest, packet::Collect) == 1);
+    CHECK_EQ(sink.last(kGuest, packet::Collect).integer(1), i64(kGuest));
+    CHECK(sink.count(kGuest, packet::DestroyEntity) == 0);
     const Packet added = sink.last(kGuest, packet::AddToInventory);
     CHECK(added.id == packet::AddToInventory);
     CHECK(added.integer(0) == 5);

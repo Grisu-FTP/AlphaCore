@@ -12,6 +12,7 @@
 #include "core/entity/item_entity.hpp"
 #include "core/entity/minecart.hpp"
 #include "core/entity/mob.hpp"
+#include "core/entity/particle.hpp"
 #include "core/entity/player_body.hpp"
 #include "core/entity/primed_tnt.hpp"
 #include "core/net/entities.hpp"
@@ -495,8 +496,17 @@ TEST(an_item_on_the_ground_is_the_ordinary_pool_driven_by_its_server_id)
     collect.reset(packet::Collect);
     collect.pushInt(42);
     collect.pushInt(1);
+    const double lay = items[0].box.minY;
+    test::SoundCatcher heard;
+    heard.watch(scene.w());
     CHECK(entities.apply(collect, &scene.w()));
     CHECK_EQ(items.count(), 0);
+
+    // `random.pop`, where it lay and whoever took it.
+    CHECK_EQ(heard.countOf("random.pop"), 1);
+    CHECK_EQ(heard.sounds[0].y, lay);
+    CHECK_EQ(heard.sounds[0].volume, 0.2f);
+    CHECK(heard.sounds[0].pitch >= 0.6f && heard.sounds[0].pitch <= 3.4f);
 }
 
 TEST(what_this_client_cannot_draw_yet_is_counted_rather_than_dropped_in_silence)
@@ -1680,4 +1690,39 @@ TEST(a_shot_is_pushed_from_the_shooter_and_priced_by_what_the_shooter_is)
 
     CHECK(!entities.shotFrom(999, &hit));
     CHECK(!hit.present);
+}
+
+// `Entity.onEntityUpdate` runs for another player too: the spray, thirteen of
+// each, and no sound, since the volume is a motion they are never given.
+TEST(another_player_going_into_water_throws_spray_and_makes_no_sound)
+{
+    test::SceneWorld scene(0, 0);
+    for (i32 x = 0; x <= 8; ++x) {
+        for (i32 z = 0; z <= 8; ++z) {
+            for (int y = 64; y <= 66; ++y) {
+                scene.place(x, y, z, block::BlockId(mcver::Block::Water), 0);
+            }
+        }
+    }
+    test::SoundCatcher heard;
+    heard.watch(scene.w());
+    int thrown[entity::kParticleKindCount] = {};
+    scene.w().setParticleSink(
+        [](void* ctx, int kind, double, double, double, double, double, double) {
+            ++static_cast<int*>(ctx)[kind];
+        },
+        thrown);
+
+    RemoteEntities entities;
+    CHECK(entities.apply(namedSpawn(9, "Ada", 4.5, 70.0, 4.5, 0, 0, 0), &scene.w()));
+    entities.tick(&scene.w());
+    CHECK_EQ(thrown[int(entity::ParticleKind::Splash)], 0);
+
+    CHECK(entities.apply(teleportTo(9, 4.5, 64.5, 4.5, 0, 0), &scene.w()));
+    for (int i = 0; i < 20; ++i) {
+        entities.tick(&scene.w());
+    }
+    CHECK_EQ(thrown[int(entity::ParticleKind::Bubble)], 13);
+    CHECK_EQ(thrown[int(entity::ParticleKind::Splash)], 13);
+    CHECK_EQ(int(heard.sounds.size()), 0);
 }

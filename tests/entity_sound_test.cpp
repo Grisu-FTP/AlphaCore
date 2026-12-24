@@ -28,7 +28,9 @@
 #include "core/entity/item_entity.hpp"
 #include "core/item/creative_palette.hpp"
 #include "core/entity/mob.hpp"
+#include "core/entity/particle.hpp"
 #include "core/entity/player_body.hpp"
+#include "core/entity/snowball.hpp"
 #include "core/entity/water_entry.hpp"
 #include "core/tick/tick_world.hpp"
 #include "framework.hpp"
@@ -294,6 +296,70 @@ TEST(a_placed_boat_is_silent_and_a_settling_one_is_inaudible)
     for (const mc::test::Sound& s : pool.heard.sounds) {
         CHECK(s.volume < 0.05f);
     }
+}
+
+// The two rows of the splash branch, `1 + width * 20` of each, for the three
+// that had only the sound. The snowball and the arrow leave more bubbles behind
+// them as they sink, so theirs are counted by the splashes.
+TEST(an_arrow_a_snowball_and_a_boat_throw_spray_going_into_water)
+{
+    struct Thrown {
+        int splashes = 0;
+        static void sink(void* ctx, int kind, double, double y, double, double, double, double)
+        {
+            auto& self = *static_cast<Thrown*>(ctx);
+            if (kind == int(entity::ParticleKind::Splash) && y == double(int(y))) {
+                ++self.splashes;
+            }
+        }
+    };
+
+    {
+        Pool pool;
+        Thrown thrown;
+        pool.w().setParticleSink(&Thrown::sink, &thrown);
+        entity::ArrowSystem arrows{11};
+        CHECK(arrows.shoot(pool.w(), 0.5, 70.0, 0.5, 0.0f, 90.0f));
+        for (int i = 0; i < 20; ++i) {
+            arrows.tick(pool.w());
+        }
+        CHECK_EQ(pool.heard.countOf(entity::kSplashSound), 1);
+        CHECK_EQ(thrown.splashes, 11);
+    }
+    {
+        Pool pool;
+        Thrown thrown;
+        pool.w().setParticleSink(&Thrown::sink, &thrown);
+        entity::SnowballSystem snowballs{12};
+        CHECK(snowballs.throwFrom(pool.w(), 0.5, 70.0, 0.5, 0.0f, 90.0f));
+        for (int i = 0; i < 20; ++i) {
+            snowballs.tick(pool.w(), entity::ArrowTargets{});
+        }
+        CHECK_EQ(thrown.splashes, 6 * pool.heard.countOf(entity::kSplashSound));
+    }
+    {
+        Pool pool;
+        Thrown thrown;
+        pool.w().setParticleSink(&Thrown::sink, &thrown);
+        entity::BoatSystem boats{13};
+        CHECK(boats.place(pool.w(), 0, 66, 0));
+        for (int i = 0; i < 60; ++i) {
+            boats.tick(pool.w(), entity::VehicleRider{});
+        }
+        CHECK(pool.heard.countOf(entity::kSplashSound) >= 1);
+        CHECK(thrown.splashes >= 31 * pool.heard.countOf(entity::kSplashSound));
+    }
+}
+
+TEST(a_mob_is_heard_from_its_feet)
+{
+    Pool pool;
+    entity::MobSystem mobs{7777};
+    CHECK(mobs.spawn(pool.w(), entity::MobType::Cow, 6.5, 64.0, 6.5, 0.0f));
+    mobs.attack(pool.w(), 0, 1, false);
+    const mc::test::Sound* moo = pool.heard.first(entity::mobDef(entity::MobType::Cow).hurtSound);
+    CHECK(moo != nullptr);
+    CHECK_EQ(moo->y, 64.0);
 }
 
 TEST(an_arrow_striking_a_wall_is_heard_where_it_struck_and_not_at_the_listener)

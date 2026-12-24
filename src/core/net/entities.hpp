@@ -50,6 +50,7 @@
 #include "core/entity/painting.hpp"
 #include "core/entity/primed_tnt.hpp"
 #include "core/entity/server_track.hpp"
+#include "core/entity/water_entry.hpp"
 #include "core/net/packets.hpp"
 #include "core/net/player_skin.hpp"
 #include "core/tick/tick_world.hpp"
@@ -171,6 +172,8 @@ struct RemotePlayer {
     int armour[4] = {-1, -1, -1, -1};
 
     int ticksExisted = 0;
+    // The edge their spray is thrown on. See `RemoteEntities::splash`.
+    entity::WaterEntry water;
     u8 light = 0;
     bool used = false;
     // Alight (`fire > 0`). Only this console's own third-person body sets it.
@@ -473,6 +476,8 @@ private:
 
     // `EntityLiving.spawnExplosionParticle` -- the puff a dead body goes in, around its feet.
     void puff(const RemotePlayer& player, const tick::TickWorld& world);
+    // The spray of another player going into water.
+    void splash(RemotePlayer* player, const tick::TickWorld& world);
 
     RemotePlayer players_[kMaxPlayers];
     PlayerSkins skins_;

@@ -262,6 +262,16 @@ struct Arrow {
     }
 };
 
+// **An arrow on its way to whoever picked it up** -- `EntityPickupFX`, which the
+// jar makes for an arrow as it does for an item. It has left the pool: nobody
+// can hit, save or announce it, and it is only drawn, from where it stuck to
+// `to*` along the square of the fraction of `kCollectTicks`.
+struct ArrowFlight {
+    Arrow arrow;
+    int ticks = 0;
+    double toX = 0.0, toY = 0.0, toZ = 0.0;
+};
+
 // `Arrow::shooterPlayer` for the player sitting at this console.
 inline constexpr i32 kLocalShooter = -1;
 
@@ -378,8 +388,9 @@ public:
     // grows it for everything it touches. An arrow is taken only when all
     // four of the jar's conditions hold: it is in the ground, **this player
     // fired it** (`arrowCollectableBy`), it has stopped shaking (`arrowShake
-    // <= 0`), and one arrow fits in the inventory. Taken arrows are removed and
-    // counted; the caller plays one `random.pop` each, as for an item.
+    // <= 0`), and one arrow fits in the inventory. Taken arrows leave the pool
+    // as an `ArrowFlight` and are counted; the caller plays one `random.pop`
+    // each, as for an item.
     int collect(const AABB& reach, item::Inventory& inventory);
 
     // **A guest's copy of an arrow the host announced**, at the host's
@@ -393,6 +404,13 @@ public:
     // Gone -- collected, spent on a target, or aged out. False for an id this
     // pool does not hold.
     bool removeById(i32 entityId);
+    // The same, but picked up: it flies to that place first. See `ArrowFlight`.
+    bool collectById(i32 entityId, double tx, double ty, double tz);
+
+    int flightCount() const { return flights_.size(); }
+    const ArrowFlight& flight(int i) const { return flights_[i]; }
+    // Whether the arrow the wire knows by this id is being collected.
+    bool flightOf(i32 entityId) const;
 
     // **Mutable access for the host's bookkeeping**, which hands out wire ids
     // and removes what a guest collected. Null past the end.
@@ -404,7 +422,11 @@ public:
     // items and -- for a creeper -- is the one path that writes a music disc.
     void tick(tick::TickWorld& world, const ArrowTargets& targets = ArrowTargets{});
 
-    void clear() { arrows_.clear(); }
+    void clear()
+    {
+        arrows_.clear();
+        flights_.clear();
+    }
 
     int count() const { return arrows_.size(); }
     const Arrow& operator[](int i) const { return arrows_[i]; }
@@ -417,8 +439,10 @@ private:
 
     // `random.drr`, played at the arrow by both of `EntityArrow`'s method's strike sites.
     void playStruck(const tick::TickWorld& world, const Arrow& a);
+    void beginFlight(const Arrow& a, double tx, double ty, double tz);
 
     SegmentedPool<Arrow, kInitialCapacity> arrows_;
+    SegmentedPool<ArrowFlight, 8> flights_;
     u32 refused_ = 0;
     JavaRandom rand_;
 };

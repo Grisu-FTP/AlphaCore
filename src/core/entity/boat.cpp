@@ -417,6 +417,8 @@ void BoatSystem::tick(const tick::TickWorld& world, const VehicleRider& rider)
             if (wet.splash) {
                 world.playSoundAt(kSplashSound, b.x, b.y - kBoatYOffset, b.z, wet.volume,
                                   splashPitch(rand_));
+                waterEntryParticles(world, rand_, b.x, b.box.minY, b.z, float(kBoatWidth),
+                                    b.motionX, b.motionY, b.motionZ);
             }
         }
 

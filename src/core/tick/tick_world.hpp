@@ -743,6 +743,15 @@ public:
         listenerSet_ = true;
     }
     void clearListener() { listenerSet_ = false; }
+    // Whether the listener is within `range` blocks. True with none set, so a
+    // world nobody is standing in drops nothing.
+    bool nearListener(double x, double y, double z, double range) const
+    {
+        const double dx = listenerX_ - x;
+        const double dy = listenerY_ - y;
+        const double dz = listenerZ_ - z;
+        return !listenerSet_ || !(dx * dx + dy * dy + dz * dz > range * range);
+    }
 
     // Random tick attempts per chunk per tick, from `World`'s method's
     // the loop of 80 attempts. Each attempt picks one of the 32,768

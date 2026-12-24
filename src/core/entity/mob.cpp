@@ -647,8 +647,8 @@ bool MobSystem::attack(tick::TickWorld& world, int index, int amount, bool fromP
     {
         const char* key = mob.health <= 0 ? def.deathSound : def.hurtSound;
         const float pitch = (rand_.nextFloat() - rand_.nextFloat()) * 0.2f + 1.0f;
-        world.playSoundAt(key, mob.body.x, mob.body.y + double(mob.body.height) * 0.5,
-                          mob.body.z, def.soundVolume, pitch);
+        // `playSoundAtEntity`: `posY - yOffset`, the feet, as every mob voice is.
+        world.playSoundAt(key, mob.body.x, mob.body.y, mob.body.z, def.soundVolume, pitch);
     }
 
     // `EntityMob.attackEntityFrom` -- **a monster that is hit turns on whoever hit it**,
@@ -1486,7 +1486,6 @@ bool MobSystem::updateCounters(tick::TickWorld& world, int index,
     (void)around;
     Mob& mob = mobs_[index];
     const MobDef& def = mobDef(mob.type);
-    const double midY = mob.body.y + double(mob.body.height) * 0.5;
 
     // `EntityLiving`'s method's idle noise: the counter is compared against a draw from 1000
     // *before* it is incremented, and reset to minus the talk interval when it
@@ -1503,7 +1502,7 @@ bool MobSystem::updateCounters(tick::TickWorld& world, int index,
             // stream still advances -- which is why this is a null test here
             // and not a `hostile` test up at the `nextInt`.
             if (def.livingSound != nullptr) {
-                world.playSoundAt(def.livingSound, mob.body.x, midY, mob.body.z,
+                world.playSoundAt(def.livingSound, mob.body.x, mob.body.y, mob.body.z,
                                   def.soundVolume, pitch);
             }
         }
@@ -1647,8 +1646,7 @@ bool MobSystem::remoteCounters(tick::TickWorld& world, int index)
             mob.livingSoundTime = -def.talkInterval;
             const float pitch = (rand_.nextFloat() - rand_.nextFloat()) * 0.2f + 1.0f;
             if (def.livingSound != nullptr) {
-                world.playSoundAt(def.livingSound, mob.body.x,
-                                  mob.body.y + double(mob.body.height) * 0.5, mob.body.z,
+                world.playSoundAt(def.livingSound, mob.body.x, mob.body.y, mob.body.z,
                                   def.soundVolume, pitch);
             }
         }
@@ -1692,7 +1690,6 @@ bool MobSystem::statusFromServer(tick::TickWorld& world, i32 entityId, int statu
         return false;
     }
     const MobDef& def = mobDef(mob->type);
-    const double midY = mob->body.y + double(mob->body.height) * 0.5;
     const float pitch = (rand_.nextFloat() - rand_.nextFloat()) * 0.2f + 1.0f;
 
     if (status == kStatusHurt) {
@@ -1702,8 +1699,8 @@ bool MobSystem::statusFromServer(tick::TickWorld& world, i32 entityId, int statu
         mob->hurtResistant = i16(kHurtResistantTime);
         mob->hurtTime = i16(kHurtTime);
         mob->maxHurtTime = i16(kHurtTime);
-        world.playSoundAt(def.hurtSound, mob->body.x, midY, mob->body.z, def.soundVolume,
-                          pitch);
+        world.playSoundAt(def.hurtSound, mob->body.x, mob->body.y, mob->body.z,
+                          def.soundVolume, pitch);
         return true;
     }
     if (status == kStatusFlagSet || status == kStatusFlagClear) {
@@ -1714,7 +1711,7 @@ bool MobSystem::statusFromServer(tick::TickWorld& world, i32 entityId, int statu
         // `handleHealthUpdate(3)`. A second 3 for a corpse already falling is
         // not a second death.
         if (mob->health > 0) {
-            world.playSoundAt(def.deathSound, mob->body.x, midY, mob->body.z,
+            world.playSoundAt(def.deathSound, mob->body.x, mob->body.y, mob->body.z,
                               def.soundVolume, pitch);
             mob->health = 0;
         }
