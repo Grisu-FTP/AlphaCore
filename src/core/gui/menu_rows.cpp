@@ -14,7 +14,7 @@ using namespace palette;
 namespace {
 
 constexpr int kFoot = 12;    // kept clear under the last row
-constexpr int kValueX = 130;  // a name has at least this much of its row
+constexpr int kValueX = 130;  // a name has this much of its row, if it needs it
 constexpr int kDotGap = 6;   // between the version dot and whatever is left of it
 
 bool rightHalf(const std::vector<MenuRow>& rows, int i)
@@ -57,9 +57,11 @@ void drawRow(GuiDraw& gui, GuiDraw::List* list, const MenuRow& row, int x, int y
         gui.centredText(list, x + style.width / 2, textY, row.name, ink);
     } else {
         // **The value is right-aligned and the name is clipped to what is left of it.** A
-        // pack's or a skin's name is a file name off a card, as long as FAT allows.
+        // pack's or a skin's name is a file name off a card, as long as FAT allows. What a
+        // short name leaves over is the value's.
         const int markRoom = row.versionMark != 0 ? kVersionDotSize + kDotGap : 0;
-        const int valueRoom = style.width - kValueX - 10 - markRoom;
+        const int nameRoom = std::min(kValueX, 10 + gui.textWidth(row.name) + 6);
+        const int valueRoom = style.width - nameRoom - 10 - markRoom;
         const int valueWidth = std::min(gui.textWidth(row.value), valueRoom);
         const int valueX = x + style.width - 10 - markRoom - valueWidth;
         gui.clippedText(list, x + 10, textY, row.name, valueX - (x + 10) - 6, kInkDim);
