@@ -391,6 +391,7 @@ void Entities::tick(tick::TickWorld& world, const Player& player, const Rules& r
     // to every mob as the host is -- hunted, watched, despawned by. See
     // `MobSystem::nearestFor`.
     constexpr int kMaxGuests = 8;
+    static_assert(kMaxGuests < entity::kMaxSpawnPlayers, "room for every guest and the host");
     entity::MobPlayer guests[kMaxGuests];
     int guestCount = 0;
     for (int g = 0; g < guests_.count && guestCount < kMaxGuests; ++g) {

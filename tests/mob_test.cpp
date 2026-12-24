@@ -32,6 +32,7 @@
 #include "drop_catcher.hpp"
 #include "framework.hpp"
 #include "scene_world.hpp"
+#include "sound_catcher.hpp"
 
 #include <cmath>
 #include <vector>
@@ -889,4 +890,47 @@ TEST(every_animal_page_is_inside_the_sheet)
         // sheet grew -- everything above y = 64 is the old layout.
         CHECK(y >= 64);
     }
+}
+
+// ---------------------------------------------------------------------------
+// Landing
+// ---------------------------------------------------------------------------
+
+TEST(a_mob_pays_for_a_fall_past_three_blocks_and_a_chicken_never_does)
+{
+    // Health lost and thuds heard over one drop.
+    struct Landing {
+        int lost = 0;
+        int thuds = 0;
+    };
+    const auto drop = [](MobType type, double height) {
+        test::SoundCatcher sounds;
+        Field field;
+        sounds.watch(field.w());
+        const int index = field.add(type, 0.5, 0.5);
+        Mob& mob = field.mobs.at(index);
+        mob.body.setFeet(0.5, Field::kGround + height, 0.5);
+        mob.body.onGround = false;
+        const int before = mob.health;
+        for (int i = 0; i < 400 && !field.mobs[index].body.onGround; ++i) {
+            field.run(1, watching());
+        }
+        Landing out;
+        out.lost = before - field.mobs[index].health;
+        for (const test::Sound& s : sounds.sounds) {
+            out.thuds += int(s.key == "step.grass" && s.pitch < 0.8f);
+        }
+        return out;
+    };
+
+    const Landing far = drop(MobType::Cow, 8.0);
+    CHECK_EQ(far.lost, 5);
+    CHECK_EQ(far.thuds, 1);
+    const Landing near = drop(MobType::Cow, 2.5);
+    CHECK_EQ(near.lost, 0);
+    CHECK_EQ(near.thuds, 0);
+    CHECK_EQ(drop(MobType::Creeper, 8.0).lost, 5);
+    const Landing chicken = drop(MobType::Chicken, 8.0);
+    CHECK_EQ(chicken.lost, 0);
+    CHECK_EQ(chicken.thuds, 0);
 }

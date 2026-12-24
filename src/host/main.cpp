@@ -22,6 +22,7 @@
 #include "core/mesh/mesher.hpp"
 #include "core/mesh/visibility.hpp"
 #include "core/entity/mob.hpp"
+#include "core/entity/landing.hpp"
 #include "core/entity/mob_spawn.hpp"
 #include "core/entity/mob_spawner.hpp"
 #include "core/entity/player_body.hpp"
@@ -1069,7 +1070,7 @@ int survive(const char* worldDir, int ticks, bool generate)
     }
     std::printf("fall       %.2f blocks over %d ticks, health %d\n", double(fallDistance), fell,
                 vitals.health);
-    if (fallDistance <= entity::kPlayerSafeFall) {
+    if (fallDistance <= entity::kSafeFall) {
         std::printf("FAIL: a %d-block drop banked only %.2f blocks of fall\n", kDropHeight,
                     double(fallDistance));
         ++failures;

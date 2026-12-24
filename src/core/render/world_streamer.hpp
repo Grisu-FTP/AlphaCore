@@ -669,7 +669,7 @@ public:
     // **Ground the world itself needs**, as against ground a guest stands on: a
     // sapling's tree reaching past the loaded square. Holds the columns within
     // `radius` of the chunk as one more served area for a few seconds, which
-    // generates and ticks them exactly as a guest's would be, and lets them go
+    // generates them exactly as a guest's would be, and lets them go
     // again (saved, if the tree changed them) once nobody asks. Asked every
     // poll while something waits, so the hold lasts as long as the wait does.
     void demandArea(i32 chunkX, i32 chunkZ, int radius);
@@ -1506,6 +1506,9 @@ private:
     void markServedModified(i32 chunkX, i32 chunkZ);
     // Gives the generator to whoever wants it most; see `servedGeneratorSlack`.
     void passServedTurn();
+    // A served column joins the running world: its session state and entities
+    // are read out of it, as `adoptColumn` does for a cell.
+    void adoptServed(ServedColumn& entry, std::unique_ptr<world::ChunkColumn> column);
     // Hands a served column back: its session state written in, the column
     // saved if it changed, and the whole entry dropped.
     void releaseServed(ServedColumn& entry, bool save);

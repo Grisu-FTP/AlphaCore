@@ -24,6 +24,7 @@
 #include "core/entity/snowball.hpp"
 #include "core/entity/fire_entry.hpp"
 #include "core/entity/item_entity.hpp"
+#include "core/entity/landing.hpp"
 #include "core/entity/particle.hpp"
 #include "core/entity/ray_trace.hpp"
 #include "core/tick/behaviour.hpp"
@@ -2066,6 +2067,19 @@ void MobSystem::tick(tick::TickWorld& world, const MobSurroundings& around)
         // so a saddled pig goes where its own AI says and the player goes with
         // it. Steering a pig with a carrot on a stick is 1.4's.
         mob.body.tick(world, input);
+
+        // **The landing**, which `moveEntity` hands to `EntityLiving.fall`
+        // before anything else in its tail. `EntityChicken` overrides that
+        // method with an empty one: no damage and no thud.
+        if (mob.body.landedFall > 0.0f) {
+            const int damage =
+                mob.type == MobType::Chicken ? 0 : fallDamage(mob.body.landedFall);
+            mob.body.landedFall = 0.0f;
+            if (damage > 0) {
+                attack(world, i, damage, false);
+                playLandingThud(world, mob.body.x, mob.body.posY, mob.body.yOffset, mob.body.z);
+            }
+        }
 
         // **A cow ruins a field exactly as a player does**: `onEntityWalking`
         // is `moveEntity`'s and nothing in it asks what is standing there. The

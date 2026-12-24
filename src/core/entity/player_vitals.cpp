@@ -7,6 +7,7 @@
 #include "core/block/fluid_flow.hpp"
 #include "core/block/registry.hpp"
 #include "core/entity/item_entity.hpp"
+#include "core/entity/landing.hpp"
 #include "core/entity/particle.hpp"
 #include "core/entity/player_body.hpp"
 #include "core/item/registry.hpp"
@@ -315,30 +316,18 @@ void PlayerVitals::heal(int amount)
 
 Harm PlayerVitals::fall(PlayerContext& ctx, float distance)
 {
-    // `EntityLiving.fall`: `(int) Math.ceil(distance - 3.0F)` -- the subtraction in float.
     Harm out;
-    const int damage = int(std::ceil(double(distance - kPlayerSafeFall)));
+    const int damage = fallDamage(distance);
     if (damage <= 0) {
         return out;
     }
     out = attack(ctx, damage, Attacker{});
 
-    // The thud, off the block under the feet. **Read after the hit**, as the
-    // original reads `yOffset` after `attackEntityFrom` has run -- so a fall
-    // that killed looks a tenth of a block under the corpse's eye instead.
+    // **After the hit**, as the original reads `yOffset` after
+    // `attackEntityFrom` has run -- so a fall that killed looks a tenth of a
+    // block under the corpse's eye instead.
     const PlayerBody& body = ctx.body;
-    const i32 bx = MathHelper::floorDouble(body.x);
-    const int by = int(MathHelper::floorDouble(body.posY - 0.20000000298023224
-                                               - double(body.yOffset)));
-    const i32 bz = MathHelper::floorDouble(body.z);
-    const block::BlockId under = ctx.world.blockAt(bx, by, bz);
-    if (under != block::kAir) {
-        const block::StepSound& step = block::stepSoundOf(under);
-        if (!step.silent()) {
-            ctx.world.playSoundAt(step.step, body.x, body.posY - double(body.yOffset), body.z,
-                                  step.volume * 0.5f, step.pitch * 0.75f);
-        }
-    }
+    playLandingThud(ctx.world, body.x, body.posY, body.yOffset, body.z);
     return out;
 }
 

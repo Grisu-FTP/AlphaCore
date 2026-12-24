@@ -1,6 +1,7 @@
 #include "core/tick/redstone.hpp"
 
 #include "core/block/registry.hpp"
+#include "core/entity/particle.hpp"
 #include "core/tick/display.hpp"
 #include "core/tick/drop.hpp"
 #include "core/tick/tick_world.hpp"
@@ -486,9 +487,24 @@ void wireRemoved(TickWorld& world, i32 x, int y, i32 z, BlockId self)
     notifyWireNet(world, x, y, z, self);
 }
 
+// A torch burning out: a fizz and five wisps of smoke. The pitch comes off the
+// world's own random and the smoke off the tick's, as in the original.
+static void torchBurntOut(TickWorld& world, i32 x, int y, i32 z, JavaRandom& rand)
+{
+    const float up = world.random().nextFloat();
+    const float down = world.random().nextFloat();
+    world.playSoundAt("random.fizz", double(float(x) + 0.5f), double(float(y) + 0.5f),
+                      double(float(z) + 0.5f), 0.5f, 2.6f + (up - down) * 0.8f);
+    for (int i = 0; i < 5; ++i) {
+        const double px = double(x) + rand.nextDouble() * 0.6 + 0.2;
+        const double py = double(y) + rand.nextDouble() * 0.6 + 0.2;
+        const double pz = double(z) + rand.nextDouble() * 0.6 + 0.2;
+        world.spawnParticle(int(entity::ParticleKind::Smoke), px, py, pz);
+    }
+}
+
 void redstoneTorchTick(TickWorld& world, i32 x, int y, i32 z, BlockId self, JavaRandom& rand)
 {
-    (void) rand;
     const bool shouldBeOff = torchShouldBeOff(world, x, y, z);
     const u8 md = world.dataAt(x, y, z);
 
@@ -504,7 +520,7 @@ void redstoneTorchTick(TickWorld& world, i32 x, int y, i32 z, BlockId self, Java
         // a method of another original class with `true`: record the toggle, and if this
         // position has flipped eight times inside 100 ticks the torch has
         // burnt out and stays dark. That is a1.1.2's oscillator brake.
-        (void) world.noteTorchToggle(x, y, z);
+        if (world.noteTorchToggle(x, y, z)) torchBurntOut(world, x, y, z, rand);
         return;
     }
 

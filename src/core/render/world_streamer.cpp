@@ -404,7 +404,17 @@ void WorldStreamer::stepTicks(ChunkRenderer& renderer, int ticks)
         radius = tick::TickWorld::kChunkTickRadius;
     }
 
-    const tick::TickWorld::Centre centre{centreX_, centreZ_};
+    // **And the ground round every guest**, which the original's server ticks as
+    // it does the ground round anybody. One ring short of what is held for them,
+    // for the neighbours a column's ticks read. Only the guests' own areas: what
+    // the world demanded for a tree is nobody's surroundings.
+    tick::TickWorld::Centre centres[1 + kMaxServedAreas];
+    int centreCount = 0;
+    centres[centreCount++] = {centreX_, centreZ_, radius};
+    for (int i = 0; i < hostAreaCount_; ++i) {
+        const ServedArea& area = hostAreas_[i];
+        centres[centreCount++] = {area.chunkX, area.chunkZ, std::max(area.radius - 1, 0)};
+    }
 
     {
         // **Settles what the ticks disturbed on the way out, with the renderer
@@ -414,7 +424,7 @@ void WorldStreamer::stepTicks(ChunkRenderer& renderer, int ticks)
         // latency rather than a frame; what is left stays queued for the next.
         RenderBracket draws(*this, renderer);
         for (int i = 0; i < ticks; ++i) {
-            tick_->tick(&centre, 1, radius);
+            tick_->tick(centres, centreCount, tick::TickWorld::kChunkTickRadius);
         }
     }
 
@@ -742,6 +752,19 @@ bool WorldStreamer::inServedArea(i32 chunkX, i32 chunkZ) const
     return servedDistance(chunkX, chunkZ) >= 0;
 }
 
+void WorldStreamer::adoptServed(ServedColumn& entry, std::unique_ptr<world::ChunkColumn> column)
+{
+    entry.column = std::move(column);
+    entry.owed = false;
+    entry.dirty = false;
+    forgetColumns();
+    // The same two halves `adoptColumn` ends on.
+    if (columnAdopted_ != nullptr) {
+        columnAdopted_(columnSinkCtx_, *entry.column);
+    }
+    claimEntities(*entry.column);
+}
+
 void WorldStreamer::releaseServed(ServedColumn& entry, bool save)
 {
     if (entry.column == nullptr) {
@@ -978,12 +1001,7 @@ bool WorldStreamer::holdServed(i32 chunkX, i32 chunkZ, int* budget)
         if (column == nullptr) {
             return false;
         }
-        ServedColumn& entry = served_[key];
-        entry.column = std::move(column);
-        if (columnAdopted_ != nullptr) {
-            columnAdopted_(columnSinkCtx_, *entry.column);
-        }
-        claimEntities(*entry.column);
+        adoptServed(served_[key], std::move(column));
         return true;
     }
     case world::ChunkCache::Take::Pending:
@@ -1459,10 +1477,10 @@ void WorldStreamer::drainGenerated(ChunkRenderer& renderer)
                                 && std::abs(cz - centreZ_) <= gridColumnRadius();
             if (!inGrid && inServedArea(cx, cz)) {
                 ServedColumn& entry = served_[remoteKey(cx, cz)];
-                entry.column = std::move(column);
-                forgetColumns();  // it may have replaced one
-                entry.owed = false;
-                entry.dirty = false;
+                if (entry.column != nullptr) {
+                    continue;  // already here; the card answered first
+                }
+                adoptServed(entry, std::move(column));
                 ++stats_.adoptedThisFrame;
             }
             continue;
@@ -1612,12 +1630,12 @@ void WorldStreamer::setMeshDistance(int meshDistance, ChunkRenderer& renderer)
         }
         if (std::abs(cell.chunkX - centreX_) > gridRadius_
             || std::abs(cell.chunkZ - centreZ_) > gridRadius_) {
-            // A multiplayer column is never sent twice, so it is held rather
-            // than let go. See `openRemote`.
-            if (remote_ && cell.column != nullptr) {
-                remoteColumns_[remoteKey(cell.chunkX, cell.chunkZ)] = std::move(cell.column);
-            }
-            continue;  // outside the new radius: let it go
+            // Outside the new radius: let go exactly as walking away from it
+            // would, saved and with its entities. Nothing is published in the
+            // renderer's new field, so there is nothing there to drop.
+            cell.published = false;
+            dropCell(cell, renderer);
+            continue;
         }
         Cell& destination = cells_[cellIndex(cell.chunkX, cell.chunkZ)];
         destination = std::move(cell);
@@ -2856,7 +2874,11 @@ void WorldStreamer::dropCell(Cell& cell, ChunkRenderer& renderer)
     // `World`'s method, and it happens **after** the save above rather than
     // before it: the saving sink reads the very entries this one erases, so
     // dropping first would write a column with no sign text in it.
-    if (columnDropped_ != nullptr) {
+    //
+    // **Only for a cell that had its column.** In the rings the grid classifies
+    // and never fills, a served area may be holding this very ground, and its
+    // signs and cages are not this cell's to forget.
+    if (columnDropped_ != nullptr && cell.state == CellState::Loaded) {
         columnDropped_(columnSinkCtx_, cell.chunkX, cell.chunkZ);
     }
     // Saved above with the column, so out of the running world with it.

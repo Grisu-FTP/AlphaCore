@@ -97,16 +97,12 @@ inline constexpr int kSpawnGroups = 3;
 inline constexpr int kSpawnGroupTries = 2;
 inline constexpr int kSpawnScatter = 6;
 
-// How many chunks that square holds, which is how many `SpawnerAnimals` puts in its set.
+// How many chunks one player's square holds.
 inline constexpr int kSpawnChunkSpan = kSpawnChunkRadius * 2 + 1;
 inline constexpr int kEligibleChunks = kSpawnChunkSpan * kSpawnChunkSpan;
 
-// **The table `HashSet<ol>` ends up with**, which is a load-bearing number and
-// not an implementation detail -- see `eligibleOrder` in mob_spawn.cpp. Eighty
-// one entries at a load factor of 0.75 resize a HashMap to 128 buckets and stop
-// there, and `clear()` keeps the table it grew, so every pass after the first
-// iterates a table of this size.
-inline constexpr int kEligibleBuckets = 128;
+// The console's own player and as many guests as a session can have.
+inline constexpr int kMaxSpawnPlayers = 9;
 
 // How high the first draw may land, and the two distances a candidate is
 // refused for. `kMonsterHeightCeil`/`kMonsterHeightFloor` are a method of another original class's
@@ -150,9 +146,8 @@ struct SpawnContext {
     // **A host's guests**, who are players to both spawners exactly as the one
     // above is: `getClosestPlayer` asks the world's whole list, so a spawner
     // cage wakes for a guest beside it and nothing appears within 24 blocks of
-    // one. The *eligible chunks* are still the ones round the player above --
-    // the host simulates only the ground round itself, so a guest far from it
-    // stands in columns this world is not ticking at all.
+    // one. The *eligible chunks* are the ones round every player too: see
+    // `EligibleChunks`. The caps stay the world's, however many share it.
     const MobPlayer* guests = nullptr;
     int guestCount = 0;
 };
@@ -242,15 +237,43 @@ int spawnAnimals(tick::TickWorld& world, MobSystem& mobs, JavaRandom& rand,
 int spawnMonsters(tick::TickWorld& world, MobSystem& mobs, JavaRandom& rand,
                   const SpawnContext& context, SpawnCounters* counters = nullptr);
 
-// **The order the spawner takes the 9 x 9 of chunks in**, written into
-// `outDx`/`outDz` -- `kEligibleChunks` entries each. Exposed because it is the
-// whole of where monsters may appear and because it is derived from a JVM's
+// **The chunks a spawner pass may try, in the order it takes them.** Exposed
+// because it is the whole of where monsters may appear and because it is derived from a JVM's
 // `HashSet`, which is a claim a test has to be able to check against one.
 //
 // See mob_spawn.cpp: `SpawnerAnimals` returns from the pass on the first drawn point that
 // is not air, so the order is not a detail. Row-major put every monster north
 // of the player.
-void eligibleOrder(i32 centreX, i32 centreZ, i8* outDx, i8* outDz);
+//
+// The union of the 9 x 9 round each player, every chunk once however many
+// squares hold it. About 3 KB, on the stack of the one pass that needs it.
+class EligibleChunks {
+public:
+    struct Chunk {
+        i32 x = 0;
+        i32 z = 0;
+    };
+
+    explicit EligibleChunks(const SpawnContext& context);
+
+    int count() const { return count_; }
+    Chunk operator[](int i) const { return decode(order_[i]); }
+
+private:
+    // Which chunk an entry is, as its place in the squares laid end to end; the
+    // bits above hold its hash bucket.
+    static constexpr int kIndexBits = 10;
+    static_assert(kMaxSpawnPlayers * kEligibleChunks <= (1 << kIndexBits),
+                  "an index has to fit under the bucket");
+
+    void addSquare(i32 centreX, i32 centreZ);
+    Chunk decode(u32 key) const;
+
+    Chunk centres_[kMaxSpawnPlayers];
+    int centreCount_ = 0;
+    u32 order_[kMaxSpawnPlayers * kEligibleChunks];
+    int count_ = 0;
+};
 
 // a method of another original class's middle clause on its own -- **is this a slime chunk?** Exposed
 // because it is a pure function of the world seed and a chunk coordinate, it is

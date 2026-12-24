@@ -13,6 +13,9 @@
 
 #include "blocks.hpp"  // generated; see tools/configure.py
 
+#include <algorithm>
+#include <cstdlib>
+
 namespace mc::entity {
 namespace {
 
@@ -115,11 +118,12 @@ bool anyLiquidInBox(const tick::TickWorld& world, const AABB& box)
 //     above bit 7, so the x half is swallowed whole and all nine columns of a
 //     row share one hash. The scatter that results is the original's scatter.
 //   * **`HashMap` puts a key in bucket `(h ^ (h >>> 16)) & (n - 1)`** and
-//     iterates bucket by bucket, each bucket in insertion order. Eighty one
-//     entries settle at `n` = 128 and `clear()` keeps the table, so that is the
-//     table every pass after the first iterates.
+//     iterates bucket by bucket, each bucket in insertion order. `n` doubles
+//     from 16 whenever the set passes three quarters of it, and `resize` keeps
+//     that order within a bucket. One player's eighty one entries settle at 128.
 //
-// Insertion order is `SpawnerAnimals`'s own: x outer, z inner, each from -4 to 4.
+// Insertion order is `SpawnerAnimals`'s own: each player in turn, then x outer
+// and z inner, each from -4 to 4; a chunk already in the set stays where it was.
 //
 // **This is Java 8's layout.** Java 7 spread its hashes differently and had no
 // treeified bins, so a 2010 JVM would hand back a different order -- and the
@@ -129,43 +133,64 @@ bool anyLiquidInBox(const tick::TickWorld& world, const AABB& box)
 // the bucket. A JVM-version-dependent order cannot be reproduced exactly by
 // anything; what matters, and what this gets, is that the order is the jar's
 // hash rather than a raster scan.
-void eligibleOrder(i32 centreX, i32 centreZ, i8* outDx, i8* outDz)
+EligibleChunks::EligibleChunks(const SpawnContext& context)
 {
-    u8 bucket[kEligibleChunks];
-    u8 count[kEligibleBuckets] = {0};
-
-    int n = 0;
-    for (int ix = 0; ix < kSpawnChunkSpan; ++ix) {
-        for (int iz = 0; iz < kSpawnChunkSpan; ++iz) {
-            const u32 x = u32(centreX + ix - kSpawnChunkRadius);
-            const u32 z = u32(centreZ + iz - kSpawnChunkRadius);
-            const u32 hash = (x << 8) | z;
-            const u32 spread = hash ^ (hash >> 16);
-            bucket[n] = u8(spread & u32(kEligibleBuckets - 1));
-            ++count[bucket[n]];
-            ++n;
+    const auto add = [this](double x, double z) {
+        addSquare(MathHelper::floorDouble(x / 16.0), MathHelper::floorDouble(z / 16.0));
+    };
+    if (context.playerPresent) {
+        add(context.playerX, context.playerZ);
+    }
+    for (int g = 0; g < context.guestCount; ++g) {
+        if (context.guests[g].present) {
+            add(context.guests[g].x, context.guests[g].z);
         }
     }
 
-    // Counting sort by bucket, stable, so each bucket keeps insertion order --
-    // which is what a HashMap chain does.
-    u8 start[kEligibleBuckets];
-    u8 running = 0;
-    for (int b = 0; b < kEligibleBuckets; ++b) {
-        start[b] = running;
-        running = u8(running + count[b]);
+    u32 buckets = 16;
+    while (u32(count_) > buckets / 4 * 3) {
+        buckets *= 2;
     }
-    n = 0;
-    for (int ix = 0; ix < kSpawnChunkSpan; ++ix) {
-        for (int iz = 0; iz < kSpawnChunkSpan; ++iz) {
-            const int slot = start[bucket[n]]++;
-            outDx[slot] = i8(ix - kSpawnChunkRadius);
-            outDz[slot] = i8(iz - kSpawnChunkRadius);
-            ++n;
-        }
+    // The bucket above the insertion index, so an ordinary sort leaves each
+    // bucket in insertion order.
+    for (int i = 0; i < count_; ++i) {
+        const Chunk chunk = decode(order_[i]);
+        const u32 hash = (u32(chunk.x) << 8) | u32(chunk.z);
+        order_[i] |= ((hash ^ (hash >> 16)) & (buckets - 1)) << kIndexBits;
     }
+    std::sort(order_, order_ + count_);
 }
 
+void EligibleChunks::addSquare(i32 centreX, i32 centreZ)
+{
+    if (centreCount_ >= kMaxSpawnPlayers) {
+        return;
+    }
+    const int square = centreCount_;
+    centres_[square] = Chunk{centreX, centreZ};
+    for (int cell = 0; cell < kEligibleChunks; ++cell) {
+        const u32 index = u32(square * kEligibleChunks + cell);
+        const Chunk chunk = decode(index);
+        bool held = false;
+        for (int e = 0; e < square && !held; ++e) {
+            held = std::abs(chunk.x - centres_[e].x) <= kSpawnChunkRadius
+                   && std::abs(chunk.z - centres_[e].z) <= kSpawnChunkRadius;
+        }
+        if (!held) {
+            order_[count_++] = index;
+        }
+    }
+    ++centreCount_;
+}
+
+EligibleChunks::Chunk EligibleChunks::decode(u32 key) const
+{
+    const int index = int(key & ((1u << kIndexBits) - 1));
+    const Chunk& centre = centres_[index / kEligibleChunks];
+    const int cell = index % kEligibleChunks;
+    return Chunk{centre.x + cell / kSpawnChunkSpan - kSpawnChunkRadius,
+                 centre.z + cell % kSpawnChunkSpan - kSpawnChunkRadius};
+}
 
 bool canAnimalSpawnAt(const tick::TickWorld& world, const MobSystem& mobs, MobType type,
                       double x, double y, double z)
@@ -329,39 +354,25 @@ int runSpawner(tick::TickWorld& world, MobSystem& mobs, JavaRandom& rand,
     if (living >= (monsters ? kMonsterSpawnCap : kAnimalSpawnCap)) {
         return 0;
     }
-    if (!context.playerPresent) {
-        // No player, no eligible chunks. The original's set would be empty for
-        // the same reason.
-        return 0;
-    }
-
     const MobType* types = monsters ? kMonsterTypes : kAnimalTypes;
     const int typeCount = monsters ? kMonsterTypeCount : kAnimalTypeCount;
 
-    const i32 centreX = MathHelper::floorDouble(context.playerX / 16.0);
-    const i32 centreZ = MathHelper::floorDouble(context.playerZ / 16.0);
-
     // The set is rebuilt per pass in the jar and is the same set each time, so
-    // its order is computed once here. See `eligibleOrder`: it is the jar's
-    // hash order, and with `SpawnerAnimals`'s early return it is the only thing that
-    // decides which part of the square a monster can come out of.
-    i8 orderDx[kEligibleChunks];
-    i8 orderDz[kEligibleChunks];
-    eligibleOrder(centreX, centreZ, orderDx, orderDz);
+    // its order is computed once here. With `SpawnerAnimals`'s early return it
+    // is the only thing that decides which chunk a monster can come out of.
+    const EligibleChunks eligible(context);
 
     int spawned = 0;
     for (int pass = 0; pass < kSpawnPassesPerTick; ++pass) {
         ++count.passes;
 
         bool aborted = false;
-        for (int slot = 0; slot < kEligibleChunks && !aborted; ++slot) {
-            const i32 dx = orderDx[slot];
-            const i32 dz = orderDz[slot];
+        for (int slot = 0; slot < eligible.count() && !aborted; ++slot) {
             if (rand.nextInt(kSpawnChunkOdds) != 0) {
                 continue;
             }
-            const i32 chunkX = centreX + dx;
-            const i32 chunkZ = centreZ + dz;
+            const i32 chunkX = eligible[slot].x;
+            const i32 chunkZ = eligible[slot].z;
             if (!world.chunkResident(chunkX, chunkZ)) {
                 continue;
             }

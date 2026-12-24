@@ -2120,3 +2120,73 @@ TEST(only_a_write_that_can_be_seen_or_seen_through_says_so)
     CHECK_EQ(counts.changed, before + 1);
     CHECK_EQ(counts.unseen, 1);
 }
+
+// A torch on a block a lever powers: it burns out on its eighth toggle, with a
+// fizz and five wisps of smoke, and a block update relights it once the toggles
+// have expired -- with no other torch toggling to clear them away.
+TEST(a_burnt_out_torch_fizzes_and_relights_when_its_toggles_expire)
+{
+    test::SoundCatcher sounds;
+    TestWorld t;
+    sounds.watch(t.w());
+    int smoke = 0;
+    t.w().setParticleSink([](void* ctx, int, double, double, double, double, double,
+                             double) { ++*static_cast<int*>(ctx); },
+                          &smoke);
+    t.set(0, 64, 0, mcver::Block::Stone);
+    t.set(0, 65, 0, mcver::Block::RedstoneTorch, 5);
+    t.set(1, 64, 0, mcver::Block::Lever, 1);
+
+    const TickWorld::Centre centre{0, 0};
+    const auto run = [&](int ticks) {
+        for (int i = 0; i < ticks; ++i) t.w().tick(&centre, 1, 0);
+    };
+    const auto lever = [&](bool on) {
+        t.w().setBlockAndDataWithNotify(1, 64, 0, bid(mcver::Block::Lever), on ? 9 : 1);
+        t.w().notifyNeighbours(0, 64, 0, bid(mcver::Block::Lever));
+        run(4);
+    };
+    const auto lit = [&] { return t.get(0, 65, 0) == bid(mcver::Block::RedstoneTorch); };
+
+    for (int toggle = 1; toggle <= 8; ++toggle) {
+        CHECK(lit());
+        CHECK_EQ(sounds.countOf("random.fizz"), 0);
+        lever(true);
+        CHECK(!lit());
+        lever(false);
+    }
+    CHECK(!lit());
+    CHECK_EQ(sounds.countOf("random.fizz"), 1);
+    CHECK_EQ(smoke, 5);
+    CHECK_EQ(double(sounds.first("random.fizz")->volume), 0.5);
+
+    // Still inside the window: an update does nothing.
+    t.w().notifyNeighbours(0, 64, 0, bid(mcver::Block::Stone));
+    run(4);
+    CHECK(!lit());
+
+    run(100);
+    CHECK_EQ(t.w().torchToggleCount(0, 65, 0), 0);
+    t.w().notifyNeighbours(0, 64, 0, bid(mcver::Block::Stone));
+    run(4);
+    CHECK(lit());
+}
+
+TEST(chunks_two_centres_share_are_ticked_once)
+{
+    TestWorld t;
+    const auto ticked = [&](const TickWorld::Centre* centres, int count, int radius) {
+        const i64 before = t.w().stats().chunksTicked;
+        t.w().tick(centres, count, radius);
+        return t.w().stats().chunksTicked - before;
+    };
+    const TickWorld::Centre near[2] = {{-1, 0}, {0, 0}};
+    CHECK_EQ(ticked(near, 1, 1), i64(9));
+    CHECK_EQ(ticked(near, 2, 1), i64(12));
+    const TickWorld::Centre same[3] = {{0, 0}, {0, 0}, {0, 0}};
+    CHECK_EQ(ticked(same, 3, 1), i64(9));
+    // A narrow square covers only what it reaches: the wide one round the same
+    // chunk still ticks the rest of its own.
+    const TickWorld::Centre nested[2] = {{0, 0, 0}, {0, 0, 1}};
+    CHECK_EQ(ticked(nested, 2, 2), i64(9));
+}

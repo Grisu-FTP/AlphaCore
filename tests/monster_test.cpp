@@ -1372,6 +1372,22 @@ Offsets fromJvm(const char* text)
     return out;
 }
 
+// The spawner's order for one player, as offsets from their chunk.
+Offsets orderRound(i32 chunkX, i32 chunkZ)
+{
+    entity::SpawnContext context;
+    context.playerPresent = true;
+    context.playerX = chunkX * 16.0 + 8.0;
+    context.playerZ = chunkZ * 16.0 + 8.0;
+    const entity::EligibleChunks eligible(context);
+    Offsets out{};
+    for (int i = 0; i < eligible.count() && i < entity::kEligibleChunks; ++i) {
+        out.dx[i] = i8(eligible[i].x - chunkX);
+        out.dz[i] = i8(eligible[i].z - chunkZ);
+    }
+    return out;
+}
+
 // Do two runs of `length` starting at `at` hold the same chunks?
 bool sameMembers(const Offsets& a, const Offsets& b, int at, int length)
 {
@@ -1404,8 +1420,7 @@ TEST(the_spawner_takes_its_chunks_in_the_jars_hash_order)
         "-1,3 -4,3 -3,3 -2,3 0,3 1,3 2,3 3,3 4,3 "
         "-1,4 -4,4 -3,4 -2,4 0,4 1,4 2,4 3,4 4,4");
 
-    Offsets ours{};
-    entity::eligibleOrder(100, 200, ours.dx, ours.dz);
+    Offsets ours = orderRound(100, 200);
     for (int run = 0; run < 9; ++run) {
         CHECK(sameMembers(ours, far, run * 9, 9));
     }
@@ -1425,7 +1440,7 @@ TEST(the_spawner_takes_its_chunks_in_the_jars_hash_order)
         "-1,-3 -4,-3 -3,-3 -2,-3 0,-3 1,-3 2,-3 3,-3 4,-3 "
         "-1,-4 -4,-4 -3,-4 -2,-4 0,-4 1,-4 2,-4 3,-4 4,-4");
 
-    entity::eligibleOrder(-13, 7, ours.dx, ours.dz);
+    ours = orderRound(-13, 7);
     for (int run = 0; run < 9; ++run) {
         CHECK(sameMembers(ours, west, run * 9, 9));
     }
@@ -1448,8 +1463,7 @@ TEST(a_square_that_straddles_the_origin_keeps_the_jars_bucket_runs)
         "-4,3 -3,3 -2,3 -1,3 -4,2 -3,2 -2,2 -1,2 "
         "-4,1 -3,1 -2,1 -1,1 -4,0 -3,0 -2,0 -1,0");
 
-    Offsets ours{};
-    entity::eligibleOrder(0, 0, ours.dx, ours.dz);
+    Offsets ours = orderRound(0, 0);
 
     // The four treeified buckets, as sets and in order.
     for (int run = 0; run < 4; ++run) {
@@ -1643,4 +1657,67 @@ TEST(a_guest_is_pushed_back_by_the_hosts_animal_on_its_own_console)
     cave.mobs.tick(cave.w(), around);
     CHECK(mx > 0.01);  // east, away from the pig
     CHECK(std::abs(cave.mobs[0].body.x - 0.5) < 1e-9);
+}
+
+TEST(the_spawners_try_the_ground_round_every_player_once)
+{
+    entity::SpawnContext context;
+    context.playerPresent = true;
+    context.playerX = 8.0;
+    context.playerZ = 8.0;
+    // One guest two chunks east, whose square overlaps the host's by 7 x 9;
+    // one far away; one not in the world.
+    MobPlayer guests[3] = {guestAt(1, 40.0, 8.0), guestAt(2, -1000.0, 1000.0),
+                           guestAt(3, 5000.0, 5000.0)};
+    guests[2].present = false;
+    context.guests = guests;
+    context.guestCount = 3;
+
+    const entity::EligibleChunks eligible(context);
+    CHECK_EQ(eligible.count(), 81 + 18 + 81);
+    int far = 0;
+    for (int i = 0; i < eligible.count(); ++i) {
+        const auto chunk = eligible[i];
+        for (int j = 0; j < i; ++j) {
+            CHECK(eligible[j].x != chunk.x || eligible[j].z != chunk.z);
+        }
+        // -1000 is chunk -63, and 1000 is chunk 62.
+        const bool nearFar = std::abs(chunk.x + 63) <= 4 && std::abs(chunk.z - 62) <= 4;
+        CHECK(nearFar || (chunk.x >= -4 && chunk.x <= 6 && std::abs(chunk.z) <= 4));
+        far += int(nearFar);
+    }
+    CHECK_EQ(far, 81);
+
+    // As many as there is room for, all apart.
+    MobPlayer many[entity::kMaxSpawnPlayers];
+    for (int g = 0; g < entity::kMaxSpawnPlayers; ++g) many[g] = guestAt(g, 1000.0 * g, 8.0);
+    context.guests = many + 1;
+    context.guestCount = entity::kMaxSpawnPlayers - 1;
+    CHECK_EQ(entity::EligibleChunks(context).count(),
+             entity::kMaxSpawnPlayers * entity::kEligibleChunks);
+}
+
+TEST(monsters_appear_round_a_guest_the_host_is_nowhere_near)
+{
+    // The cave is round the origin and the guest stands at the end of it; the
+    // host is a thousand blocks off, with nothing loaded round them.
+    Cave cave(40);
+    cave.watchEntities();
+    entity::SpawnContext context;
+    context.playerPresent = true;
+    context.playerX = 1000.0;
+    context.playerY = Cave::kGround;
+    context.spawnX = 5000;
+    context.spawnZ = 5000;
+    const MobPlayer guest = guestAt(9, -30.0, 0.5);
+    JavaRandom rand(4242LL);
+    int spawned = 0;
+    for (int t = 0; t < 4000; ++t) spawned += entity::spawnMonsters(cave.w(), cave.mobs, rand, context);
+    CHECK_EQ(spawned, 0);
+    context.guests = &guest;
+    context.guestCount = 1;
+    for (int t = 0; t < 4000 && spawned == 0; ++t) {
+        spawned += entity::spawnMonsters(cave.w(), cave.mobs, rand, context);
+    }
+    CHECK(spawned > 0);
 }

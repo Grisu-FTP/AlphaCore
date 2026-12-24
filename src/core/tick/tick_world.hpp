@@ -597,6 +597,7 @@ public:
     // dropped when it is full, which can only ever make a torch *less* likely
     // to be declared burnt out.
     bool noteTorchToggle(i32 x, int y, i32 z);
+    // Toggles recorded at this position and not yet expired.
     int torchToggleCount(i32 x, int y, i32 z) const;
 
     // ---- writing -------------------------------------------------------
@@ -680,9 +681,17 @@ public:
 
     // ---- the tick ------------------------------------------------------
 
+    // a1.1.2's `World.updateBlocksAndPlayCaveSounds` collects a 19x19 square of chunk coordinates around
+    // every player. Ours cannot exceed what the streamer holds, so the caller
+    // passes the smaller of this and its load radius.
+    static constexpr int kChunkTickRadius = 9;
+
+    // One player's chunk. `radius` narrows the square for a player whose held
+    // ground is smaller than the tick's own reach.
     struct Centre {
         i32 chunkX = 0;
         i32 chunkZ = 0;
+        int radius = kChunkTickRadius;
     };
 
     struct Stats {
@@ -712,7 +721,8 @@ public:
     };
 
     // One 20 Hz step of the world: advance the clock, run everything the
-    // scheduler owes, then random-tick the chunks around each centre.
+    // scheduler owes, then random-tick the chunks around each centre -- once
+    // each, however many centres reach them.
     // `radius` is a1.1.2's own 9 unless the loaded area is smaller; see
     // `kChunkTickRadius`.
     void tick(const Centre* centres, int centreCount, int radius);
@@ -733,11 +743,6 @@ public:
         listenerSet_ = true;
     }
     void clearListener() { listenerSet_ = false; }
-
-    // a1.1.2's `World.updateBlocksAndPlayCaveSounds` collects a 19x19 square of chunk coordinates around
-    // every player. Ours cannot exceed what the streamer holds, so the caller
-    // passes the smaller of this and its load radius.
-    static constexpr int kChunkTickRadius = 9;
 
     // Random tick attempts per chunk per tick, from `World`'s method's
     // the loop of 80 attempts. Each attempt picks one of the 32,768
@@ -880,6 +885,8 @@ private:
         i64 time = 0;
     };
     static constexpr usize kTorchToggleCapacity = 64;
+    static constexpr i64 kTorchToggleTicks = 100;
+    bool torchToggleLive(const TorchToggle& t) const;
     TorchToggle torchToggles_[kTorchToggleCapacity];
     usize torchToggleCount_ = 0;
     Stats stats_;

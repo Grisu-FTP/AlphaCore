@@ -87,9 +87,6 @@ inline constexpr int kPlayerSuffocationDamage = 1;
 // are 1.74 above the feet, not 1.62.
 inline constexpr float kPlayerEyeHeightOffset = 0.12f;
 
-// `EntityLiving`'s method: `ceil(distance - 3)`, so a three-block fall is free.
-inline constexpr float kPlayerSafeFall = 3.0f;
-
 // `InventoryPlayer`'s method and `EntityPlayer`'s method both work in twenty-fifths.
 inline constexpr int kArmourScale = 25;
 

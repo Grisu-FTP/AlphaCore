@@ -6,7 +6,9 @@
 #include "core/tick/redstone.hpp"
 #include "core/world/daylight.hpp"
 
+#include <algorithm>
 #include <cmath>
+#include <cstdlib>
 
 namespace mc::tick {
 
@@ -653,11 +655,20 @@ bool TickWorld::isIndirectlyPowered(i32 x, int y, i32 z) const
            indirectlyProvidesPowerTo(x + 1, y, z, 5);
 }
 
+bool TickWorld::torchToggleLive(const TorchToggle& t) const
+{
+    // A toggle from the future is one the clock was set back past, and would
+    // otherwise hold its torch dark until the clock caught up again.
+    const i64 age = time_ - t.time;
+    return age >= 0 && age <= kTorchToggleTicks;
+}
+
 int TickWorld::torchToggleCount(i32 x, int y, i32 z) const
 {
     int count = 0;
     for (usize i = 0; i < torchToggleCount_; ++i) {
         const TorchToggle& t = torchToggles_[i];
+        if (!torchToggleLive(t)) continue;
         if (t.x == x && t.z == z && t.y == i16(y)) ++count;
     }
     return count;
@@ -669,7 +680,7 @@ bool TickWorld::noteTorchToggle(i32 x, int y, i32 z)
     // then counts. Same order here.
     usize kept = 0;
     for (usize i = 0; i < torchToggleCount_; ++i) {
-        if (time_ - torchToggles_[i].time > 100) continue;
+        if (!torchToggleLive(torchToggles_[i])) continue;
         torchToggles_[kept++] = torchToggles_[i];
     }
     torchToggleCount_ = kept;
@@ -712,18 +723,31 @@ void TickWorld::tick(const Centre* centres, int centreCount, int radius)
     if (radius < 0) return;
 
     // The original builds a `Set<ChunkCoordIntPair>` so that two players
-    // standing together do not tick the overlap twice. Ours walks the same
-    // square per centre and relies on the caller passing one centre, which is
-    // every case a1.1.2 singleplayer has; a second centre would double-tick
-    // the overlap and that is a bug to fix when there is a second player.
+    // standing together do not tick the overlap twice. Ours walks the square
+    // round each centre and leaves out what an earlier centre's square held.
+    const auto reachOf = [&](const Centre& centre) { return std::min(centre.radius, radius); };
+    const auto alreadyTicked = [&](int before, i32 chunkX, i32 chunkZ) {
+        for (int e = 0; e < before; ++e) {
+            const int reach = reachOf(centres[e]);
+            if (std::abs(chunkX - centres[e].chunkX) <= reach
+                && std::abs(chunkZ - centres[e].chunkZ) <= reach) {
+                return true;
+            }
+        }
+        return false;
+    };
+
     // the counter decrement when it is above zero, once, before the chunks.
     if (soundCounter_ > 0) --soundCounter_;
 
     for (int c = 0; c < centreCount; ++c) {
-        for (i32 dz = -radius; dz <= radius; ++dz) {
-            for (i32 dx = -radius; dx <= radius; ++dx) {
-                world::ChunkColumn* column =
-                    columnFor(centres[c].chunkX + dx, centres[c].chunkZ + dz);
+        const int reach = reachOf(centres[c]);
+        for (i32 dz = -reach; dz <= reach; ++dz) {
+            for (i32 dx = -reach; dx <= reach; ++dx) {
+                const i32 chunkX = centres[c].chunkX + dx;
+                const i32 chunkZ = centres[c].chunkZ + dz;
+                if (alreadyTicked(c, chunkX, chunkZ)) continue;
+                world::ChunkColumn* column = columnFor(chunkX, chunkZ);
                 if (column == nullptr) continue;
                 ++stats_.chunksTicked;
                 if (!column->pendingAdds.empty()) runPendingAdds(*column);
