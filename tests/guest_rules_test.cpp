@@ -26,6 +26,9 @@
 #include "core/play/host_play.hpp"
 #include "core/play/local_player.hpp"
 #include "core/play/net_play.hpp"
+#include "core/play/remote_container.hpp"
+#include "core/play/session_pump.hpp"
+#include "core/play/view_state.hpp"
 #include "core/render/chunk_renderer.hpp"
 #include "core/render/world_streamer.hpp"
 #include "core/world/any_storage.hpp"
@@ -178,9 +181,7 @@ struct HostG {
     }
     void frame(bool tick)
     {
-        play.reportPose(game->body(), game->camera(1.0f));
-        play.pump(view.streamer, view.chunks, game->effects(), game->editableDrops(),
-                  game->editableFallingBlocks(), game->editablePrimedTnt(), chat, kWidths);
+        play::pumpHost(play, *game, view.streamer, view.chunks, chat, kWidths);
         if (tick) game->tick(play::GameInput{}, 1);
         view.update(game->body().x, game->body().z);
     }
@@ -650,4 +651,98 @@ TEST(a_guests_copy_of_a_cage_spawns_nothing)
     CHECK_EQ(ownOnly, 0);
     guest.reset();
     host.play.removeSeat(id);
+}
+
+// ---- the screens a click opens ---------------------------------------------------
+
+TEST(a_guests_chest_opens_once_the_host_has_answered)
+{
+    using Action = play::RemoteContainer::Action;
+    Pair p;
+    p.host.w().setBlockWithNotify(8, kGround, 10, block::BlockId(B(mcver::Block::Chest)));
+    p.run(40);
+    p.at(8.5, 8.5, 0, 35);
+    p.click(true);
+    play::RemoteContainer waiter;
+    play::RemoteContainer::Step step = waiter.step(*p.guest->game, &p.guest->net, 0);
+    CHECK(step.action == Action::None);
+    CHECK(waiter.waiting());
+    CHECK(runUntil([&](int i) {
+              p.both(i % 4 == 0);
+              step = waiter.step(*p.guest->game, &p.guest->net, 100);
+          },
+          [&] { return step.action != Action::None; }));
+    CHECK(step.action == Action::OpenBlock);
+    CHECK_EQ(step.block.x, 8);
+    CHECK_EQ(step.block.z, 10);
+
+    // Nothing there on the host: it says so, long before the five seconds are over.
+    play::ContainerRequest gone;
+    gone.open = true;
+    gone.kind = tick::TickWorld::ContainerKind::Chest;
+    gone.x = 2;
+    gone.y = kGround + 5;
+    gone.z = 2;
+    step = waiter.ask(gone, &p.guest->net, 200);
+    CHECK(step.action == Action::None);
+    CHECK(runUntil([&](int i) {
+              p.both(i % 4 == 0);
+              step = waiter.wait(&p.guest->net, 300);
+          },
+          [&] { return step.action != Action::None; }));
+    CHECK(step.action == Action::Say);
+}
+
+// ---- what a frame draws -----------------------------------------------------------
+
+TEST(a_frame_describes_the_hand_only_in_first_person_and_lights_it_at_the_eye)
+{
+    WorldDir dir;
+    HostG host(dir.path);
+    for (int i = 0; i < 20; ++i) {
+        host.frame(true);
+    }
+    net::ViewState v;
+    play::describeView(*host.game, host.view.streamer, nullptr, 1.0f, true, false, &v);
+    CHECK(v.handShown);
+    CHECK(!v.thirdPerson);
+    CHECK_EQ(v.self, 1);
+    CHECK_EQ(v.crack, -1);
+    CHECK(!v.burning && !v.underwater);
+    CHECK_EQ(v.insideTile, -1);
+    CHECK(std::fabs(v.feetY - host.game->body().y) < 1e-6);
+
+    // The feet in the dark and the eye in the light: the eye's cell is what counts.
+    const i32 x = i32(std::floor(v.feetX));
+    const i32 z = i32(std::floor(v.feetZ));
+    const int feet = int(std::floor(v.feetY + 0.01));
+    const int eye = int(std::floor(v.feetY + 1.62));
+    CHECK(eye != feet);
+    const auto lightAt = [&](int y) {
+        return int(u8((host.w().skyLightAt(x, y, z) << 4) | host.w().blockLightAt(x, y, z)));
+    };
+    host.w().setBlockWithNotify(x, feet, z, block::BlockId(B(mcver::Block::Stone)));
+    CHECK(lightAt(eye) != lightAt(feet));
+    CHECK_EQ(int(play::heldItemLight(&host.w(), v)), lightAt(eye));
+    CHECK_EQ(int(play::heldItemLight(nullptr, v)), 0);
+
+    // Behind a menu nothing is aimed at.
+    play::describeView(*host.game, host.view.streamer, nullptr, 1.0f, false, true, &v);
+    CHECK(!v.selected);
+    CHECK(v.paused);
+
+    host.game->setRules(settings::Gamemode::Spectator, settings::Difficulty::Peaceful);
+    play::describeView(*host.game, host.view.streamer, nullptr, 1.0f, true, false, &v);
+    CHECK(!v.handShown);
+    CHECK(!v.burning);
+    CHECK_EQ(v.crack, -1);
+
+    host.game->setRules(settings::Gamemode::Survival, settings::Difficulty::Peaceful);
+    play::GameInput in;
+    in.viewPressed = true;
+    host.game->frame(in, 0.05f, 1, 1.0f);
+    play::describeView(*host.game, host.view.streamer, nullptr, 1.0f, true, false, &v);
+    CHECK_EQ(v.thirdPerson, host.game->thirdPerson());
+    CHECK(v.thirdPerson);
+    CHECK(!v.handShown);
 }

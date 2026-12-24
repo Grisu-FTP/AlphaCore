@@ -42,14 +42,28 @@ public:
     // 20.0 in every version this project targets. It is a parameter because
     // the original made it one, and because a test that wants a tick per call
     // says so rather than sleeping.
-    explicit TickTimer(float ticksPerSecond = 20.0f) : ticksPerSecond_(ticksPerSecond) {}
+    //
+    // `maxTicks` is the most one frame may owe: a1.1.2's ten, or fewer where that many
+    // would make one long frame into several.
+    explicit TickTimer(float ticksPerSecond = 20.0f, int maxTicks = kMaxTicks)
+        : ticksPerSecond_(ticksPerSecond), maxTicks_(maxTicks)
+    {
+    }
+
+    static constexpr int kMaxTicks = 10;
 
     // Hand it a monotonic clock in seconds. The first call establishes the
     // origin and owes nothing, which is what stops a world that took four
     // seconds to load from running eighty ticks on its first frame.
     void advance(double nowSeconds);
 
-    // Whole ticks the world owes for the frame just begun: 0..10.
+    // The same for a caller that has the frame's length and not a clock.
+    void step(double deltaSeconds);
+
+    // A world has just opened: nothing is owed, and no fraction left of the last one.
+    void reset();
+
+    // Whole ticks the world owes for the frame just begun: 0..`maxTicks`.
     int elapsedTicks() const { return elapsed_; }
 
     // How far past the last whole tick we are, 0.0 .. 1.0. The renderer's
@@ -66,6 +80,7 @@ public:
 
 private:
     float ticksPerSecond_;
+    int maxTicks_;
     float speed_ = 1.0f;
     float accumulator_ = 0.0f;
     double lastSeconds_ = 0.0;

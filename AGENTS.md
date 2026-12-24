@@ -4,7 +4,8 @@ The core shared by 3DAlpha (3DS), AlphaU (Wii U) and AlphaSwitch (Switch and Swi
 C++17 with no exceptions or RTTI. It is checked out as the `AlphaCore/` submodule of each port, and
 it is built and tested from a port. See [README.md](README.md) for the contract between the core and
 a port. The behaviour docs (`physics-`, `tick-`, `worldgen-`, `protocol-`, `world-format.md`, ...)
-still live in each port's `docs/`.
+are in `docs/`. A doc named in a comment that is not there (`status.md`, `3ds-performance.md`,
+`assets.md`, ...) is 3DAlpha's.
 
 ## Constraints
 

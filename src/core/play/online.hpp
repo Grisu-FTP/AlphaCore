@@ -144,6 +144,7 @@ public:
     net::ac::Client& client() { return connection_.client(); }
     const net::ac::Client& client() const { return connection_.client(); }
     net::ac::Connection& connection() { return connection_; }
+    const net::ac::Connection& connection() const { return connection_; }
     SessionLink& link() { return *this; }
 
     // ---- SessionLink -------------------------------------------------------

@@ -30,3 +30,7 @@
 *.exe
 *.out
 *.app
+
+# Python (tools/)
+__pycache__/
+*.pyc

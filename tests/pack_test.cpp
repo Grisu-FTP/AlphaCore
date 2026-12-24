@@ -9,6 +9,7 @@
 #include "core/texture/dev_art.hpp"
 #include "core/texture/fluid_fx.hpp"
 #include "core/texture/pack_list.hpp"
+#include "core/texture/pack_sheets.hpp"
 #include "core/texture/vignette_image.hpp"
 
 #include "version_slots.hpp"
@@ -576,4 +577,63 @@ TEST(the_vignette_is_read_from_misc_and_scaled_to_sixty_four)
     CHECK(!texture::buildVignette(fs, dir.at("without.zip"), &sheet));
     CHECK(sheet.empty());
     CHECK(!texture::buildVignette(fs, std::string(), &sheet));
+}
+
+// ---- everything a pack is decoded into ------------------------------------------
+
+TEST(a_missing_pack_and_no_pack_are_both_dev_art)
+{
+    io::PosixFileSystem fs;
+    for (const char* path : {"", "/tmp/3dalpha_there_is_no_such_pack.zip"}) {
+        texture::PackSheets pack;
+        texture::loadPack(fs, path, texture::PackWants{}, &pack);
+        CHECK((pack.error == PackError::Ok) == (path[0] == '\0'));
+        std::vector<u8> dev;
+        texture::buildDevArt(&dev);
+        CHECK(pack.atlas.rgba == dev);
+        CHECK(pack.atlas.hasItems());
+        CHECK(!pack.entities.empty() && !pack.paintings.empty() && !pack.armour.empty());
+        CHECK(!pack.art.particles.empty() && !pack.art.waterOverlay.empty());
+        CHECK(!pack.art.shadow.empty() && !pack.art.background.empty());
+        // Nothing to stand in for these: they are not drawn.
+        CHECK(pack.art.font.empty() && pack.art.gui.empty() && pack.art.clouds.empty());
+        CHECK(pack.art.snow.empty() && pack.art.vignette.empty() && pack.art.splashes.empty());
+    }
+}
+
+TEST(a_packs_own_sheets_are_used_and_the_rest_stand_in)
+{
+    TempDir dir;
+    io::PosixFileSystem fs;
+    TestZip zip;
+    const std::vector<u8> square = makeTerrainPng(256);
+    zip.add("terrain.png", square, true, false);
+    zip.add("gui/gui.png", square, true, false);
+    zip.add("gui/furnace.png", square, true, false);
+    zip.add("misc/vignette.png", square, true, false);
+    writeFile(fs, dir.at("some.zip"), zip.finish());
+
+    texture::PackWants wants;
+    wants.vignetteEdge = texture::kGuiSheetEdge;
+    texture::PackSheets pack;
+    texture::loadPack(fs, dir.at("some.zip"), wants, &pack);
+    const usize sheet = usize(texture::kGuiSheetEdge) * texture::kGuiSheetEdge * 4;
+    CHECK(pack.error == PackError::Ok);
+    CHECK_EQ(pack.art.gui.size(), sheet);
+    CHECK_EQ(pack.art.vignette.size(), sheet);
+    CHECK_EQ(pack.art.windows[3].size(), sheet);
+    CHECK(pack.art.windows[0].empty());
+    CHECK(pack.atlas.hasItems());
+    CHECK(!pack.art.particles.empty());
+
+    // Another pack into the same sheets leaves nothing of this one behind, and what is
+    // not wanted is not read.
+    wants.gui = false;
+    wants.windows = false;
+    wants.vignetteEdge = 64;
+    texture::loadPackArt(fs, dir.at("some.zip"), pack.atlas, wants, &pack.art);
+    CHECK(pack.art.gui.empty() && pack.art.windows[3].empty());
+    CHECK_EQ(pack.art.vignette.size(), usize(64) * 64 * 4);
+    texture::loadPack(fs, "", wants, &pack);
+    CHECK(pack.art.vignette.empty());
 }

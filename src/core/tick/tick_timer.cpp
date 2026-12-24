@@ -11,9 +11,21 @@ void TickTimer::advance(double nowSeconds)
         return;
     }
 
-    double delta = nowSeconds - lastSeconds_;
+    const double delta = nowSeconds - lastSeconds_;
     lastSeconds_ = nowSeconds;
+    step(delta);
+}
 
+void TickTimer::reset()
+{
+    accumulator_ = 0.0f;
+    started_ = false;
+    elapsed_ = 0;
+    partial_ = 0.0f;
+}
+
+void TickTimer::step(double delta)
+{
     // The original clamps here, before scaling, so the bound is one second of
     // real time rather than twenty ticks of world time. They are the same
     // number today and would stop being the same the moment a version changes
@@ -28,9 +40,9 @@ void TickTimer::advance(double nowSeconds)
     // it, and a world that is behind stays behind.
     elapsed_ = int(accumulator_);
     accumulator_ -= float(elapsed_);
-    if (elapsed_ > 10) {
-        dropped_ += elapsed_ - 10;
-        elapsed_ = 10;
+    if (elapsed_ > maxTicks_) {
+        dropped_ += elapsed_ - maxTicks_;
+        elapsed_ = maxTicks_;
     }
     partial_ = accumulator_;
 }

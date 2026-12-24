@@ -16,9 +16,13 @@ on its own: a port's host build compiles it and runs its tests.
 | `src/core/` | The engine |
 | `src/impl/<slot>/<variant>/` | Version slots. The port's `tools/configure.py` picks one variant per slot from `versions/<version>.json` |
 | `tests/` | The host unit suite and its reference vectors |
+| `data/<version>/` | The version's tables, generated once from an original jar and checked in |
+| `tools/` | The maintainer tools that made them, run by hand from this directory with your own jar, and `nbtdiff.py` for comparing saves. No build runs them |
+| `docs/` | How a1.1.2 behaves and what the core does about it: physics, ticking, mobs, world generation, the protocol, sound, saves, online play |
 
 When a port's docs name `src/core/...`, `src/impl/...` or `tests/...`, the path is
-relative to this repository.
+relative to this repository. In `docs/`, "this port" is the family of them, most often the 3DS
+original, and `platform/ctr/...` is 3DAlpha's `src/platform/ctr/...`.
 
 ## What a port provides
 
@@ -27,7 +31,8 @@ relative to this repository.
 - **Generated headers on the include path:** `blocks.hpp`, `drops.hpp`, `harvest.hpp`,
   `items.hpp`, `paintings.hpp`, `placement.hpp`, `recipes.hpp`, `selection.hpp`,
   `version_config.hpp` and `version_slots.hpp`. The port's `tools/configure.py` writes them
-  from `versions/<version>.json` and `data/<version>/*.json`.
+  from its `versions/<version>.json` and the tables here that its `data` entry names
+  (`AlphaCore/data/<version>`).
 - **`src/platform/port/`**, compiled into the core library on every build, including the
   host build and the test build:
   - `port.cpp` defines the values that core declares `extern` and that differ between
@@ -36,8 +41,12 @@ relative to this repository.
     `kIdentityKeyPath` and `kIdentityKeyPrefix`.
   - `about.hpp` and `about.cpp` hold the build's About text and licence notices.
     `tests/about_test.cpp` includes `platform/port/about.hpp`.
+- **Drawing**, by subclass: a port that uses core's flat GUI gives it textures and a draw call
+  (`gui::Sheet`, `gui::GuiDraw`), and one that uses the menu preview its buffers
+  (`preview::ListPreview`). Core never calls a graphics API.
 - **Optional per-console tuning**, set by the platform layer through core's setters:
-  `gui::setIconCubeHalfWidth`, `PathFinder::setNodeLimit` and the renderer's mob budget.
+  `gui::setIconCubeHalfWidth`, `PathFinder::setNodeLimit`, `tick::TickTimer`'s tick cap and
+  the renderer's mob budget.
 - **Compiler flags:** C++17, `-fno-exceptions -fno-rtti -fno-threadsafe-statics`,
   `-ffp-contract=off` and `-Werror=stack-usage=8192`.
 

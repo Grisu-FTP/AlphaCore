@@ -217,6 +217,24 @@ TEST(the_timer_clamps_the_delta_before_scaling_it)
     CHECK_EQ(timer.droppedTicks(), (i64) 10);
 }
 
+TEST(the_timers_cap_is_the_callers_and_a_reset_owes_nothing)
+{
+    TickTimer timer(20.0f, 5);
+    timer.step(0.26);
+    CHECK_EQ(timer.elapsedTicks(), 5);
+    CHECK_EQ(timer.droppedTicks(), (i64) 0);
+    timer.step(0.4);
+    CHECK_EQ(timer.elapsedTicks(), 5);
+    CHECK_EQ(timer.droppedTicks(), (i64) 3);
+    timer.step(0.03);
+    CHECK(timer.partialTicks() > 0.0f);
+    timer.reset();
+    CHECK_EQ(timer.elapsedTicks(), 0);
+    CHECK_EQ(double(timer.partialTicks()), 0.0);
+    timer.step(0.049);
+    CHECK_EQ(timer.elapsedTicks(), 0);
+}
+
 // ---- the scheduler ----------------------------------------------------
 
 TEST(the_scheduler_orders_by_time_then_by_insertion)

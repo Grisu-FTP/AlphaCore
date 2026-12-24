@@ -241,6 +241,12 @@ struct GameSettings {
 // writing to it; generated columns do not wait for it in any case.
 inline constexpr int kDefaultAutosaveSeconds = 45;
 
+// **-1 is "not chosen yet"** in every number of `GameSettings` that has a default: what to
+// use then. The default is the caller's, because the consoles do not share all of them.
+inline constexpr int chosenOr(int value, int fallback) { return value < 0 ? fallback : value; }
+// A volume row's percent as a gain; full until it is chosen.
+inline constexpr float volumeGain(int percent) { return float(chosenOr(percent, 100)) / 100.0f; }
+
 // **The most of a television's edge a player can ask the game to keep clear.**
 // Eight percent is past the worst overscan anybody reports and still leaves a
 // 720p set 202 of a1.1.2's GUI rows to put a menu in; a border wider than the
