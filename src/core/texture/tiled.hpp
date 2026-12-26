@@ -21,17 +21,17 @@ namespace mc::texture {
 
 // The Morton index of (x, y) within one 8x8 tile.
 //
-// Interleaves the low three bits of each: x supplies the even bits and y the
-// odd ones, so the result runs 0..63 over the tile. The shifts are the standard
-// bit-spreading trick rather than a loop, and the masks are what keep the two
-// halves from colliding while they spread.
+// x supplies the even bits and y the odd ones, so the result runs 0..63 over the
+// tile. `spreadTileBits` moves bit n of a coordinate to bit 2n, for the three
+// bits that place a texel inside a tile.
+constexpr u32 spreadTileBits(u32 v)
+{
+    return (v & 1) | ((v & 2) << 1) | ((v & 4) << 2);
+}
+
 constexpr u32 mortonInterleave(u32 x, u32 y)
 {
-    u32 i = (x & 7) | ((y & 7) << 8);
-    i = (i ^ (i << 2)) & 0x1313;
-    i = (i ^ (i << 1)) & 0x1515;
-    i = (i | (i >> 7)) & 0x3F;
-    return i;
+    return spreadTileBits(x) | (spreadTileBits(y) << 1);
 }
 
 // The word offset of texel (x, y) in a tiled texture `width` texels across.
