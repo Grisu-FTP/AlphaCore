@@ -728,6 +728,13 @@ void PlayerBody::tick(const tick::TickWorld& world, const PlayerInput& input)
         if (motionY < kLadderSlide) {
             motionY = kLadderSlide;
         }
+        // **Sneaking holds on**, as on the console editions; a1.1.2 has no sneak
+        // to ask. Only the fall is stopped, so both ways of climbing still work.
+        // Not on the ground: the floor needs the downward push to be found, and
+        // without it `onGround` would go false for a player standing at the foot.
+        if (input.sneak && !onGround && motionY < 0.0) {
+            motionY = 0.0;
+        }
     }
 
     move(world, motionX, motionY, motionZ);

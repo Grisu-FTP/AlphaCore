@@ -7,6 +7,7 @@
 #include "core/gui/gui_sheets.hpp"
 #include "core/gui/hud.hpp"
 #include "core/gui/menu_rows.hpp"
+#include "core/render/hud_mesh.hpp"
 #include "framework.hpp"
 
 #include <memory>
@@ -170,6 +171,29 @@ TEST(menu_rows_are_drawn_only_where_they_fit)
     const int some = s.draw.count();
     gui::drawMenuRows(s.draw, &s.list, {}, {36, 27, 8}, style, 0, 0);
     CHECK_EQ(s.draw.count(), some);
+}
+
+TEST(a_long_name_stays_inside_its_button)
+{
+    Screen screen;
+    CHECK(screen.ready);
+    for (const int mark : {0, 1}) {
+        gui::MenuRow row;
+        row.name = std::string(200, 'W');
+        row.versionMark = mark;
+        const gui::RowStyle style{260, 22};
+        screen.begin();
+        const int before = screen.draw.count();
+        gui::drawMenuRows(screen.draw, &screen.list, {row}, gui::RowGeometry{36, 27, 8}, style, 0,
+                          0);
+        const int left = (screen.list.width - style.width) / 2;
+        const mesh::DetailVertex* v = screen.draw.vertices();
+        for (int i = before; i < screen.draw.count(); ++i) {
+            CHECK(v[i].x >= (left - 1) * render::kHudUnitsPerPixel);
+            CHECK(v[i].x <= (left + style.width + 1) * render::kHudUnitsPerPixel);
+        }
+        screen.draw.end();
+    }
 }
 
 TEST(the_hud_is_drawn_with_and_without_a_body)

@@ -1,6 +1,7 @@
 // The rows of a menu screen: which fit, what a finger is on, where the cursor goes.
 
 #include "core/gui/menu_rows.hpp"
+#include "core/gui/world_menu.hpp"
 #include "framework.hpp"
 
 using namespace mc::gui;
@@ -98,6 +99,40 @@ TEST(the_menu_scrolls_until_the_cursor_is_in_sight)
     std::vector<MenuRow> none;
     moveRowCursor(none, kAt, 150, 1, &cursor, &scroll);
     CHECK_EQ(cursor, 100);
+}
+
+TEST(a_list_that_loses_room_at_its_foot_keeps_a_row_in_sight)
+{
+    const std::vector<MenuRow> rows = tenRows();
+    RowGeometry at = kAt;
+    at.foot = 48;
+    const int height = 240, last = 109;
+    int scroll = rowWindow(rows, kAt, height, 99).first;
+    scrollToRow(rows, at, height, last, &scroll);
+    const RowWindow window = rowWindow(rows, at, height, scroll);
+    CHECK_EQ(window.first + window.visible, 10);
+    CHECK(window.visible < rowWindow(rows, kAt, height, 99).visible);
+    // What is drawn ends above the foot.
+    CHECK_EQ(rowAt(rows, at, 400, height, scroll, 200, height - 48), -1);
+    scrollToRow(rows, at, height, 100, &scroll);
+    CHECK_EQ(scroll, 0);
+    scrollToRow(rows, at, height, 999, &scroll);  // no such row
+    CHECK_EQ(scroll, 0);
+}
+
+TEST(the_convert_question_has_its_buttons_clear_of_its_text)
+{
+    for (int height = 170; height <= 540; ++height) {
+        const WorldMenu::ConvertLayout at = WorldMenu::convertLayout(height);
+        const int lines[] = {16, at.name, at.format, at.now, at.after, at.free, at.chunks};
+        for (int i = 1; i < 7; ++i) {
+            CHECK(lines[i] >= lines[i - 1] + 10);
+        }
+        // A button is 26 high with a line around it, and a glyph 8.
+        CHECK(at.chunks + 8 < at.buttons - 1);
+        CHECK(at.buttons + 27 < at.note);
+        CHECK(at.note + 18 <= height);
+    }
 }
 
 TEST(menu_labels)

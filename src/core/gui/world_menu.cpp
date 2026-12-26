@@ -250,25 +250,26 @@ void WorldMenu::extraRows(std::vector<MenuRow>* out) const
 
 void WorldMenu::drawConvertText(GuiDraw& gui, GuiDraw::List* list) const
 {
-    const int x = list->width / 2, h = list->height;
+    const int x = list->width / 2;
+    const ConvertLayout at = convertLayout(list->height);
     gui.centredText(list, x, 16, "Convert World", kInk);
-    gui.centredText(list, x, 40, "'" + chosenName_ + "'", kInkDim);
-    gui.centredText(list, x, 56,
+    gui.centredText(list, x, at.name, "'" + chosenName_ + "'", kInkDim);
+    gui.centredText(list, x, at.format,
                     convertTarget_ == world::WorldFormat::Packed
                         ? "Folder -> Packed region files"
                         : "Packed -> Folder of chunk files",
                     kInk);
-    gui.centredText(list, x, 76, "On the card now: " + formatBytes(estimate_.sourceOnDisk),
+    gui.centredText(list, x, at.now, "On the card now: " + formatBytes(estimate_.sourceOnDisk),
                     kInkDim);
-    gui.centredText(list, x, 88, "After converting: " + formatBytes(estimate_.targetOnDisk),
+    gui.centredText(list, x, at.after, "After converting: " + formatBytes(estimate_.targetOnDisk),
                     kInkDim);
-    gui.centredText(list, x, 100, "Free: " + formatBytes(estimate_.freeBytes), kInkDim);
-    gui.centredText(list, x, 116,
+    gui.centredText(list, x, at.free, "Free: " + formatBytes(estimate_.freeBytes), kInkDim);
+    gui.centredText(list, x, at.chunks,
                     std::to_string(estimate_.chunks) + " chunks, "
                         + std::to_string(estimate_.files) + " files",
                     kInkDim);
-    gui.centredText(list, x, h - 44, "Nothing is lost; the original stays until", kInkDim);
-    gui.centredText(list, x, h - 34, "the copy has been checked.", kInkDim);
+    gui.centredText(list, x, at.note, "Nothing is lost; the original stays until", kInkDim);
+    gui.centredText(list, x, at.note + 10, "the copy has been checked.", kInkDim);
 }
 
 void WorldMenu::drawDeleteText(GuiDraw& gui, GuiDraw::List* list) const

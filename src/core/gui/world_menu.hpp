@@ -124,6 +124,18 @@ public:
     void createRows(std::vector<MenuRow>* out) const;
     void settingsRows(std::vector<MenuRow>* out, bool canExport) const;
     void extraRows(std::vector<MenuRow>* out) const;
+    // Where the convert question's lines and its one line of two buttons go: closer
+    // together on a screen made short by a big GUI scale.
+    struct ConvertLayout {
+        int name, format, now, after, free, chunks;
+        int buttons;
+        int note;  // the first of two lines
+    };
+    static constexpr ConvertLayout convertLayout(int height)
+    {
+        return height >= 230 ? ConvertLayout{40, 56, 76, 88, 100, 116, 136, height - 44}
+                             : ConvertLayout{30, 42, 58, 68, 78, 88, 106, 142};
+    }
     // The headings and what the two questions are about.
     void drawConvertText(GuiDraw& gui, GuiDraw::List* list) const;
     void drawDeleteText(GuiDraw& gui, GuiDraw::List* list) const;

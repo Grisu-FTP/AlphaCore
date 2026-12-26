@@ -13,7 +13,6 @@ using namespace palette;
 
 namespace {
 
-constexpr int kFoot = 12;    // kept clear under the last row
 constexpr int kValueX = 130;  // a name has this much of its row, if it needs it
 constexpr int kDotGap = 6;   // between the version dot and whatever is left of it
 
@@ -31,12 +30,13 @@ bool startsGroup(const std::vector<MenuRow>& rows, int i)
 // groups' gaps and the paired lines differ from one stretch of it to the next.
 int fitsFrom(const std::vector<MenuRow>& rows, const RowGeometry& geometry, int height, int from)
 {
-    const int room = height - geometry.top - kFoot;
+    const int room = height - geometry.top - geometry.foot;
     int fits = 0, used = 0;
     for (int i = from; i < int(rows.size()); ++i) {
         // **A right half costs no line of its own**, but it still counts as a row, so that
-        // `first` and `visible` stay indices into the list.
-        if (!rightHalf(rows, i)) {
+        // `first` and `visible` stay indices into the list. One the count starts at has its
+        // line counted here, or the last row could be taken for one that fits.
+        if (i == from || !rightHalf(rows, i)) {
             used += geometry.pitch + (i > from && startsGroup(rows, i) ? geometry.gap : 0);
         }
         if (used > room) {
@@ -54,7 +54,10 @@ void drawRow(GuiDraw& gui, GuiDraw::List* list, const MenuRow& row, int x, int y
     const u32 ink = buttonInk(selected, row.enabled);
     const int textY = y + (style.height - 8) / 2;
     if (row.value.empty()) {
-        gui.centredText(list, x + style.width / 2, textY, row.name, ink);
+        // Clipped as well, and clear of the dot on both sides, being centred.
+        const int margin = 10 + (row.versionMark != 0 ? kVersionDotSize + kDotGap : 0);
+        const int width = std::min(gui.textWidth(row.name), style.width - 2 * margin);
+        gui.clippedText(list, x + style.width / 2 - width / 2, textY, row.name, width, ink);
     } else {
         // **The value is right-aligned and the name is clipped to what is left of it.** A
         // pack's or a skin's name is a file name off a card, as long as FAT allows. What a
@@ -147,6 +150,17 @@ void moveRowCursor(const std::vector<MenuRow>& rows, const RowGeometry& geometry
         return;
     }
     *cursor = rows[usize(index)].id;
+    scrollToRow(rows, geometry, height, *cursor, scroll);
+}
+
+void scrollToRow(const std::vector<MenuRow>& rows, const RowGeometry& geometry, int height,
+                 int id, int* scroll)
+{
+    const int total = int(rows.size());
+    const int index = rowIndex(rows, id);
+    if (index < 0) {
+        return;
+    }
     RowWindow window = rowWindow(rows, geometry, height, *scroll);
     if (index < window.first) {
         *scroll = index;

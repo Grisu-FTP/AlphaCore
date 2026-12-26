@@ -27,10 +27,14 @@ struct MenuRow {
     int versionMark = 0;    // the dot of version_dot.hpp, 0 for none
 };
 
+// Kept clear under the last row where nothing else stands there.
+inline constexpr int kRowsFoot = 12;
+
 struct RowGeometry {
     int top = 0;
     int pitch = 0;
-    int gap = 0;  // between two groups
+    int gap = 0;           // between two groups
+    int foot = kRowsFoot;  // kept clear under the last row, more where text stands there
 };
 
 struct RowWindow {
@@ -51,6 +55,9 @@ int rowIndex(const std::vector<MenuRow>& rows, int id);
 // either end, as 3DAlpha's menus do.
 void moveRowCursor(const std::vector<MenuRow>& rows, const RowGeometry& geometry, int height,
                    int delta, int* cursor, int* scroll);
+// Scrolls the row with this id into sight, for a list that has just lost some of its room.
+void scrollToRow(const std::vector<MenuRow>& rows, const RowGeometry& geometry, int height,
+                 int id, int* scroll);
 
 struct RowStyle {
     int width = 0;

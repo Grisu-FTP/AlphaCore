@@ -496,6 +496,65 @@ TEST(letting_go_of_a_ladder_slides_rather_than_drops)
     CHECK(dropped < 8.0);
 }
 
+TEST(sneaking_on_a_ladder_holds_the_player_in_place)
+{
+    // Ours, as the console editions do it. Slide first, so there is a fall to stop.
+    LadderShaft shaft;
+    PlayerBody body;
+    body.setFeet(0.4, 72.0, 0.5);
+
+    entity::PlayerInput in;
+    in.yawDegrees = 270.0f;
+    for (int i = 0; i < 5; ++i) {
+        body.tick(shaft.scene.w(), in);
+    }
+    const double held = body.box.minY;
+    CHECK(held < 72.0);
+
+    in.sneak = true;
+    for (int i = 0; i < 40; ++i) {
+        body.tick(shaft.scene.w(), in);
+    }
+    CHECK_EQ(body.box.minY, held);
+
+    // Jump still climbs while sneaking.
+    in.jump = true;
+    for (int i = 0; i < 10; ++i) {
+        body.tick(shaft.scene.w(), in);
+    }
+    CHECK(body.box.minY > held + 0.5);
+
+    // And letting go of the sneak slides again.
+    in.jump = false;
+    in.sneak = false;
+    const double top = body.box.minY;
+    for (int i = 0; i < 20; ++i) {
+        body.tick(shaft.scene.w(), in);
+    }
+    CHECK(body.box.minY < top - 1.0);
+}
+
+TEST(sneaking_at_the_foot_of_a_ladder_stays_on_the_ground)
+{
+    LadderShaft shaft;
+    PlayerBody body;
+    body.setFeet(0.4, 64.0, 0.5);
+    body.onGround = true;
+
+    entity::PlayerInput in;
+    in.yawDegrees = 270.0f;
+    // One tick standing, for the downward push every standing player has.
+    body.motionY = -0.1;
+    body.tick(shaft.scene.w(), in);
+    CHECK(body.onGround);
+
+    in.sneak = true;
+    for (int i = 0; i < 10; ++i) {
+        body.tick(shaft.scene.w(), in);
+        CHECK(body.onGround);
+    }
+}
+
 TEST(a_ladder_holds_the_chest_as_well_as_the_feet)
 {
     // `EntityLiving`'s method reads the cell at `floor(boundingBox.minY)` **and the one above

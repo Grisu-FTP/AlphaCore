@@ -824,7 +824,10 @@ otherwise dead on a ladder and means "up" everywhere else in the game, so `Playe
 as a climb at `kLadderClimb` — the *same* 0.2 a tick the wall-press gives, so neither route is faster
 than the other. It is tested before `onGround`, so standing at the foot of a ladder climbs rather
 than jumps; a ladder whose bottom rung is a jump you have to land on first is one you fall off. This
-is an invented input, like Creative flight below, and it is the only one in the land branch.
+is an invented input, like Creative flight below.
+
+**Sneaking stops the slide**, as on the console editions, and is ours too: on a ladder and off the
+ground, a downward `motionY` becomes 0 after the clamp. Climbing by wall or by jump is untouched.
 
 **The ladder is drawn as one flat quad**, `0.05F` off the wall — `RenderBlocks`'s field writes four vertices and
 stops. Drawing its collision box instead put a face inside the wall it hangs on, which z-fought.
