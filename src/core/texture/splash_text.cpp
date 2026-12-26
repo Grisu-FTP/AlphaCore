@@ -1,5 +1,6 @@
 #include "core/texture/splash_text.hpp"
 
+#include "core/texture/pack_files.hpp"
 #include "core/texture/atlas_image.hpp"
 #include "core/util/java_random.hpp"
 
@@ -30,15 +31,14 @@ void parseSplashes(std::string_view text, std::vector<std::string>* out)
     }
 }
 
-void loadPackSplashes(io::FileSystem& fs, std::string_view packPath,
-                      std::vector<std::string>* out)
+void loadPackSplashes(PackFiles& pack, std::vector<std::string>* out)
 {
     out->clear();
-    if (packPath.empty()) {
+    if (pack.empty()) {
         return;
     }
     std::vector<u8> bytes;
-    if (readPackFile(fs, packPath, kSplashFile, &bytes) != PackError::Ok) {
+    if (pack.read(kSplashFile, &bytes) != PackError::Ok) {
         return;
     }
     parseSplashes(std::string_view(reinterpret_cast<const char*>(bytes.data()), bytes.size()),
@@ -59,6 +59,13 @@ float splashScale(i64 milliseconds, int textWidth)
     const float turn = float(milliseconds % 1000) / 1000.0f * 6.2831853f;
     const float pulse = 1.8f - std::fabs(std::sin(turn) * 0.1f);
     return pulse * 100.0f / float(textWidth + 32);
+}
+
+void loadPackSplashes(io::FileSystem& fs, std::string_view packPath,
+                      std::vector<std::string>* out)
+{
+    PackFiles pack(fs, packPath);
+    loadPackSplashes(pack, out);
 }
 
 }  // namespace mc::texture

@@ -28,14 +28,27 @@
 // them as 1/4096 units. The alpha rides in the vertex's last byte.
 
 #include "core/mesh/vertex.hpp"
+#include "core/texture/snow_image.hpp"
 #include "core/tick/tick_world.hpp"
+#include "core/util/frustum.hpp"
 #include "core/util/types.hpp"
+
+#include <vector>
 
 namespace mc::render {
 
 inline constexpr int kSnowRadius = 10;                   // fancy graphics
+inline constexpr int kSnowRadiusFast = 5;                // the original's other mode
 inline constexpr int kSnowMaxColumns = (kSnowRadius * 2 + 1) * (kSnowRadius * 2 + 1);
 inline constexpr int kSnowMaxVertices = kSnowMaxColumns * 8;
+// How near a column has to be, in blocks from the eye to its middle, to be drawn
+// flake by flake. Within three blocks a column is a third of all the snow's fill
+// and shows few flakes, because so little of it is on the screen; at five there
+// are four times as many flakes for half as much fill again.
+inline constexpr float kSnowFlakeDistance = 3.0f;
+// Room for them, past `kSnowMaxVertices`. A column that does not fit is drawn as
+// its sheets.
+inline constexpr int kSnowFlakeVertices = 6144 * 4;
 inline constexpr float kSnowUvUnitsPerTexture = 4096.0f;
 
 struct SnowView {
@@ -48,6 +61,28 @@ struct SnowView {
     double originX = 0.0, originY = 0.0, originZ = 0.0;
     int ticks = 0;       // `EntityRenderer.j`, one per game tick
     float partial = 0.0f;
+
+    // `kSnowRadius` or `kSnowRadiusFast`; never more than the first, which the
+    // vertex buffers are sized for.
+    int radius = kSnowRadius;
+
+    // **What cannot reach the screen, left out.** Neither changes a pixel.
+    //
+    // The renderer's alpha test reference, for a test that keeps what is
+    // *greater*: the texture can only lower a column's alpha, so a column at or
+    // under it is fragments that are all shaded and all thrown away. At 25 that
+    // is every column past 0.93 of the radius, a fifth of all the snow's fill.
+    // -1 keeps them all.
+    int alphaRef = -1;
+    // The frame's cull frustum, and the chunk its planes are measured from.
+    const Frustum* frustum = nullptr;
+    i32 frustumChunkX = 0;
+    i32 frustumChunkZ = 0;
+
+    // The sheet's flakes, to draw the near columns with; see kSnowFlakeDistance.
+    // Null or empty draws every column as sheets. The buffer then has to hold
+    // `kSnowMaxVertices + kSnowFlakeVertices`.
+    const std::vector<texture::SnowFlake>* flakes = nullptr;
 };
 
 // Appends quads (four vertices each) to `out`; returns the vertex count. Writes

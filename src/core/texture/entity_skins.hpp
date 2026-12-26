@@ -86,6 +86,8 @@
 
 namespace mc::texture {
 
+class PackFiles;  // pack_files.hpp
+
 // The sheet, and the page every model's UVs are relative to.
 //
 // **256 x 256 since the monsters landed**, up from 256 x 128. Four rows of four
@@ -195,6 +197,7 @@ const char* skinFileName(EntitySkin skin);
 // nothing to check. A boat with no texture would be a black boat; a boat with a
 // stand-in is a boat.
 void buildEntitySkins(io::FileSystem& fs, std::string_view packPath, std::vector<u8>* out);
+void buildEntitySkins(PackFiles& pack, std::vector<u8>* out);
 
 // **Replaces the player's page with a skin from somewhere else**, on an
 // already-built sheet.
@@ -229,6 +232,7 @@ bool decodePlayerSkinPage(io::FileSystem& fs, std::string_view path, bool fromPa
 // and every painting's rectangle is compiled from that table. A pack whose
 // kz.png is not 256 x 256 is rescaled to it rather than refused.
 void buildArtSheet(io::FileSystem& fs, std::string_view packPath, std::vector<u8>* out);
+void buildArtSheet(PackFiles& pack, std::vector<u8>* out);
 
 // **The armour sheet**: the ten `armor/<material>_<layer>.png` files `RenderPlayer`
 // (RenderPlayer) binds for a worn piece, laid out as 64 x 32 pages four to a
@@ -247,6 +251,7 @@ inline constexpr usize kArmourSheetBytes = usize(kArmourSheetEdge) * kArmourShee
 bool armourPageOrigin(int material, int layer, int* x, int* y);
 
 void buildArmourSheet(io::FileSystem& fs, std::string_view packPath, std::vector<u8>* out);
+void buildArmourSheet(PackFiles& pack, std::vector<u8>* out);
 
 // The stand-ins, exposed for the same reason `buildDevArt` is: they are what
 // Dev Art draws with, and the host suite checks them.

@@ -49,6 +49,7 @@ struct PackArt {
 // An empty `path` is Dev Art. `atlas` is the pack's, for the menus' background.
 void loadPackArt(io::FileSystem& fs, std::string_view path, const AtlasImage& atlas,
                  const PackWants& wants, PackArt* out);
+void loadPackArt(PackFiles& pack, const AtlasImage& atlas, const PackWants& wants, PackArt* out);
 
 struct PackSheets {
     // Why the pack was not used, and then all of this is Dev Art. Ok for Dev Art itself.

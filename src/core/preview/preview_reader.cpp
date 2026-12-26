@@ -262,6 +262,10 @@ void PreviewReader::runWorldJob(const PreviewJob& job)
         anyRead = anyRead || grid->tileRead(t % kDioramaTiles, t / kDioramaTiles);
     }
     for (int t = 0; anyRead && t < kPanoramaTiles; ++t) {
+        // A world is opened from this screen, and opening it joins this worker.
+        if (!stillWanted(&pass)) {
+            return;
+        }
         postTile(pass, t);
     }
 
@@ -352,6 +356,9 @@ void PreviewReader::runRemoteJob(Pass& pass)
 // more against it.
 void PreviewReader::finishWorld(Pass& pass)
 {
+    if (!stillWanted(&pass)) {
+        return;
+    }
     openDioramaAir(pass.grid, DioramaOpen::Full);
     for (int t = 0; t < kPanoramaTiles; ++t) {
         if (!stillWanted(&pass)) {

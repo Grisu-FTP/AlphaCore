@@ -2,6 +2,7 @@
 
 #include "core/texture/water_overlay_image.hpp"
 
+#include "core/texture/pack_files.hpp"
 #include "core/texture/atlas_image.hpp"
 #include "core/texture/png.hpp"
 
@@ -61,15 +62,15 @@ void buildDevArtWaterOverlay(std::vector<u8>* out)
     repeatTile(tile, out);
 }
 
-void buildWaterOverlay(io::FileSystem& fs, std::string_view packPath, std::vector<u8>* out)
+void buildWaterOverlay(PackFiles& pack, std::vector<u8>* out)
 {
     buildDevArtWaterOverlay(out);
-    if (packPath.empty()) {
+    if (pack.empty()) {
         return;
     }
 
     std::vector<u8> png;
-    if (readPackFile(fs, packPath, kWaterOverlayFile, &png) != PackError::Ok) {
+    if (pack.read(kWaterOverlayFile, &png) != PackError::Ok) {
         return;
     }
     Image image;
@@ -85,6 +86,13 @@ void buildWaterOverlay(io::FileSystem& fs, std::string_view packPath, std::vecto
     std::vector<u8> tile;
     scaleSquare(image, kWaterOverlayTileEdge, &tile);
     repeatTile(tile.data(), out);
+}
+
+void buildWaterOverlay(io::FileSystem& fs, std::string_view packPath,
+                       std::vector<u8>* out)
+{
+    PackFiles pack(fs, packPath);
+    buildWaterOverlay(pack, out);
 }
 
 }  // namespace mc::texture

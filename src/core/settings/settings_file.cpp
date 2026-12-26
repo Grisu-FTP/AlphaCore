@@ -156,13 +156,14 @@ bool loadSettings(io::FileSystem& fs, const char* path, GameSettings* out)
             continue;
         }
         if (key == "view_bobbing" || key == "entity_shadows" || key == "clouds"
-            || key == "vignette") {
+            || key == "vignette" || key == "fancy_snow") {
             int on = 0;
             if (parseInt(value, &on)) {
                 bool& flag = key == "view_bobbing"     ? out->viewBobbing
                              : key == "entity_shadows" ? out->entityShadows
-                                                       : key == "clouds"         ? out->clouds
-                                                       : out->vignette;
+                             : key == "clouds"         ? out->clouds
+                             : key == "vignette"       ? out->vignette
+                                                       : out->fancySnow;
                 flag = on != 0;
             }
             continue;
@@ -193,6 +194,13 @@ bool loadSettings(io::FileSystem& fs, const char* path, GameSettings* out)
             int percent = 0;
             if (parseInt(value, &percent)) {
                 out->lookSensitivity = percent;
+            }
+            continue;
+        }
+        if (key == "stick_deadzone") {
+            int percent = 0;
+            if (parseInt(value, &percent)) {
+                out->stickDeadzone = percent;
             }
             continue;
         }
@@ -275,6 +283,8 @@ bool saveSettings(io::FileSystem& fs, const char* path, const GameSettings& sett
 
     std::snprintf(line, sizeof(line), "look_sensitivity=%d\n", settings.lookSensitivity);
     text += line;
+    std::snprintf(line, sizeof(line), "stick_deadzone=%d\n", settings.stickDeadzone);
+    text += line;
     std::snprintf(line, sizeof(line), "invert_look=%d\n", settings.invertLook ? 1 : 0);
     text += line;
     std::snprintf(line, sizeof(line), "swap_sticks=%d\n", settings.swapSticks ? 1 : 0);
@@ -308,6 +318,8 @@ bool saveSettings(io::FileSystem& fs, const char* path, const GameSettings& sett
     std::snprintf(line, sizeof(line), "clouds=%d\n", settings.clouds ? 1 : 0);
     text += line;
     std::snprintf(line, sizeof(line), "vignette=%d\n", settings.vignette ? 1 : 0);
+    text += line;
+    std::snprintf(line, sizeof(line), "fancy_snow=%d\n", settings.fancySnow ? 1 : 0);
     text += line;
 
     text += "controls=";

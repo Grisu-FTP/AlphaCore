@@ -89,6 +89,11 @@ struct GameSettings {
     // curve and for why 100% is exactly unity.
     int lookSensitivity = -1;
 
+    // The look stick's deadzone, as a percentage of full deflection. -1 is "not
+    // chosen yet" and becomes `kDefaultStickDeadzone`; see
+    // core/settings/stick_deadzone.hpp. 3DAlpha's C-stick row is what sets it.
+    int stickDeadzone = -1;
+
     // a1.1.2's "Invert mouse" (`invertYMouse`): pushing up looks down. Off is
     // both the original's default and what a file without the key means, so a
     // file written before the row existed reads exactly as it played.
@@ -188,6 +193,8 @@ struct GameSettings {
     bool clouds = true;
     // `GuiIngame`'s vignette, which the jar draws only on fancy graphics.
     bool vignette = true;
+    // Falling snow out to ten blocks, or to the five of the jar's fast graphics.
+    bool fancySnow = true;
 
     // **Which stick walks and which one turns** -- see
     // core/settings/control_scheme.hpp for the three pairings and why there

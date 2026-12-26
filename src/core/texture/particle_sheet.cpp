@@ -2,6 +2,7 @@
 
 #include "core/texture/particle_sheet.hpp"
 
+#include "core/texture/pack_files.hpp"
 #include "core/entity/particle.hpp"
 #include "core/texture/png.hpp"
 
@@ -87,16 +88,15 @@ void buildDevArtParticles(std::vector<u8>* out)
     }
 }
 
-void buildParticleSheet(io::FileSystem& fs, std::string_view packPath,
-                        std::vector<u8>* out)
+void buildParticleSheet(PackFiles& pack, std::vector<u8>* out)
 {
     buildDevArtParticles(out);
-    if (packPath.empty()) {
+    if (pack.empty()) {
         return;
     }
 
     std::vector<u8> png;
-    if (readPackFile(fs, packPath, kParticleFile, &png) != PackError::Ok) {
+    if (pack.read(kParticleFile, &png) != PackError::Ok) {
         return;
     }
 
@@ -112,6 +112,13 @@ void buildParticleSheet(io::FileSystem& fs, std::string_view packPath,
     }
 
     scaleSquare(image, kParticleSheetEdge, out);
+}
+
+void buildParticleSheet(io::FileSystem& fs, std::string_view packPath,
+                        std::vector<u8>* out)
+{
+    PackFiles pack(fs, packPath);
+    buildParticleSheet(pack, out);
 }
 
 }  // namespace mc::texture

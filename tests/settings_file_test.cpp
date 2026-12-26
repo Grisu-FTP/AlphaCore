@@ -59,6 +59,7 @@ TEST(settings_round_trip)
     written.texturePack = "minecraft-a1.1.2_01-client.zip";
     written.skin = "file:Steve.png";
     written.lookSensitivity = 135;
+    written.stickDeadzone = 25;
     written.controlScheme = ControlScheme::Old3DSAlt;
     CHECK(settings::saveSettings(fs, path.c_str(), written));
 
@@ -67,6 +68,7 @@ TEST(settings_round_trip)
     CHECK_EQ(read.renderDistance, 10);
     CHECK_EQ(read.gamepadDistance, 4);
     CHECK_EQ(read.lookSensitivity, 135);
+    CHECK_EQ(read.stickDeadzone, 25);
     // The Controls row is a word in the file rather than a number, so the round
     // trip is through `controlSchemeToken` -- and a file that was written by
     // this build has been asked, which is what the flag says.
@@ -116,6 +118,7 @@ TEST(a_settings_file_from_before_the_sensitivity_row_says_so_rather_than_reading
     CHECK_EQ(read.renderDistance, 8);
     // Not 0, which is a real setting on this row -- it is `*yawn*`.
     CHECK_EQ(read.lookSensitivity, -1);
+    CHECK_EQ(read.stickDeadzone, -1);
 }
 
 // The same question for the Controls row, which cannot answer it with a
@@ -560,13 +563,15 @@ TEST(graphics_toggles_default_on_and_round_trip)
     const std::string path = dir.at("settings.ini");
 
     GameSettings fresh;
-    CHECK(fresh.viewBobbing && fresh.entityShadows && fresh.clouds && fresh.vignette);
+    CHECK(fresh.viewBobbing && fresh.entityShadows && fresh.clouds && fresh.vignette
+          && fresh.fancySnow);
 
     GameSettings off;
     off.viewBobbing = false;
     off.entityShadows = false;
     off.clouds = false;
     off.vignette = false;
+    off.fancySnow = false;
     CHECK(settings::saveSettings(fs, path.c_str(), off));
 
     GameSettings back;
@@ -575,4 +580,5 @@ TEST(graphics_toggles_default_on_and_round_trip)
     CHECK(!back.entityShadows);
     CHECK(!back.clouds);
     CHECK(!back.vignette);
+    CHECK(!back.fancySnow);
 }

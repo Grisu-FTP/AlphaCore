@@ -134,15 +134,19 @@ void FluidTexture::tickLava()
     // reads it, so a cell's blur sees this tick's value wherever the wrap
     // brings it back round to a column already visited -- which is a quarter of
     // the reads and is the original's behaviour, not a bug being copied.
+    //
+    // The swirl is a function of one axis, so its sixteen values are worked out
+    // once and not once a cell.
+    int swirl[kFluidEdge];
+    for (int i = 0; i < kFluidEdge; ++i) {
+        swirl[i] = javaToInt(MathHelper::sin(float(i) * kLavaPi * 2.0f / float(kFluidEdge))
+                             * kLavaSwirl);
+    }
     for (int x = 0; x < kFluidEdge; ++x) {
         for (int y = 0; y < kFluidEdge; ++y) {
             float sum = 0.0f;
-            const int offsetX = javaToInt(MathHelper::sin(float(y) * kLavaPi * 2.0f
-                                                          / float(kFluidEdge))
-                                          * kLavaSwirl);
-            const int offsetY = javaToInt(MathHelper::sin(float(x) * kLavaPi * 2.0f
-                                                          / float(kFluidEdge))
-                                          * kLavaSwirl);
+            const int offsetX = swirl[y];
+            const int offsetY = swirl[x];
             for (int nx = x - 1; nx <= x + 1; ++nx) {
                 for (int ny = y - 1; ny <= y + 1; ++ny) {
                     sum += heat_[at(nx + offsetX, ny + offsetY)];

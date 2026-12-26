@@ -555,8 +555,13 @@ SlotClick ContainerSession::quickMove(tick::TickWorld* world, Inventory& invento
 
     if (where.result) {
         // a method of another original class once per craft, and only for a result the player has room
-        // for in full.
-        for (int n = 0; n < kMaxQuickCrafts && !grid_.result.empty(); ++n) {
+        // for in full. It stops when the grid starts making something else: three
+        // stone left over after the sticks run out are slabs, not pickaxes.
+        const i16 madeId = grid_.result.id;
+        const i16 madeDamage = grid_.result.damage;
+        for (int n = 0; n < kMaxQuickCrafts && grid_.result.id == madeId
+                        && grid_.result.damage == madeDamage && !grid_.result.empty();
+             ++n) {
             if (roomFor(inventory, grid_.result, own, end) < int(grid_.result.count)) {
                 break;
             }

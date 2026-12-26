@@ -951,6 +951,17 @@ TEST(aBackgroundPreloadFinishesThroughThePump)
     CHECK_EQ(engine.loadedSamples(), usize(0));
     CHECK_EQ(backend.samples.size(), usize(0));
 
+    // **The folder walked on the worker too**, which is what the 3DS's boot does:
+    // a fresh engine knows nothing until the pump, and everything after it.
+    SoundEngine second(fs, backend, 1);
+    CHECK(second.startPreload(&preloadTwoKeys, dir.path));
+    CHECK_EQ(second.resources().total(), usize(0));
+    while (second.preloading()) {
+        second.pumpPreload();
+        std::this_thread::yield();
+    }
+    CHECK_EQ(second.resources().total(), usize(2));
+
     // And it can be stopped mid-way, which is what the destructor does.
     CHECK(engine.startPreload(&preloadTwoKeys));
     engine.stopPreload();

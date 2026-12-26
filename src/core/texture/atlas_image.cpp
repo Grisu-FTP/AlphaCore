@@ -3,6 +3,7 @@
 #include "core/texture/dev_art.hpp"
 #include "core/texture/entity_skins.hpp"
 #include "core/texture/icon_sheet.hpp"
+#include "core/texture/pack_files.hpp"
 #include "core/texture/texture_fx.hpp"
 #include "core/texture/zip_archive.hpp"
 
@@ -19,16 +20,6 @@ constexpr char kTerrainName[] = "terrain.png";
 // stores, and the loose-directory reader joins with the same separator.
 constexpr char kItemsName[] = "gui/items.png";
 constexpr char kIconsName[] = "gui/icons.png";
-
-std::string join(std::string_view dir, std::string_view name)
-{
-    std::string path(dir);
-    if (!path.empty() && path.back() != '/') {
-        path += '/';
-    }
-    path.append(name);
-    return path;
-}
 
 // Area-average, premultiplied. See the note in the header: averaging straight
 // RGB across texels whose alpha is zero drags every cutout edge toward whatever
@@ -211,44 +202,8 @@ void scaleToAtlas(const Image& source, std::vector<u8>* out)
 PackError readPackFile(io::FileSystem& fs, std::string_view packPath, std::string_view name,
                        std::vector<u8>* out)
 {
-    out->clear();
-
-    const std::string path(packPath);
-    if (path.empty()) {
-        return PackError::NotFound;
-    }
-
-    // A directory pack: the tree lying loose, which is what a card looks like
-    // after somebody unzipped a pack on a PC.
-    if (fs.isDirectory(path.c_str())) {
-        const std::string file = join(path, name);
-        if (!fs.readFile(file.c_str(), out, kMaxPackBytes)) {
-            return fs.exists(file.c_str()) ? PackError::ReadFailed : PackError::NotFound;
-        }
-        return PackError::Ok;
-    }
-
-    if (!fs.exists(path.c_str())) {
-        return PackError::NotFound;
-    }
-
-    std::vector<u8> archive;
-    if (!fs.readFile(path.c_str(), &archive, kMaxPackBytes)) {
-        return PackError::ReadFailed;
-    }
-
-    ZipArchive zip;
-    if (zip.open(archive) != ZipError::Ok) {
-        return PackError::NotAPack;
-    }
-    const ZipEntry* entry = zip.find(name);
-    if (entry == nullptr) {
-        return PackError::NotFound;
-    }
-    if (zip.read(*entry, out) != ZipError::Ok) {
-        return PackError::ReadFailed;
-    }
-    return PackError::Ok;
+    PackFiles pack(fs, packPath);
+    return pack.read(name, out);
 }
 
 namespace {
@@ -292,21 +247,20 @@ void iconsToSheet(const std::vector<u8>& png, AtlasImage* out)
 
 // terrain.png into the block atlas, generated tiles and all -- the half of a
 // pack that `buildTerrainAtlas` hands out on its own.
-PackError buildTerrainInner(io::FileSystem& fs, std::string_view packPath, AtlasImage* out)
+PackError buildTerrainInner(PackFiles& pack, AtlasImage* out)
 {
-    if (packPath.empty()) {
+    if (pack.empty()) {
         buildDevArt(&out->rgba);
         return PackError::Ok;
     }
 
     std::vector<u8> png;
-    const PackError read = readPackFile(fs, packPath, kTerrainName, &png);
+    const PackError read = pack.read(kTerrainName, &png);
     if (read == PackError::NotFound) {
         // A pack that opened and has no terrain.png in it, as against a path
         // with nothing at it -- which readPackFile reports the same way and
         // which the pack list has already ruled out by the time it gets here.
-        return fs.exists(std::string(packPath).c_str()) ? PackError::NoTerrain
-                                                        : PackError::NotFound;
+        return pack.exists() ? PackError::NoTerrain : PackError::NotFound;
     }
     if (read != PackError::Ok) {
         return read;
@@ -327,18 +281,18 @@ PackError buildTerrainInner(io::FileSystem& fs, std::string_view packPath, Atlas
     return PackError::Ok;
 }
 
-PackError buildAtlasInner(io::FileSystem& fs, std::string_view packPath, AtlasImage* out)
+PackError buildAtlasInner(PackFiles& pack, AtlasImage* out)
 {
     // **Always built, for every pack and for Dev Art.** Unlike the two planes
     // above, these two are never absent: `buildEntitySkins` lays the generated
     // stand-ins down first and paints whatever the pack carries over them, so
     // a pack with no `item/boat.png` gets a boat with a placeholder skin rather
     // than a boat with no skin. See core/texture/entity_skins.hpp.
-    buildEntitySkins(fs, packPath, &out->entityRgba);
-    buildArtSheet(fs, packPath, &out->artRgba);
-    buildArmourSheet(fs, packPath, &out->armourRgba);
+    buildEntitySkins(pack, &out->entityRgba);
+    buildArtSheet(pack, &out->artRgba);
+    buildArmourSheet(pack, &out->armourRgba);
 
-    const PackError terrain = buildTerrainInner(fs, packPath, out);
+    const PackError terrain = buildTerrainInner(pack, out);
     if (terrain != PackError::Ok) {
         return terrain;
     }
@@ -346,20 +300,17 @@ PackError buildAtlasInner(io::FileSystem& fs, std::string_view packPath, AtlasIm
     // sheets' do: whatever the pack carries is painted over it, and whatever it
     // does not stays generated.
     buildIconStandIn(&out->iconsRgba);
-    if (packPath.empty()) {
+    if (pack.empty()) {
         buildDevArtItems(&out->itemsRgba);
         return PackError::Ok;
     }
 
-    // A second card read, and the same trade readPackFile already makes: the
-    // pack is opened once more rather than held open across two files the
-    // player waits on once.
     std::vector<u8> itemsPng;
-    if (readPackFile(fs, packPath, kItemsName, &itemsPng) == PackError::Ok) {
+    if (pack.read(kItemsName, &itemsPng) == PackError::Ok) {
         itemsToAtlas(itemsPng, out);
     }
     std::vector<u8> iconsPng;
-    if (readPackFile(fs, packPath, kIconsName, &iconsPng) == PackError::Ok) {
+    if (pack.read(kIconsName, &iconsPng) == PackError::Ok) {
         iconsToSheet(iconsPng, out);
     }
     return PackError::Ok;
@@ -367,7 +318,7 @@ PackError buildAtlasInner(io::FileSystem& fs, std::string_view packPath, AtlasIm
 
 }  // namespace
 
-PackError buildAtlas(io::FileSystem& fs, std::string_view packPath, AtlasImage* out)
+PackError buildAtlas(PackFiles& pack, AtlasImage* out)
 {
     out->rgba.clear();
     out->itemsRgba.clear();
@@ -376,7 +327,7 @@ PackError buildAtlas(io::FileSystem& fs, std::string_view packPath, AtlasImage* 
     out->armourRgba.clear();
     out->iconsRgba.clear();
     out->sourceEdge = 0;
-    return buildAtlasInner(fs, packPath, out);
+    return buildAtlasInner(pack, out);
 }
 
 PackError buildTerrainAtlas(io::FileSystem& fs, std::string_view packPath, AtlasImage* out)
@@ -388,7 +339,15 @@ PackError buildTerrainAtlas(io::FileSystem& fs, std::string_view packPath, Atlas
     out->armourRgba.clear();
     out->iconsRgba.clear();
     out->sourceEdge = 0;
-    return buildTerrainInner(fs, packPath, out);
+    PackFiles pack(fs, packPath);
+    return buildTerrainInner(pack, out);
+}
+
+PackError buildAtlas(io::FileSystem& fs, std::string_view packPath,
+                     AtlasImage* out)
+{
+    PackFiles pack(fs, packPath);
+    return buildAtlas(pack, out);
 }
 
 }  // namespace mc::texture

@@ -154,6 +154,11 @@ public:
     // whose mixer runs at that role's priority on a shared core passes one
     // under it, so a second of decoding cannot starve the music.
     bool startPreload(usize (*list)(SoundEngine&), WorkerRole role = WorkerRole::Audio);
+    // The same with `loadResources(root)` done first, on the worker: the walk is
+    // several card operations per folder, and a menu can be up while it runs.
+    // `resources()` is filled by the first `pumpPreload` after it.
+    bool startPreload(usize (*list)(SoundEngine&), std::string_view root,
+                      WorkerRole role = WorkerRole::Audio);
 
     // Main thread, once a frame -- `update` does it in game; the menu calls it
     // itself. Commits what is waiting and joins the worker once it is done.

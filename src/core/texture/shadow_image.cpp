@@ -2,6 +2,7 @@
 
 #include "core/texture/shadow_image.hpp"
 
+#include "core/texture/pack_files.hpp"
 #include "core/texture/atlas_image.hpp"
 #include "core/texture/png.hpp"
 
@@ -23,14 +24,14 @@ void buildDevArtShadow(std::vector<u8>* out)
     }
 }
 
-void buildShadowSheet(io::FileSystem& fs, std::string_view packPath, std::vector<u8>* out)
+void buildShadowSheet(PackFiles& pack, std::vector<u8>* out)
 {
     buildDevArtShadow(out);
-    if (packPath.empty()) {
+    if (pack.empty()) {
         return;
     }
     std::vector<u8> png;
-    if (readPackFile(fs, packPath, kShadowFile, &png) != PackError::Ok) {
+    if (pack.read(kShadowFile, &png) != PackError::Ok) {
         return;
     }
     Image image;
@@ -43,6 +44,13 @@ void buildShadowSheet(io::FileSystem& fs, std::string_view packPath, std::vector
     if (scaled.size() == kShadowSheetBytes) {
         *out = scaled;
     }
+}
+
+void buildShadowSheet(io::FileSystem& fs, std::string_view packPath,
+                      std::vector<u8>* out)
+{
+    PackFiles pack(fs, packPath);
+    buildShadowSheet(pack, out);
 }
 
 }  // namespace mc::texture

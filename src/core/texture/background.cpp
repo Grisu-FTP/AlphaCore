@@ -1,5 +1,6 @@
 #include "core/texture/background.hpp"
 
+#include "core/texture/pack_files.hpp"
 #include "core/block/registry.hpp"
 #include "core/texture/png.hpp"
 
@@ -55,15 +56,14 @@ void darken(std::vector<u8>* rgba)
 
 }  // namespace
 
-PackError buildBackground(io::FileSystem& fs, std::string_view packPath,
-                          const AtlasImage& atlas, std::vector<u8>* out)
+PackError buildBackground(PackFiles& pack, const AtlasImage& atlas, std::vector<u8>* out)
 {
     out->clear();
 
     Image source;
 
     std::vector<u8> png;
-    if (readPackFile(fs, packPath, kDirtName, &png) == PackError::Ok) {
+    if (pack.read(kDirtName, &png) == PackError::Ok) {
         // A dirt.png that will not decode, is not square, or is enormous is not
         // worth refusing the whole menu over -- the atlas below draws the same
         // block. The pack screen has already said whether the pack is sound.
@@ -81,6 +81,13 @@ PackError buildBackground(io::FileSystem& fs, std::string_view packPath,
     scaleSquare(source, kBackgroundEdge, out);
     darken(out);
     return PackError::Ok;
+}
+
+PackError buildBackground(io::FileSystem& fs, std::string_view packPath,
+                          const AtlasImage& atlas, std::vector<u8>* out)
+{
+    PackFiles pack(fs, packPath);
+    return buildBackground(pack, atlas, out);
 }
 
 }  // namespace mc::texture

@@ -8,9 +8,12 @@
 #include "core/texture/atlas_image.hpp"
 #include "core/texture/dev_art.hpp"
 #include "core/texture/fluid_fx.hpp"
+#include "core/texture/pack_files.hpp"
 #include "core/texture/pack_list.hpp"
 #include "core/texture/pack_sheets.hpp"
 #include "core/texture/vignette_image.hpp"
+
+#include "core/util/memory.hpp"
 
 #include "version_slots.hpp"
 
@@ -68,6 +71,17 @@ std::vector<u8> packWithTerrain(int edge)
     zip.add("terrain.png", makeTerrainPng(edge), /*deflate=*/true, /*dataDescriptor=*/true);
     return zip.finish();
 }
+
+// A real file system that counts how often a whole file is read.
+struct CountingFileSystem : io::PosixFileSystem {
+    int reads = 0;
+
+    bool readFile(const char* path, std::vector<u8>* out, usize maxSize) override
+    {
+        ++reads;
+        return io::PosixFileSystem::readFile(path, out, maxSize);
+    }
+};
 
 // The colour makeTerrainPng puts in tile (tx, ty), which any correct scaling
 // reproduces exactly because it is flat within the tile.
@@ -636,4 +650,59 @@ TEST(a_packs_own_sheets_are_used_and_the_rest_stand_in)
     CHECK_EQ(pack.art.vignette.size(), usize(64) * 64 * 4);
     texture::loadPack(fs, "", wants, &pack);
     CHECK(pack.art.vignette.empty());
+}
+
+// The archive comes off the card once for all of a pack's files. It used to be
+// once per file, and that was most of the 3DS's boot. See pack_files.hpp.
+TEST(a_pack_archive_is_read_once_for_all_its_files)
+{
+    TempDir dir;
+    CountingFileSystem fs;
+    const std::string path = dir.at("pack.zip");
+    writeFile(fs, path, packWithTerrain(256));
+
+    texture::PackFiles pack(fs, path);
+    CHECK_EQ(fs.reads, 0);  // nothing until something is asked for
+    AtlasImage atlas;
+    CHECK_EQ(int(texture::buildAtlas(pack, &atlas)), int(PackError::Ok));
+    texture::PackArt art;
+    texture::loadPackArt(pack, atlas, texture::PackWants{}, &art);
+    CHECK_EQ(fs.reads, 1);
+
+    // And the same pixels as a caller that has only the path.
+    AtlasImage byPath;
+    CHECK_EQ(int(texture::buildAtlas(fs, path, &byPath)), int(PackError::Ok));
+    CHECK(atlas.rgba == byPath.rgba);
+    CHECK(atlas.entityRgba == byPath.entityRgba);
+}
+
+// A big archive is not held while the heap is short: decoding needs the room.
+TEST(a_big_pack_archive_is_given_back_when_the_heap_is_short)
+{
+    TempDir dir;
+    CountingFileSystem fs;
+    const std::string path = dir.at("pack.zip");
+    TestZip zip;
+    zip.add("terrain.png", makeTerrainPng(256), true, true);
+    zip.add("big.bin", std::vector<u8>(usize(2) << 20, 7), false, false);
+    writeFile(fs, path, zip.finish());
+
+    std::vector<u8> bytes;
+    mc::setHeapFreeQuery([]() -> usize { return usize(4) << 20; });
+    {
+        texture::PackFiles pack(fs, path);
+        CHECK_EQ(int(pack.read("terrain.png", &bytes)), int(PackError::Ok));
+        CHECK_EQ(int(pack.read("terrain.png", &bytes)), int(PackError::Ok));
+        CHECK_EQ(int(pack.read("absent.png", &bytes)), int(PackError::NotFound));
+    }
+    CHECK_EQ(fs.reads, 3);
+    mc::setHeapFreeQuery([]() -> usize { return usize(30) << 20; });
+    {
+        texture::PackFiles pack(fs, path);
+        CHECK_EQ(int(pack.read("terrain.png", &bytes)), int(PackError::Ok));
+        CHECK_EQ(int(pack.read("big.bin", &bytes)), int(PackError::Ok));
+        CHECK_EQ(bytes.size(), usize(2) << 20);
+    }
+    CHECK_EQ(fs.reads, 4);
+    mc::setHeapFreeQuery(nullptr);
 }

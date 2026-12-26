@@ -497,6 +497,10 @@ public:
     // only when the answer changes, which takes a pack with holes in its snow.
     void setSnowHidesFloor(bool on, ChunkRenderer& renderer);
 
+    // Snow layers as cube quads, for a renderer whose cube programs draw them;
+    // see MeshBuilder::setSnowLayersInCubes.
+    void setSnowLayersInCubes(bool on, ChunkRenderer& renderer);
+
     bool greedy() const { return builder_.greedy(); }
 
     bool isOpen() const { return open_; }

@@ -209,6 +209,52 @@ constexpr u8 seamOf(int face, bool merged, int corner)
     return u8(face + kFaceCount * (merged ? 1 + corner : 0));
 }
 
+// ---------------------------------------------------------------------------
+// The snow layer, drawn by the cube pass
+// ---------------------------------------------------------------------------
+//
+// A snow layer is a box an eighth of a block high, which a byte per axis cannot
+// say, so it used to be detail geometry: 64 bytes a face, never merged, and a
+// second draw for every section with snow on it. In a snow-covered world that is
+// every section of the surface. But it is only ever *one* height, so the height
+// can live in the shader's tables and the vertex only has to name it.
+//
+// **A cube quad's `face` is therefore a kind**: 0..5 are the faces, 6 is the
+// layer's top and 7..10 are its sides, in face order from kFaceNegZ. Its bottom
+// is an ordinary bottom face. A mesh holds the extra kinds only when
+// MeshBuilder::setSnowLayersInCubes is on, which takes a renderer whose cube
+// programs know them.
+inline constexpr float kSnowLayerHeight = 0.125f;
+inline constexpr int kLayerTopKind = kFaceCount;
+inline constexpr int kLayerSideKind = kFaceCount + 1;  // plus face - kFaceNegZ
+inline constexpr int kCubeKindCount = kLayerSideKind + 4;
+
+constexpr int layerKindOf(int face)
+{
+    return face == kFacePosY ? kLayerTopKind : kLayerSideKind + face - kFaceNegZ;
+}
+
+constexpr int faceOfKind(int kind)
+{
+    return kind < kFaceCount       ? kind
+           : kind == kLayerTopKind ? int(kFacePosY)
+                                   : kind - kLayerSideKind + int(kFaceNegZ);
+}
+
+// The same kinds in the 12-byte vertex's seam byte, after the thirty above: the
+// top with its five codes, then a side's four corners. **A side always names its
+// corner**, because which of its corners are the raised ones is what the shader
+// has to know.
+inline constexpr int kLayerTopSeam = kSeamTableSize;
+inline constexpr int kLayerSideSeam = kLayerTopSeam + kSeamCodes;
+inline constexpr int kCubeSeamCount = kLayerSideSeam + 4 * 4;
+
+constexpr u8 layerSeamOf(int face, bool merged, int corner)
+{
+    return face == kFacePosY ? u8(kLayerTopSeam + (merged ? 1 + corner : 0))
+                             : u8(kLayerSideSeam + (face - kFaceNegZ) * 4 + corner);
+}
+
 struct WorldVertex {
     i16 u, v;    // atlas coordinates, 1/16384 units
     u8 x, y, z;  // position inside a 16^3 section, 0..16
@@ -230,7 +276,9 @@ static_assert(sizeof(WorldVertex) == 12, "the vertex format is load-bearing; see
 
 constexpr int faceOf(const WorldVertex& v)
 {
-    return v.seam % kFaceCount;
+    return v.seam < kLayerTopSeam    ? v.seam % kFaceCount
+           : v.seam < kLayerSideSeam ? int(kFacePosY)
+                                     : (v.seam - kLayerSideSeam) / 4 + int(kFaceNegZ);
 }
 
 // ---------------------------------------------------------------------------
@@ -267,7 +315,7 @@ struct QuadVertex {
     // cell). For a merged quad, the cell at i = j = 0 of the run, so the rest
     // of it lies along +e1 and +e2 -- see MeshBuilder::addQuad.
     u8 x, y, z;
-    u8 face;     // face index, which selects the corner basis and the shade
+    u8 face;     // face index, or a snow layer's kind: the corner basis and the shade
 
     // The quad's slot in the cube atlas (core/mesh/cube_atlas.hpp), split into
     // column and row rather than left as one index, because the shader would
@@ -368,6 +416,60 @@ constexpr SeamDirection seamDirection(int seam)
     const int sj = 2 * kCornerIJ[code - 1][1] - 1;
     return {i8(si * b.e1[0] + sj * b.e2[0]), i8(si * b.e1[1] + sj * b.e2[1]),
             i8(si * b.e1[2] + sj * b.e2[2])};
+}
+
+// What quad.v.pica's `faceBasis` holds for one kind of quad: kFaceBasis for the
+// six faces, and the same with the height taken down for a snow layer's. A
+// side shows the top `rise` of its tile, as the box always did.
+struct CubeKindBasis {
+    float base[3];
+    float e1[3];
+    float e2[3];
+    float uvSign;
+    float rise;  // how much of a tile one step along e2 covers
+    float shade;
+};
+
+constexpr CubeKindBasis cubeKindBasis(int kind)
+{
+    const int face = faceOfKind(kind);
+    const FaceBasis& b = kFaceBasis[face];
+    CubeKindBasis out{{float(b.base[0]), float(b.base[1]), float(b.base[2])},
+                      {float(b.e1[0]), float(b.e1[1]), float(b.e1[2])},
+                      {float(b.e2[0]), float(b.e2[1]), float(b.e2[2])},
+                      float(b.uvSign),
+                      1.0f,
+                      kFaceShadeFloat[face]};
+    if (kind == kLayerTopKind) {
+        out.base[1] = kSnowLayerHeight;
+    } else if (kind >= kLayerSideKind) {
+        out.e2[1] = kSnowLayerHeight;
+        out.rise = kSnowLayerHeight;
+    }
+    return out;
+}
+
+// What world.v.pica's `seamDir` holds for one seam byte: the direction above,
+// and how far this corner is raised. A layer's vertex carries its cell's own
+// floor as y, and the raised corners are lifted from there.
+struct CubeSeam {
+    SeamDirection direction;
+    float lift;
+};
+
+constexpr CubeSeam cubeSeam(int seam)
+{
+    if (seam < kLayerTopSeam) {
+        return {seamDirection(seam), 0.0f};
+    }
+    if (seam < kLayerSideSeam) {
+        const int code = seam - kLayerTopSeam;
+        return {seamDirection(int(kFacePosY) + kFaceCount * code), kSnowLayerHeight};
+    }
+    const int corner = (seam - kLayerSideSeam) % 4;
+    const int face = (seam - kLayerSideSeam) / 4 + int(kFaceNegZ);
+    return {seamDirection(face + kFaceCount * (1 + corner)),
+            kCornerIJ[corner][1] != 0 ? kSnowLayerHeight : 0.0f};
 }
 
 // Growth stays in the face's plane, or a quad would leave its plane and

@@ -73,7 +73,10 @@ static_assert(faceAxesArePermutations(), "each face edge must be one unit along 
 constexpr int kGridEdge = Section::kSize;
 constexpr int kGridCells = kGridEdge * kGridEdge;
 static_assert(kGridEdge == 16, "a grid row is one u16 of face bits");
-static_assert(kCubeSlotCount <= 256, "a face key holds the slot in its high byte");
+static_assert(kCubeSlotCount <= 128, "a face key holds the slot in seven bits");
+
+// Set in the key of a snow layer's face; the slot is under it.
+constexpr u16 kLayerKey = 0x8000;
 
 constexpr BlockId kSnowLayer = BlockId(mcver::Block::SnowLayer);
 
@@ -86,7 +89,7 @@ void MeshBuilder::addQuad(int x, int y, int z, int face, u16 texture, u8 light, 
 }
 
 void MeshBuilder::emitQuad(int x, int y, int z, int face, int slot, u8 light, int width,
-                           int height)
+                           int height, bool layer)
 {
     assert(face >= 0 && face < kFaceCount);
     assert(width >= 1 && width <= kCubeRepeat && height >= 1 && height <= kCubeRepeat);
@@ -117,7 +120,7 @@ void MeshBuilder::emitQuad(int x, int y, int z, int face, int slot, u8 light, in
         q.x = static_cast<u8>(x);
         q.y = static_cast<u8>(y);
         q.z = static_cast<u8>(z);
-        q.face = static_cast<u8>(face);
+        q.face = static_cast<u8>(layer ? layerKindOf(face) : face);
         q.slotX = static_cast<u8>(slotX);
         q.slotY = static_cast<u8>(slotY);
         q.light = light;
@@ -129,6 +132,10 @@ void MeshBuilder::emitQuad(int x, int y, int z, int face, int slot, u8 light, in
     const FaceBasis& b = kFaceBasis[face];
     const bool merged = width > 1 || height > 1;
     const u8 shade = kFaceShade[face];
+    // A layer's corners stay on its cell's floor, and the shader raises the ones
+    // that are up; see cubeSeam.
+    const int baseY = layer ? 0 : b.base[1];
+    const int riseY = layer ? 0 : b.e2[1];
 
     for (int c = 0; c < 4; ++c) {
         const int i = kCornerIJ[c][0];
@@ -138,7 +145,7 @@ void MeshBuilder::emitQuad(int x, int y, int z, int face, int slot, u8 light, in
         // The corner is kFaceCorner's for a single face -- the static_assert
         // on kFaceBasis says so -- and the run's far corner for a merged one.
         v.x = static_cast<u8>(x + b.base[0] + i * width * b.e1[0] + j * height * b.e2[0]);
-        v.y = static_cast<u8>(y + b.base[1] + i * width * b.e1[1] + j * height * b.e2[1]);
+        v.y = static_cast<u8>(y + baseY + i * width * b.e1[1] + j * height * riseY);
         v.z = static_cast<u8>(z + b.base[2] + i * width * b.e1[2] + j * height * b.e2[2]);
 
         // kFaceCornerUV in tiles, stretched over the run: u follows i and v
@@ -150,7 +157,11 @@ void MeshBuilder::emitQuad(int x, int y, int z, int face, int slot, u8 light, in
         const int vTiles = kFaceCornerUV[face][c][1] * height;
         v.u = uTiles == 0 ? cubeUvStart(slotX) : cubeUvEnd(slotX, uTiles);
         v.v = vTiles == 0 ? cubeUvStart(slotY) : cubeUvEnd(slotY, vTiles);
-        v.seam = seamOf(face, merged, c);
+        if (layer && face != kFacePosY && j == 0) {
+            // A side shows the top eighth of its tile, as the original's does.
+            v.v = i16(cubeUvStart(slotY) + int(float(kCubeUvPerTile) * kSnowLayerHeight));
+        }
+        v.seam = layer ? layerSeamOf(face, merged, c) : seamOf(face, merged, c);
 
         // Face shade alone, and for a1.1.2 that is the whole answer: its
         // Block.colorMultiplier returns white for every block in the game and
@@ -191,28 +202,37 @@ void MeshBuilder::discardFaces()
 
 void MeshBuilder::addFace(int x, int y, int z, int face, u16 texture, u8 light)
 {
-    const int slot = cubeSlotOf(texture);
+    collectFace(x, y, z, face, cubeSlotOf(texture), light, false);
+}
+
+void MeshBuilder::addLayerFace(int x, int y, int z, int face, u16 texture, u8 light)
+{
+    collectFace(x, y, z, face, cubeSlotOf(texture), light, true);
+}
+
+void MeshBuilder::collectFace(int x, int y, int z, int face, int slot, u8 light, bool layer)
+{
     const bool cutout = cubeSlotIsCutout(slot);
     if (!greedy_ && !cutout) {
-        emitQuad(x, y, z, face, slot, light, 1, 1);
+        emitQuad(x, y, z, face, slot, light, 1, 1, layer);
         return;
     }
     ensureFaceGrid();
 
     const FaceAxes& a = kFaceAxes[face];
     const int cell[3] = {x, y, z};
-    const int layer = cell[a.normal];
+    const int depth = cell[a.normal];
     const int i = a.flipI ? kGridEdge - 1 - cell[a.axisI] : cell[a.axisI];
     const int j = a.flipJ ? kGridEdge - 1 - cell[a.axisJ] : cell[a.axisJ];
 
-    const usize row = (usize(face) * kGridEdge + usize(layer)) * kGridEdge + usize(j);
-    faceKeys_[row * kGridEdge + usize(i)] = u16((slot << 8) | light);
+    const usize row = (usize(face) * kGridEdge + usize(depth)) * kGridEdge + usize(j);
+    faceKeys_[row * kGridEdge + usize(i)] = u16((layer ? kLayerKey : 0) | (slot << 8) | light);
     faceRows_[row] = u16(faceRows_[row] | (1u << i));
     if (cutout) {
         faceCutouts_[row] = u16(faceCutouts_[row] | (1u << i));
         cutoutsPending_ = true;
     }
-    faceLayers_[face] = u16(faceLayers_[face] | (1u << layer));
+    faceLayers_[face] = u16(faceLayers_[face] | (1u << depth));
     facesPending_ = true;
 }
 
@@ -269,8 +289,12 @@ void MeshBuilder::mergeFaces(bool cutout)
                     }
                     const u32 span = ((1u << width) - 1u) << i0;
 
+                    // A layer's side is a strip with air above it, so the one
+                    // on the next block up does not continue it.
+                    const bool snow = (key & kLayerKey) != 0;
+                    const int tallest = snow && face != kFacePosY ? 1 : longest;
                     int height = 1;
-                    while (height < longest && j + height < kGridEdge
+                    while (height < tallest && j + height < kGridEdge
                            && (rows[j + height] & span) == span) {
                         const u16* next = keys + (j + height) * kGridEdge + i0;
                         bool same = true;
@@ -292,8 +316,8 @@ void MeshBuilder::mergeFaces(bool cutout)
                     cell[a.normal] = layer;
                     cell[a.axisI] = a.flipI ? kGridEdge - 1 - i0 : i0;
                     cell[a.axisJ] = a.flipJ ? kGridEdge - 1 - j : j;
-                    emitQuad(cell[0], cell[1], cell[2], face, key >> 8, u8(key & 0xFF), width,
-                             height);
+                    emitQuad(cell[0], cell[1], cell[2], face, (key & ~kLayerKey) >> 8,
+                             u8(key & 0xFF), width, height, snow);
                 }
             }
         }
@@ -530,6 +554,43 @@ void addBoundedCube(const MeshScratch& scratch, int x, int y, int z, const u16 t
     addBox(x, y, z, bounds, tiles, light, true, mask, out);
 }
 
+// A snow layer as cube quads. The same faces addBoundedCube would draw, except
+// that each is lit from the cell it looks into, as the original lights them,
+// where the box had one light for all six. The top is inside the cell, so its
+// light is the cell's own.
+//
+// False for a layer that is not the one height the shaders know, which only a
+// hand-edited world holds; that one goes through the detail stream as before.
+bool addSnowLayer(const MeshScratch& scratch, int x, int y, int z, const BlockDef& def,
+                  MeshBuilder& out)
+{
+    const AABB box = block::selectionBox(kSnowLayer, scratch.metadata(x, y, z));
+    if (box.minX != 0.0 || box.minY != 0.0 || box.minZ != 0.0 || box.maxX != 1.0
+        || box.maxY != double(kSnowLayerHeight) || box.maxZ != 1.0) {
+        return false;
+    }
+    for (int face = 0; face < kFaceCount; ++face) {
+        if (face == kFacePosY) {
+            out.addLayerFace(x, y, z, face, def.faces[face], scratch.light(x, y, z));
+            continue;
+        }
+        const FaceOffset& offset = kFaceOffset[face];
+        const int nx = x + offset.dx;
+        const int ny = y + offset.dy;
+        const int nz = z + offset.dz;
+        if (!block::sideVisible(kSnowLayer, def, scratch.block(nx, ny, nz), face)) {
+            continue;
+        }
+        const u8 light = scratch.light(nx, ny, nz);
+        if (face == kFaceNegY) {
+            out.addFace(x, y, z, face, def.faces[face], light);
+        } else {
+            out.addLayerFace(x, y, z, face, def.faces[face], light);
+        }
+    }
+    return true;
+}
+
 // Whether all six neighbours are opaque cubes. Up and down first: they are the
 // next cells in memory, and the one above is what is open over most ground.
 inline bool isEnclosed(const MeshScratch& scratch, int x, int y, int z)
@@ -620,6 +681,7 @@ void emitNonCube(const MeshScratch& scratch, int x, int y, int z, BlockId id,
 void meshSection(const MeshScratch& scratch, MeshBuilder& out)
 {
     const bool snowHidesFloor = out.snowHidesFloor();
+    const bool snowInCubes = out.snowLayersInCubes();
 
     // X outer, Z middle, Y inner: the scratch is Y-fastest, so the inner loop
     // and its six neighbour probes stay inside a handful of cache lines.
@@ -642,6 +704,10 @@ void meshSection(const MeshScratch& scratch, MeshBuilder& out)
                 // and therefore a second cache line. `unitCube` is both, folded
                 // by the generator into the row this loop has already loaded.
                 if (!def.unitCube) {
+                    if (id == kSnowLayer && snowInCubes
+                        && addSnowLayer(scratch, x, y, z, def, out)) {
+                        continue;
+                    }
                     emitNonCube(scratch, x, y, z, id, def, out);
                     continue;
                 }

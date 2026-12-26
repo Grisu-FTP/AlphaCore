@@ -1,6 +1,7 @@
 #include "core/audio/sound_engine.hpp"
 
 #include <algorithm>
+#include <atomic>
 #include <cmath>
 #include <thread>
 #include <utility>
@@ -53,6 +54,14 @@ struct SoundEngine::Preload {
     // reads `samples_` while the main thread is appending to it. Seeded with
     // what was loaded before the worker started.
     std::vector<std::string> taken;
+    // Where the worker looks for the resources folder first, or empty when
+    // `loadResources` has already been. It keeps `index` for itself and hands
+    // `found` over once: drawing an entry moves the pool's generator, so the two
+    // threads cannot share one.
+    std::string root;
+    ResourceIndex index;
+    ResourceIndex found;
+    std::atomic<bool> indexed{false};
     // Reused by every pump, so one that commits nothing allocates nothing.
     std::vector<StagedSample> committed;
     void* handle = nullptr;
@@ -116,12 +125,19 @@ SoundEngine::~SoundEngine()
 
 bool SoundEngine::startPreload(usize (*list)(SoundEngine&), WorkerRole role)
 {
+    return startPreload(list, std::string_view(), role);
+}
+
+bool SoundEngine::startPreload(usize (*list)(SoundEngine&), std::string_view root,
+                               WorkerRole role)
+{
     if (preload_ != nullptr || list == nullptr) {
         return false;
     }
     preload_ = std::make_unique<Preload>();
     preload_->list = list;
     preload_->engine = this;
+    preload_->root.assign(root);
     preload_->taken.reserve(samples_.size());
     for (const LoadedSample& loaded : samples_) {
         preload_->taken.push_back(loaded.path);
@@ -145,6 +161,11 @@ bool SoundEngine::startPreload(usize (*list)(SoundEngine&), WorkerRole role)
 void SoundEngine::preloadEntry(void* arg)
 {
     Preload& preload = *static_cast<Preload*>(arg);
+    if (!preload.root.empty()) {
+        indexResources(preload.engine->fs_, preload.root, &preload.index);
+        preload.found = preload.index;
+        preload.indexed.store(true, std::memory_order_release);
+    }
     preload.list(*preload.engine);
     preload.stage.finish();
 }
@@ -154,7 +175,12 @@ void SoundEngine::pumpPreload()
     if (preload_ == nullptr) {
         return;
     }
+    // The drain first: a worker that has finished has handed its index over
+    // before that, so `over` never joins one whose index was not taken.
     const bool over = preload_->stage.drain(&preload_->committed);
+    if (preload_->indexed.exchange(false, std::memory_order_acquire)) {
+        resources_ = std::move(preload_->found);
+    }
     for (const StagedSample& staged : preload_->committed) {
         commitSample(staged.path, staged.sample);
     }
@@ -253,7 +279,9 @@ SampleId SoundEngine::sampleFor(std::string_view path) const
 usize SoundEngine::preloadSound(std::string_view key)
 {
     usize loaded = 0;
-    for (const SoundEntry& entry : resources_.sounds.entries()) {
+    const ResourceIndex& known =
+        preload_ != nullptr && !preload_->root.empty() ? preload_->index : resources_;
+    for (const SoundEntry& entry : known.sounds.entries()) {
         // The pool files entries under the derived key but does not hand it
         // back per entry, so it is re-derived here. It is the same three-step
         // a method of another original class derivation and it is cheap; this runs once, over

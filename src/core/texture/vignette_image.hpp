@@ -20,6 +20,8 @@
 
 namespace mc::texture {
 
+class PackFiles;  // pack_files.hpp
+
 inline constexpr int kVignetteEdge = 64;
 inline constexpr usize kVignetteBytes = usize(kVignetteEdge) * kVignetteEdge * 4;
 inline constexpr usize kMaxVignettePixels = 1024u * 1024u;
@@ -29,5 +31,6 @@ inline constexpr char kVignetteFile[] = "misc/vignette.png";
 // false when the pack has no usable square `misc/vignette.png`. `packPath`
 // empty means Dev Art.
 bool buildVignette(io::FileSystem& fs, std::string_view packPath, std::vector<u8>* out);
+bool buildVignette(PackFiles& pack, std::vector<u8>* out);
 
 }  // namespace mc::texture

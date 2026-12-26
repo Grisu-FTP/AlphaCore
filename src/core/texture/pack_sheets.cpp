@@ -6,6 +6,7 @@
 #include "core/texture/cloud_image.hpp"
 #include "core/texture/dev_art.hpp"
 #include "core/texture/entity_skins.hpp"
+#include "core/texture/pack_files.hpp"
 #include "core/texture/particle_sheet.hpp"
 #include "core/texture/png.hpp"
 #include "core/texture/shadow_image.hpp"
@@ -26,16 +27,15 @@ const char* const kWindowSheetPaths[kWindowSheetCount] = {
 namespace {
 
 // One square picture of the pack, scaled. Empty when it is missing, broken or not square.
-void readSquare(io::FileSystem& fs, std::string_view path, const char* entry, int edge,
-                std::vector<u8>* out)
+void readSquare(PackFiles& pack, bool wanted, const char* entry, int edge, std::vector<u8>* out)
 {
     out->clear();
-    if (path.empty()) {
+    if (!wanted || pack.empty()) {
         return;
     }
     std::vector<u8> raw;
     Image image;
-    if (readPackFile(fs, path, entry, &raw) == PackError::Ok
+    if (pack.read(entry, &raw) == PackError::Ok
         && decodePng(ConstByteSpan(raw.data(), raw.size()), &image) == PngError::Ok
         && image.width == image.height && image.width > 0) {
         scaleSquare(image, edge, out);
@@ -47,54 +47,61 @@ void readSquare(io::FileSystem& fs, std::string_view path, const char* entry, in
 void loadPackArt(io::FileSystem& fs, std::string_view path, const AtlasImage& atlas,
                  const PackWants& wants, PackArt* out)
 {
+    PackFiles pack(fs, path);
+    loadPackArt(pack, atlas, wants, out);
+}
+
+void loadPackArt(PackFiles& pack, const AtlasImage& atlas, const PackWants& wants, PackArt* out)
+{
     // A pack with no default.png is not broken: the platform has a font of its own.
-    if (buildFont(fs, path, &out->font) != PackError::Ok) {
+    if (buildFont(pack, &out->font) != PackError::Ok) {
         out->font = FontImage{};
     }
-    buildParticleSheet(fs, path, &out->particles);
-    buildWaterOverlay(fs, path, &out->waterOverlay);
-    buildShadowSheet(fs, path, &out->shadow);
-    buildCloudSheet(fs, path, &out->clouds);
-    buildSnowSheet(fs, path, &out->snow);
-    buildBackground(fs, path, atlas, &out->background);
+    buildParticleSheet(pack, &out->particles);
+    buildWaterOverlay(pack, &out->waterOverlay);
+    buildShadowSheet(pack, &out->shadow);
+    buildCloudSheet(pack, &out->clouds);
+    buildSnowSheet(pack, &out->snow);
+    buildBackground(pack, atlas, &out->background);
     if (wants.vignetteEdge == kVignetteEdge) {
-        buildVignette(fs, path, &out->vignette);
+        buildVignette(pack, &out->vignette);
     } else {
-        readSquare(fs, path, kVignetteFile, wants.vignetteEdge, &out->vignette);
+        readSquare(pack, true, kVignetteFile, wants.vignetteEdge, &out->vignette);
     }
-    const std::string_view none;
-    readSquare(fs, wants.gui ? path : none, "gui/gui.png", kGuiSheetEdge, &out->gui);
+    readSquare(pack, wants.gui, "gui/gui.png", kGuiSheetEdge, &out->gui);
     for (int i = 0; i < kWindowSheetCount; ++i) {
-        readSquare(fs, wants.windows ? path : none, kWindowSheetPaths[i], kGuiSheetEdge,
-                   &out->windows[i]);
+        readSquare(pack, wants.windows, kWindowSheetPaths[i], kGuiSheetEdge, &out->windows[i]);
     }
-    loadPackSplashes(fs, path, &out->splashes);
+    loadPackSplashes(pack, &out->splashes);
 }
 
 void loadPack(io::FileSystem& fs, std::string_view path, const PackWants& wants,
               PackSheets* out)
 {
     out->error = PackError::Ok;
-    if (!path.empty()) {
-        out->error = buildAtlas(fs, path, &out->atlas);
+    PackFiles chosen(fs, path);
+    PackFiles devArt(fs, std::string_view());
+    PackFiles* pack = &chosen;
+    if (!chosen.empty()) {
+        out->error = buildAtlas(chosen, &out->atlas);
         if (out->error == PackError::Ok && out->atlas.empty()) {
             out->error = PackError::NoTerrain;
         }
         if (out->error != PackError::Ok) {
-            path = std::string_view();
+            pack = &devArt;
         }
     }
-    if (path.empty()) {
+    if (pack->empty()) {
         out->atlas = AtlasImage{};
         buildDevArt(&out->atlas.rgba);
     }
     if (!out->atlas.hasItems()) {
         buildDevArtItems(&out->atlas.itemsRgba);
     }
-    loadPackArt(fs, path, out->atlas, wants, &out->art);
-    buildEntitySkins(fs, path, &out->entities);
-    buildArtSheet(fs, path, &out->paintings);
-    buildArmourSheet(fs, path, &out->armour);
+    loadPackArt(*pack, out->atlas, wants, &out->art);
+    buildEntitySkins(*pack, &out->entities);
+    buildArtSheet(*pack, &out->paintings);
+    buildArmourSheet(*pack, &out->armour);
 }
 
 }  // namespace mc::texture

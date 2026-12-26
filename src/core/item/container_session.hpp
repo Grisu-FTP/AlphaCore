@@ -149,7 +149,8 @@ public:
     //     round from a pick-up.
     //   * **A crafting result is crafted as many times as fits**, each whole
     //     result going in only if all of it has room, so nothing is left on the
-    //     grid half-taken.
+    //     grid half-taken. Only the item that was pressed: what the
+    //     leftovers would make instead stays in the result slot.
     //   * **The player's slots go into the chest**; into the furnace's input if
     //     they smelt and its fuel if they burn; onto the matching armour slot
     //     on the inventory screen; into the crafting grid on the inventory and

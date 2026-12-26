@@ -37,6 +37,8 @@
 
 namespace mc::texture {
 
+class PackFiles;  // pack_files.hpp
+
 // The tile as stored, and the GUI pixels it covers on screen. The two are equal
 // on purpose -- see the note above -- but they are different facts and the menu
 // reads the second one.
@@ -52,5 +54,6 @@ inline constexpr u8 kBackgroundShade = 0x40;
 // means an empty atlas -- a caller that has not built one yet.
 PackError buildBackground(io::FileSystem& fs, std::string_view packPath,
                           const AtlasImage& atlas, std::vector<u8>* out);
+PackError buildBackground(PackFiles& pack, const AtlasImage& atlas, std::vector<u8>* out);
 
 }  // namespace mc::texture

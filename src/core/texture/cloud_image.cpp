@@ -2,19 +2,20 @@
 
 #include "core/texture/cloud_image.hpp"
 
+#include "core/texture/pack_files.hpp"
 #include "core/texture/atlas_image.hpp"
 #include "core/texture/png.hpp"
 
 namespace mc::texture {
 
-bool buildCloudSheet(io::FileSystem& fs, std::string_view packPath, std::vector<u8>* out)
+bool buildCloudSheet(PackFiles& pack, std::vector<u8>* out)
 {
     out->clear();
-    if (packPath.empty()) {
+    if (pack.empty()) {
         return false;
     }
     std::vector<u8> png;
-    if (readPackFile(fs, packPath, kCloudFile, &png) != PackError::Ok) {
+    if (pack.read(kCloudFile, &png) != PackError::Ok) {
         return false;
     }
     Image image;
@@ -30,6 +31,13 @@ bool buildCloudSheet(io::FileSystem& fs, std::string_view packPath, std::vector<
         return false;
     }
     return true;
+}
+
+bool buildCloudSheet(io::FileSystem& fs, std::string_view packPath,
+                     std::vector<u8>* out)
+{
+    PackFiles pack(fs, packPath);
+    return buildCloudSheet(pack, out);
 }
 
 }  // namespace mc::texture

@@ -44,6 +44,8 @@
 
 namespace mc::texture {
 
+class PackFiles;  // pack_files.hpp
+
 // The grid, and the cell size in the GUI pixels the menu draws in.
 inline constexpr int kFontGlyphsPerEdge = 16;
 inline constexpr int kFontCellPixels = 8;
@@ -134,5 +136,6 @@ usize fitBytes(const u8* widths, std::string_view text, int maxWidth);
 // generated font the way there is generated art -- and returns NotFound, which
 // is the caller's cue to fall back to whatever the platform can draw with.
 PackError buildFont(io::FileSystem& fs, std::string_view packPath, FontImage* out);
+PackError buildFont(PackFiles& pack, FontImage* out);
 
 }  // namespace mc::texture

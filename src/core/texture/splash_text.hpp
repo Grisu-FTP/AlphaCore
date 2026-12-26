@@ -16,6 +16,8 @@
 
 namespace mc::texture {
 
+class PackFiles;  // pack_files.hpp
+
 // Path inside a pack (and inside the real jar).
 inline constexpr char kSplashFile[] = "title/splashes.txt";
 
@@ -33,6 +35,7 @@ void parseSplashes(std::string_view text, std::vector<std::string>* out);
 // `out` empty when the pack has no such file or it holds no lines.
 void loadPackSplashes(io::FileSystem& fs, std::string_view packPath,
                       std::vector<std::string>* out);
+void loadPackSplashes(PackFiles& pack, std::vector<std::string>* out);
 
 // One of `splashes` at random, for whatever `seed` the platform has (a clock), or
 // null when there are none. The client picks one each time the title opens.

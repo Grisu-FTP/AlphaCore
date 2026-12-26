@@ -113,6 +113,18 @@ public:
 
     bool snowHidesFloor() const { return snowHidesFloor_; }
 
+    // **Whether snow layers go in the cube stream**, where equal ones merge and
+    // cost what a cube's face costs, instead of the detail stream. Off by
+    // default: the renderer's cube programs have to know the extra kinds, see
+    // `cubeKindBasis` and `cubeSeam` in vertex.hpp.
+    void setSnowLayersInCubes(bool on)
+    {
+        snowLayersInCubes_ = on;
+        clear();
+    }
+
+    bool snowLayersInCubes() const { return snowLayersInCubes_; }
+
     // One cube quad, written straight to the cube stream.
     //
     // (x, y, z) is the cell the quad starts at, and it covers `width` cells
@@ -130,6 +142,10 @@ public:
     // meshing off a solid face is addQuad at once; a cutout one still waits,
     // because cutout faces have to end up behind all the solid ones.
     void addFace(int x, int y, int z, int face, u16 texture, u8 light);
+    // The top or a side of the snow layer in this cell, on the same terms. A
+    // cell holds one block, so a layer's faces and a cube's never want the same
+    // place in the grid.
+    void addLayerFace(int x, int y, int z, int face, u16 texture, u8 light);
     void flushFaces();
 
     // A quad of arbitrary sub-block geometry. Corners are in detail units
@@ -182,7 +198,9 @@ public:
 private:
     // addQuad with the cube-atlas slot already looked up, which is what the
     // face grid stores.
-    void emitQuad(int x, int y, int z, int face, int slot, u8 light, int width, int height);
+    void emitQuad(int x, int y, int z, int face, int slot, u8 light, int width, int height,
+                  bool layer = false);
+    void collectFace(int x, int y, int z, int face, int slot, u8 light, bool layer);
 
     void ensureFaceGrid();
     void discardFaces();
@@ -191,13 +209,15 @@ private:
     CubeFormat cubeFormat_ = CubeFormat::Vertices;
     bool greedy_ = true;
     bool snowHidesFloor_ = true;
+    bool snowLayersInCubes_ = false;
 
     // **The faces waiting to be merged**, kept apart per face direction and
     // per layer along its normal, each layer a 16x16 grid in the face's own
     // (i, j) -- the axes of kFaceBasis's e1 and e2, so a run found here is a
     // run addQuad can draw without turning it round.
     //
-    //   faceKeys_   [face][layer][j][i]  (slot << 8) | light; read only where
+    //   faceKeys_   [face][layer][j][i]  (slot << 8) | light, with the top bit
+    //                                    set for a snow layer; read only where
     //                                    the row bit says a face is there, so
     //                                    it is never cleared
     //   faceRows_   [face][layer][j]     bit i set for a face at (i, j)

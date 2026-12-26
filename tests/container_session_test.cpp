@@ -359,6 +359,50 @@ TEST(a_quick_move_on_the_result_crafts_as_many_as_there_are_ingredients_for)
     CHECK(s.cursor().empty());
 }
 
+TEST(a_quick_move_on_the_result_stops_when_the_grid_makes_something_else)
+{
+    // Two pickaxes' worth of sticks under five of cobblestone: what is left is a
+    // row of three, which is a slab.
+    Inventory inventory;
+    for (int i = 0; i < 3; ++i) {
+        inventory.set(9 + i, item::ItemId(Block::Cobblestone), 5);
+    }
+    inventory.set(12, item::ItemId(Item::Stick), 2);
+    inventory.set(13, item::ItemId(Item::Stick), 2);
+    ContainerSession s;
+    s.openWorkbench(kX, kY, kZ);
+
+    const int cells[5] = {1, 2, 3, 1 + 1 + 3, 1 + 1 + 6};
+    for (int i = 0; i < 5; ++i) {
+        s.click(nullptr, inventory, backpack(s, i), 0);
+        s.click(nullptr, inventory, cells[i], 0);
+    }
+    const int pickaxe = int(s.slotAt(inventory, 0).id);
+    CHECK(pickaxe != int(item::kEmptyItemId));
+
+    CHECK(s.quickMove(nullptr, inventory, 0).changed);
+    int pickaxes = 0;
+    int others = 0;
+    for (int i = 0; i < item::kMainSlots; ++i) {
+        const ItemStack& stack = inventory.at(i);
+        if (!stack.empty()) {
+            (int(stack.id) == pickaxe ? pickaxes : others) += int(stack.count);
+        }
+    }
+    CHECK_EQ(pickaxes, 2);
+    CHECK_EQ(others, 0);
+    for (int i = 0; i < 3; ++i) {
+        CHECK_EQ(int(s.slotAt(inventory, cells[i]).count), 3);
+    }
+
+    // The slab is offered, and a press of its own makes it.
+    const int slab = int(s.slotAt(inventory, 0).id);
+    CHECK(!s.slotAt(inventory, 0).empty());
+    CHECK(slab != pickaxe);
+    CHECK(s.quickMove(nullptr, inventory, 0).changed);
+    CHECK(s.slotAt(inventory, 0).empty());
+}
+
 TEST(a_quick_move_into_a_furnace_puts_fuel_on_the_fire_and_ore_in_the_top)
 {
     SceneWorld scene(0, 0);

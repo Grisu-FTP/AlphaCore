@@ -3,6 +3,7 @@
 
 #include "core/texture/entity_skins.hpp"
 
+#include "core/texture/pack_files.hpp"
 #include "core/texture/png.hpp"
 
 #include <cstddef>
@@ -167,11 +168,10 @@ bool classicHalf(const Image& source, Image* out)
 
 // Reads one file out of the pack and lays it into its page. Silent on every
 // failure; see the header.
-void pageFromPack(io::FileSystem& fs, std::string_view packPath, const Slot& slot,
-                  std::vector<u8>* out, int outWidth)
+void pageFromPack(PackFiles& pack, const Slot& slot, std::vector<u8>* out, int outWidth)
 {
     std::vector<u8> png;
-    if (readPackFile(fs, packPath, slot.file, &png) != PackError::Ok) {
+    if (pack.read(slot.file, &png) != PackError::Ok) {
         return;
     }
     Image image;
@@ -379,17 +379,17 @@ void buildDevArtArt(std::vector<u8>* out)
     }
 }
 
-void buildEntitySkins(io::FileSystem& fs, std::string_view packPath, std::vector<u8>* out)
+void buildEntitySkins(PackFiles& pack, std::vector<u8>* out)
 {
     // **The stand-ins first, then the pack over the top.** That is what makes a
     // pack with three of the four files work: the page it does not carry keeps
     // the generated one rather than going black. Dev Art simply stops here.
     buildDevArtSkins(out);
-    if (packPath.empty()) {
+    if (pack.empty()) {
         return;
     }
     for (int i = 0; i < kEntitySkinCount; ++i) {
-        pageFromPack(fs, packPath, kSlots[i], out, kEntitySheetWidth);
+        pageFromPack(pack, kSlots[i], out, kEntitySheetWidth);
     }
 }
 
@@ -472,10 +472,10 @@ bool armourPageOrigin(int material, int layer, int* x, int* y)
     return true;
 }
 
-void buildArmourSheet(io::FileSystem& fs, std::string_view packPath, std::vector<u8>* out)
+void buildArmourSheet(PackFiles& pack, std::vector<u8>* out)
 {
     out->assign(kArmourSheetBytes, 0);
-    if (packPath.empty()) {
+    if (pack.empty()) {
         return;
     }
     for (int material = 0; material < kArmourMaterials; ++material) {
@@ -485,20 +485,20 @@ void buildArmourSheet(io::FileSystem& fs, std::string_view packPath, std::vector
             if (armourPageOrigin(material, layer, &x, &y)) {
                 const Slot slot{x, y, kSkinPageWidth, kSkinPageHeight,
                                 kArmourFiles[material][layer - 1]};
-                pageFromPack(fs, packPath, slot, out, kArmourSheetEdge);
+                pageFromPack(pack, slot, out, kArmourSheetEdge);
             }
         }
     }
 }
 
-void buildArtSheet(io::FileSystem& fs, std::string_view packPath, std::vector<u8>* out)
+void buildArtSheet(PackFiles& pack, std::vector<u8>* out)
 {
     buildDevArtArt(out);
-    if (packPath.empty()) {
+    if (pack.empty()) {
         return;
     }
     std::vector<u8> png;
-    if (readPackFile(fs, packPath, "art/kz.png", &png) != PackError::Ok) {
+    if (pack.read("art/kz.png", &png) != PackError::Ok) {
         return;
     }
     Image image;
@@ -507,6 +507,27 @@ void buildArtSheet(io::FileSystem& fs, std::string_view packPath, std::vector<u8
     }
     const Slot whole{0, 0, kArtEdge, kArtEdge, "art/kz.png"};
     blitScaled(image, out, kArtEdge, whole);
+}
+
+void buildEntitySkins(io::FileSystem& fs, std::string_view packPath,
+                      std::vector<u8>* out)
+{
+    PackFiles pack(fs, packPath);
+    buildEntitySkins(pack, out);
+}
+
+void buildArtSheet(io::FileSystem& fs, std::string_view packPath,
+                   std::vector<u8>* out)
+{
+    PackFiles pack(fs, packPath);
+    buildArtSheet(pack, out);
+}
+
+void buildArmourSheet(io::FileSystem& fs, std::string_view packPath,
+                      std::vector<u8>* out)
+{
+    PackFiles pack(fs, packPath);
+    buildArmourSheet(pack, out);
 }
 
 }  // namespace mc::texture

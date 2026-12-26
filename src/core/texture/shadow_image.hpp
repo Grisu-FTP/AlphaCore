@@ -15,12 +15,15 @@
 
 namespace mc::texture {
 
+class PackFiles;  // pack_files.hpp
+
 inline constexpr int kShadowSheetEdge = 64;
 inline constexpr usize kShadowSheetBytes = usize(kShadowSheetEdge) * kShadowSheetEdge * 4;
 inline constexpr usize kMaxShadowPixels = 1024u * 1024u;
 inline constexpr char kShadowFile[] = "shadow.png";
 
 void buildShadowSheet(io::FileSystem& fs, std::string_view packPath, std::vector<u8>* out);
+void buildShadowSheet(PackFiles& pack, std::vector<u8>* out);
 
 // The stand-in alone: a black disc, alpha 255 inside radius 30.5 and 0 outside.
 void buildDevArtShadow(std::vector<u8>* out);

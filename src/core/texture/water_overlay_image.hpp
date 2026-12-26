@@ -30,6 +30,8 @@
 
 namespace mc::texture {
 
+class PackFiles;  // pack_files.hpp
+
 // The image as the original draws it, and how many times the sheet repeats it.
 inline constexpr int kWaterOverlayTileEdge = 16;
 inline constexpr int kWaterOverlayRepeats = 4;
@@ -48,6 +50,7 @@ inline constexpr char kWaterOverlayFile[] = "water.png";
 // pack with no usable `water.png` gets the stand-in. `packPath` empty means
 // Dev Art.
 void buildWaterOverlay(io::FileSystem& fs, std::string_view packPath, std::vector<u8>* out);
+void buildWaterOverlay(PackFiles& pack, std::vector<u8>* out);
 
 // The stand-in alone, already repeated onto the 64 x 64 sheet.
 void buildDevArtWaterOverlay(std::vector<u8>* out);

@@ -20,6 +20,8 @@
 
 namespace mc::texture {
 
+class PackFiles;  // pack_files.hpp
+
 inline constexpr int kCloudSheetEdge = 256;
 inline constexpr usize kCloudSheetBytes = usize(kCloudSheetEdge) * kCloudSheetEdge * 4;
 inline constexpr usize kMaxCloudPixels = 1024u * 1024u;
@@ -29,5 +31,6 @@ inline constexpr char kCloudFile[] = "clouds.png";
 // `clouds.png`, and clears it otherwise. Returns whether it filled it. An empty
 // `packPath` (Dev Art) has none.
 bool buildCloudSheet(io::FileSystem& fs, std::string_view packPath, std::vector<u8>* out);
+bool buildCloudSheet(PackFiles& pack, std::vector<u8>* out);
 
 }  // namespace mc::texture

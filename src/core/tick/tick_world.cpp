@@ -229,6 +229,13 @@ int TickWorld::precipitationHeight(i32 x, i32 z) const
     const int lx = localOf(x);
     const int lz = localOf(z);
     for (int y = kHeight - 1; y > 0; --y) {
+        // The sky is most of the way down, and a section of nothing but air
+        // answers for sixteen cells at once.
+        if (y % world::Section::kSize == world::Section::kSize - 1
+            && c->section(y / world::Section::kSize).isUniformAir()) {
+            y -= world::Section::kSize - 1;
+            continue;
+        }
         const block::BlockId id = c->block(lx, y, lz);
         if (id == block::kAir) continue;
         const block::BlockDef& d = block::def(id);

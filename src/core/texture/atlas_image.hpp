@@ -39,6 +39,8 @@
 
 namespace mc::texture {
 
+class PackFiles;  // pack_files.hpp
+
 // 16 tiles of 16 px. The tile count is the mesher's, not ours to pick.
 inline constexpr int kAtlasTilesPerEdge = mesh::kAtlasTilesPerEdge;
 inline constexpr int kAtlasTilePixels = 16;
@@ -174,11 +176,9 @@ void scaleToAtlas(const Image& source, std::vector<u8>* out);
 // terrain.png is a pack that simply does not carry it rather than a broken one.
 // The other errors are the pack's: unopenable, unreadable, absent.
 //
-// Each call opens the pack again. That is one card read per file and it is
-// deliberate: the menu asks for three files at the moment a pack is chosen, a
-// pack is a megabyte or so, and holding an open archive across the three would
-// mean an object with a lifetime for the sake of two reads a player waits on
-// once.
+// **Each call opens the pack again**, which for a `.zip` is the whole archive off
+// the card. For one file only; anything that wants several makes a `PackFiles`
+// (pack_files.hpp) and reads them all through it.
 PackError readPackFile(io::FileSystem& fs, std::string_view packPath, std::string_view name,
                        std::vector<u8>* out);
 
@@ -188,6 +188,7 @@ PackError readPackFile(io::FileSystem& fs, std::string_view packPath, std::strin
 // are accepted because a card is mounted on a PC as often as on a console, and
 // a player who unzipped a pack in place has not done anything wrong.
 PackError buildAtlas(io::FileSystem& fs, std::string_view packPath, AtlasImage* out);
+PackError buildAtlas(PackFiles& pack, AtlasImage* out);
 
 // **Only the block atlas**: terrain.png, scaled, with the generated tiles
 // stamped in, and none of the other four sheets. For the main menu's Texture

@@ -78,6 +78,7 @@ public:
     void setGreedy(bool on);
     void setCubeFormat(CubeFormat format);
     void setSnowHidesFloor(bool on);
+    void setSnowLayersInCubes(bool on);
 
 private:
     enum class State : u8 { Free, Queued, Running, Done };
@@ -108,6 +109,7 @@ private:
     bool greedy_ = true;
     CubeFormat format_ = CubeFormat::Vertices;
     bool snowHidesFloor_ = true;
+    bool snowLayersInCubes_ = false;
 };
 
 }  // namespace mc::mesh

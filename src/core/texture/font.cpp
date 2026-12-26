@@ -1,5 +1,7 @@
 #include "core/texture/font.hpp"
 
+#include "core/texture/pack_files.hpp"
+
 #include <cstring>
 
 namespace mc::texture {
@@ -306,20 +308,20 @@ usize fitBytes(const u8* widths, std::string_view text, int maxWidth)
     return fits;
 }
 
-PackError buildFont(io::FileSystem& fs, std::string_view packPath, FontImage* out)
+PackError buildFont(PackFiles& pack, FontImage* out)
 {
     out->rgba.clear();
     out->sourceEdge = 0;
     std::memset(out->widths, 0, sizeof(out->widths));
 
-    if (packPath.empty()) {
+    if (pack.empty()) {
         // Dev Art has no font. There is generated block art because sixteen
         // flat colours are a texture; ninety-six legible glyphs are not.
         return PackError::NotFound;
     }
 
     std::vector<u8> png;
-    const PackError read = readPackFile(fs, packPath, kFontName, &png);
+    const PackError read = pack.read(kFontName, &png);
     if (read != PackError::Ok) {
         return read;
     }
@@ -343,6 +345,13 @@ PackError buildFont(io::FileSystem& fs, std::string_view packPath, FontImage* ou
     scaleSquare(image, kFontEdge, &out->rgba);
     measureGlyphWidths(out->rgba.data(), out->widths);
     return PackError::Ok;
+}
+
+PackError buildFont(io::FileSystem& fs, std::string_view packPath,
+                    FontImage* out)
+{
+    PackFiles pack(fs, packPath);
+    return buildFont(pack, out);
 }
 
 }  // namespace mc::texture

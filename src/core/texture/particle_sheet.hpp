@@ -33,6 +33,8 @@
 
 namespace mc::texture {
 
+class PackFiles;  // pack_files.hpp
+
 // 16 tiles of 8 px, which is the original's sheet and the size every pack's is
 // scaled to.
 inline constexpr int kParticleTilesPerEdge = 16;
@@ -59,6 +61,7 @@ inline constexpr char kParticleFile[] = "particles.png";
 // `packPath` empty means Dev Art, which has no art of its own here either.
 void buildParticleSheet(io::FileSystem& fs, std::string_view packPath,
                         std::vector<u8>* out);
+void buildParticleSheet(PackFiles& pack, std::vector<u8>* out);
 
 // **The stand-in, and it is deliberately plain.** Every sprite a1.1.2 keeps on
 // this sheet is white or grey -- the colour comes from `particleRed/Green/Blue`
