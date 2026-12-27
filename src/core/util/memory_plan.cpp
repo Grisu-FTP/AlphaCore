@@ -20,12 +20,13 @@ usize maxOf(usize a, usize b)
 
 }  // namespace
 
-MemoryPlan planMemory(usize freeBytes, usize totalBytes, int meshDistance)
+MemoryPlan planMemory(usize freeBytes, usize totalBytes, int meshDistance,
+                      const MemoryLimits& limits)
 {
     if (meshDistance < 1) {
         meshDistance = 1;
     }
-    const usize safe = maxOf(kMinSafeZone, totalBytes / 5);
+    const usize safe = maxOf(limits.safeZone, totalBytes / 5);
     const usize usable = freeBytes > safe ? freeBytes - safe : 0;
 
     // The grid is one ring wider than the view (a section cannot be meshed until
@@ -49,23 +50,28 @@ MemoryPlan planMemory(usize freeBytes, usize totalBytes, int meshDistance)
     plan.columnBudgetBytes = maxOf(kMinColumnBudget, minOf(columnNeed * 2, usable / 2));
     plan.dirtyCacheBytes = maxOf(kMinDirtyCache, minOf(usize(32u << 20), usable / 16));
 
-    // What is left for meshes (counted twice: CPU array and GL buffer) and the
+    // What is left for meshes (counted once for every copy the heap holds) and the
     // clean cache. Wanted: twice the view's meshes, and every column in the grid
     // retained.
     const usize spent = columnNeed + plan.dirtyCacheBytes;
     const usize remaining = usable > spent ? usable - spent : 0;
-    const usize meshWant = viewColumns * kMeshBytesPerColumn * 2;
+    usize meshWant = viewColumns * kMeshBytesPerColumn * 2;
+    if (limits.maxMeshArena > 0) {
+        meshWant = minOf(meshWant, limits.maxMeshArena);
+    }
     const usize cacheWant = columns * kColumnBytes;
-    const usize want = meshWant * 2 + cacheWant;
+    const usize want = meshWant * usize(limits.meshCopies) + cacheWant;
 
     usize mesh = meshWant;
     usize cache = cacheWant;
     if (want > remaining) {
         // Scaled together, so neither starves the other.
-        mesh = usize(double(meshWant) * double(remaining) / double(want));
+        if (limits.meshCopies > 0) {
+            mesh = usize(double(meshWant) * double(remaining) / double(want));
+        }
         cache = usize(double(cacheWant) * double(remaining) / double(want));
     }
-    plan.meshArenaBytes = alignDown(maxOf(kMinMeshArena, mesh), 192u * 64u);
+    plan.meshArenaBytes = alignDown(maxOf(limits.minMeshArena, mesh), 192u * 64u);
     plan.meshBudgetBytes = plan.meshArenaBytes - plan.meshArenaBytes / 8;
     plan.cleanCacheBytes = maxOf(kMinCleanCache, cache);
     return plan;

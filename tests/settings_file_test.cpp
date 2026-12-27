@@ -503,6 +503,21 @@ TEST(render_heights_1440_and_240_round_trip)
     CHECK_EQ(read.handheldRenderHeight, 240);
 }
 
+// The Vita's row, whose native is under 720.
+TEST(a_handheld_render_height_of_360_round_trips)
+{
+    TempDir dir;
+    io::PosixFileSystem fs;
+    const std::string path = dir.at("settings.ini");
+
+    GameSettings written;
+    written.handheldRenderHeight = 360;
+    CHECK(settings::saveSettings(fs, path.c_str(), written));
+    GameSettings read;
+    CHECK(settings::loadSettings(fs, path.c_str(), &read));
+    CHECK_EQ(read.handheldRenderHeight, 360);
+}
+
 // The handheld screen is 1080p at most: 4K, and 1080 (which is native there), read as native.
 TEST(an_unoffered_handheld_render_height_reads_as_native)
 {

@@ -92,6 +92,31 @@ TEST(three_guests_fit_into_what_is_kept_for_them)
     CHECK_EQ(servedDistance(0, 3), 1);
 }
 
+// A Vita: a few hundred megabytes of heap, and the meshes in video memory.
+TEST(meshes_with_memory_of_their_own_take_nothing_from_the_heap)
+{
+    MemoryLimits limits;
+    limits.safeZone = 40 * kMB;
+    limits.minMeshArena = 24 * kMB;
+    limits.maxMeshArena = 64 * kMB;
+    limits.meshCopies = 0;
+    const MemoryPlan plan = planMemory(200 * kMB, 224 * kMB, 6, limits);
+    CHECK(plan.meshArenaBytes >= 24 * kMB);
+    CHECK(plan.meshArenaBytes <= 64 * kMB);
+    // Everything the heap is promised to, together, leaves the safe zone alone.
+    CHECK(plan.columnBudgetBytes + plan.cleanCacheBytes + plan.dirtyCacheBytes <= 160 * kMB);
+    CHECK(plan.columnBudgetBytes >= kMinColumnBudget);
+
+    // The longest view is held to the arena there is.
+    CHECK(planMemory(200 * kMB, 224 * kMB, 32, limits).meshArenaBytes <= 64 * kMB);
+
+    // What nobody asked for has not moved.
+    const MemoryPlan plain = planMemory(1200 * kMB, 1500 * kMB, 8);
+    const MemoryPlan same = planMemory(1200 * kMB, 1500 * kMB, 8, MemoryLimits());
+    CHECK_EQ(plain.meshArenaBytes, same.meshArenaBytes);
+    CHECK_EQ(plain.cleanCacheBytes, same.cleanCacheBytes);
+}
+
 TEST(another_players_view_fits_into_what_the_first_ones_plan_left_or_is_refused)
 {
     // A whole console, at the longest view there is, with every budget full.

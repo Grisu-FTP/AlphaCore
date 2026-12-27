@@ -357,6 +357,18 @@ TEST(switch_device_identity_is_u_and_thirty_two_hex)
     CHECK(name != wiiUDeviceIdentity(bytes));
 }
 
+TEST(vita_device_identity_is_u_and_thirty_two_hex_under_its_own_namespace)
+{
+    u8 bytes[kVitaDeviceIdBytes];
+    for (usize i = 0; i < sizeof(bytes); ++i) {
+        bytes[i] = u8(i * 17);
+    }
+    const std::string name = vitaDeviceIdentity(bytes);
+    CHECK_EQ(name, std::string("vita:u-00112233445566778899aabbccddeeff"));
+    CHECK(name != switchDeviceIdentity(bytes));
+    CHECK(name != otherDeviceIdentity(bytes));
+}
+
 // **The catch-all namespace**, for a console AlphaComputer has no namespace
 // for: `other:u-` and the same 32 hex. Same bytes, different player from every
 // listed console.
@@ -379,6 +391,7 @@ TEST(port_tags_are_the_ones_alphacomputer_knows)
 {
     CHECK_EQ(std::string(kPortAlphaSwitch), std::string("alphaswitch"));
     CHECK_EQ(std::string(kPortAlphaSwitch2), std::string("alphaswitch2"));
+    CHECK_EQ(std::string(kPortAlphaVita), std::string("alphavita"));
     CHECK_EQ(std::string(kPortOther), std::string("other"));
     CHECK_EQ(std::string(kPort3DAlpha), std::string("3dalpha"));
     CHECK_EQ(std::string(kPortAlphaU), std::string("alphau"));

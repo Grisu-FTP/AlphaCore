@@ -14,10 +14,13 @@
 
 #include "core/play/entities.hpp"
 #include "core/render/primed_tnt_mesh.hpp"
+#include "core/render/snow_mesh.hpp"
 #include "core/texture/font.hpp"
 #include "core/util/frustum.hpp"
 #include "core/util/math.hpp"
 #include "core/util/types.hpp"
+
+#include <vector>
 
 namespace mc::play {
 
@@ -33,6 +36,13 @@ struct EntityMeshView {
     bool itemSheet = false, particleSheet = false, paintingSheet = false, entitySheet = false,
          armourSheet = false, snowSheet = false;
     bool shadows = false;
+    // What spares falling snow its fill, as `render::SnowView` has it; the defaults draw
+    // every column as sheets. With flakes the snow's buffer has to hold
+    // `render::kSnowMaxVertices + render::kSnowFlakeVertices`.
+    const std::vector<texture::SnowFlake>* snowFlakes = nullptr;
+    int snowAlphaRef = -1;
+    int snowRadius = render::kSnowRadius;
+    bool snowInView = false;  // only the columns in `frustum`
     // How much of the mob buffer the animals may have. The rest is for the cages'
     // miniatures and the other people, whom a field of sheep must not hide.
     int mobVertices = 0;

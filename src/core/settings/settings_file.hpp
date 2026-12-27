@@ -280,9 +280,10 @@ inline constexpr bool isTvRenderHeight(int lines)
 }
 
 // The handheld row: the screen is 1080p at most, so 1080 is native and 2160 means nothing.
+// 360 is the Vita's, whose screen has 544 lines.
 inline constexpr bool isHandheldRenderHeight(int lines)
 {
-    return lines == 720 || lines == 480 || lines == 240;
+    return lines == 720 || lines == 480 || lines == 360 || lines == 240;
 }
 
 // **The frame rate caps the Switch 2's "FPS limit" rows offer.** Anything else

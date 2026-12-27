@@ -96,6 +96,11 @@ std::string switchDeviceIdentity(const u8 bytes[kSwitchDeviceIdBytes])
     return deviceIdentity("switch:u-", bytes, kSwitchDeviceIdBytes);
 }
 
+std::string vitaDeviceIdentity(const u8 bytes[kVitaDeviceIdBytes])
+{
+    return deviceIdentity("vita:u-", bytes, kVitaDeviceIdBytes);
+}
+
 std::string otherDeviceIdentity(const u8 bytes[kOtherDeviceIdBytes])
 {
     return deviceIdentity("other:u-", bytes, kOtherDeviceIdBytes);

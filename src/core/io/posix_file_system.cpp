@@ -465,8 +465,10 @@ bool PosixFileSystem::listDirectory(const char* path, void* context, DirVisitor 
         return false;
     }
 
+#ifndef __vita__
     char child[1024];
     const usize prefixLength = std::strlen(path);
+#endif
 
     while (const struct dirent* entry = ::readdir(dir)) {
         if (std::strcmp(entry->d_name, ".") == 0 || std::strcmp(entry->d_name, "..") == 0) {
@@ -480,6 +482,10 @@ bool PosixFileSystem::listDirectory(const char* path, void* context, DirVisitor 
         }
         std::memcpy(out.name, entry->d_name, nameLength + 1);
 
+#ifdef __vita__
+        // VitaSDK's entry has no d_type but the whole stat, already filled in.
+        out.isDirectory = SCE_S_ISDIR(entry->d_stat.st_mode);
+#else
         if (entry->d_type == DT_DIR) {
             out.isDirectory = true;
         } else if (entry->d_type == DT_UNKNOWN) {
@@ -495,6 +501,7 @@ bool PosixFileSystem::listDirectory(const char* path, void* context, DirVisitor 
         } else {
             out.isDirectory = false;
         }
+#endif
 
         if (!visit(context, out)) {
             break;
@@ -519,6 +526,12 @@ std::unique_ptr<RandomAccessFile> PosixFileSystem::openRandomAccess(const char* 
 
 bool PosixFileSystem::rename(const char* from, const char* to)
 {
+#ifdef __vita__
+    // VitaSDK's rename clears the target before it looks for the source.
+    if (!exists(from)) {
+        return false;
+    }
+#endif
     if (std::rename(from, to) == 0) {
         return true;
     }

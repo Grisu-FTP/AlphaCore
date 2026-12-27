@@ -367,6 +367,14 @@ void buildEntityMeshes(const EntityScene& scene, const EntityMeshView& v,
         snow.originZ = oz;
         snow.ticks = v.ticks;
         snow.partial = v.partial;
+        snow.radius = v.snowRadius;
+        snow.alphaRef = v.snowAlphaRef;
+        snow.flakes = v.snowFlakes;
+        if (v.snowInView) {
+            snow.frustum = &v.frustum;
+            snow.frustumChunkX = v.originChunkX;
+            snow.frustumChunkZ = v.originChunkZ;
+        }
         auto* verts = static_cast<mesh::DetailVertex*>(out->target[M::Snow].verts);
         out->target[M::Snow].wrote(
             render::buildSnow(*scene.world, snow, verts, out->target[M::Snow].max));

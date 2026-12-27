@@ -113,6 +113,16 @@ inline constexpr usize kSwitchDeviceIdBytes = 16;
 std::string switchDeviceIdentity(const u8 bytes[kSwitchDeviceIdBytes]);
 
 // ---------------------------------------------------------------------------
+// The PlayStation Vita's namespace: AlphaVita's.
+
+// `vita:u-` and 32 lowercase hex, in the shape `switch:u-` has. A Vita has one
+// user, and what a title can read of the console is its OpenPSID, so the platform
+// layer hashes that, with a domain string, into `bytes`: the ID itself never
+// leaves the console.
+inline constexpr usize kVitaDeviceIdBytes = 16;
+std::string vitaDeviceIdentity(const u8 bytes[kVitaDeviceIdBytes]);
+
+// ---------------------------------------------------------------------------
 // The catch-all namespace, for **a console AlphaComputer has no namespace
 // for**. `other:u-` and 32 lowercase hex, the only shape it takes: the server
 // cannot say what a friend code or a principal ID would mean on a console it
@@ -142,6 +152,7 @@ inline constexpr char kPortAlphaU[] = "alphau";
 inline constexpr char kPortAlphax64[] = "alphax64";
 inline constexpr char kPortAlphaSwitch[] = "alphaswitch";
 inline constexpr char kPortAlphaSwitch2[] = "alphaswitch2";
+inline constexpr char kPortAlphaVita[] = "alphavita";
 inline constexpr char kPortOther[] = "other";
 
 // This console's key, read from the card or made and written there.

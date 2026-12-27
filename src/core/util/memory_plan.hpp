@@ -36,7 +36,7 @@ namespace mc {
 
 struct MemoryPlan {
     // The CPU array the mesh pool writes into. The GL buffer behind it is the same
-    // size again, so the plan has already counted it twice.
+    // size again, so the plan has already counted it twice (`MemoryLimits::meshCopies`).
     usize meshArenaBytes = 0;
     // What the pool may hand out of that arena: a little under, because first-fit
     // fragments.
@@ -67,8 +67,23 @@ inline constexpr usize kMinColumnBudget = 32u << 20;
 // `tick::TickWorld::kChunkTickRadius`, which a core util may not include.
 inline constexpr int kSimulationDistance = 9;
 
+// **What a console may ask to have shared out differently.** The defaults are the
+// consoles with gigabytes; a Vita has a few hundred megabytes, and video memory of
+// its own that the meshes go into without a copy in the heap.
+struct MemoryLimits {
+    // The least that stays free (a fifth of the heap does in any case).
+    usize safeZone = kMinSafeZone;
+    usize minMeshArena = kMinMeshArena;
+    // The most the arena may be, whatever the view wants. 0: no limit.
+    usize maxMeshArena = 0;
+    // How often the arena is in the heap: the CPU's array and the GL buffer, one of
+    // them, or neither when it has memory of its own.
+    int meshCopies = 2;
+};
+
 // `freeBytes` is what the heap has left now, `totalBytes` its whole size.
-MemoryPlan planMemory(usize freeBytes, usize totalBytes, int meshDistance);
+MemoryPlan planMemory(usize freeBytes, usize totalBytes, int meshDistance,
+                      const MemoryLimits& limits = MemoryLimits());
 
 // **Another player's view of a world that is open already** (split screen), out of
 // what `planMemory` left: `freeBytes` is what the heap has now, and `promisedBytes`
