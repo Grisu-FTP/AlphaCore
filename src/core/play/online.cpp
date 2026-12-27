@@ -8,6 +8,7 @@
 
 #include "core/util/clock.hpp"
 #include "core/diag/log.hpp"
+#include "version_config.hpp"
 
 #include <atomic>
 #include <cstring>
@@ -235,6 +236,7 @@ bool Online::openSocket(u32 nowMs)
     login.platformName = platform_.accountName();
     login.hasPlatformName = !login.platformName.empty();
     login.port = platform_.portTag();
+    login.version = mcver::kId;
 
     stage_ = Stage::Connecting;
     message_ = "Connecting to " + host_ + "...";

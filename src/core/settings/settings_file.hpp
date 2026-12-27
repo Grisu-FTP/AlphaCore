@@ -17,6 +17,7 @@
 #include "core/io/file_system.hpp"
 #include "core/settings/control_scheme.hpp"
 #include "core/settings/online_privacy.hpp"
+#include "core/settings/online_status.hpp"
 #include "core/util/types.hpp"
 
 #include <string>
@@ -223,6 +224,9 @@ struct GameSettings {
     // who has answered it once should not have to answer it again to host the
     // same world tomorrow. See core/settings/online_privacy.hpp.
     OnlinePrivacy onlinePrivacy = OnlinePrivacy::CodeOnly;
+
+    // When friends see this player. See core/settings/online_status.hpp.
+    OnlineStatus onlineStatus = OnlineStatus::Show;
 
     // **The account this console was last told it is on**, which is a cache of
     // the server's answer and not a setting. It is here so that the Profile

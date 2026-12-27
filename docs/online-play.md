@@ -429,8 +429,9 @@ the eight-second connect.
 
 ## Single player waits for none of it
 
-**Nothing above exists in a single-player session.** `Menu::online_` is null
-until `ensureOnline` is called, and it is called from exactly three places:
+**Nothing above exists in a single-player session**, unless the player asked to be
+seen in it (below). `Menu::online_` is null until `ensureOnline` is called, and it is
+called from exactly three places:
 opening the Profile screen, choosing Internet on the multiplayer menu, and
 choosing Internet for an Import or an Export.
 Opening a world, playing one and saving one touch none of it, so a game that is
@@ -441,6 +442,36 @@ Two tests hold the line —
 `a_connection_that_was_never_begun_is_inert` — and the one call that *would*
 block, turning a host name into an address, runs on a worker with the screen
 saying what it is doing.
+
+## The online status
+
+A port that shows it (AlphaVita) calls `OnlineLobby::keepStatus` every frame no online
+screen is up. **Only a console on an account logs in for it**: the settings file keeps
+the account (`account_handle`) from the last login, so the title screen can ask at
+start-up without a visit to Profile. A login that fails is tried again after a minute,
+and nothing waits for it.
+
+In a singleplayer world the login goes, unless the world's own *Show Online Status* is on
+(`show_online_status` in its `alpha.ini`, off by default, taken off a world that comes
+from another console). Then `notePlayingAlone` sends the ordinary `StillPlaying`, which
+the server calls singleplayer for a console with no session. The hours count as well.
+
+**The player's own answer is above all of that** (`settings::OnlineStatus`, *Online
+Status* on AlphaVita's Profile screen, `online_status` in the settings file):
+
+| Answer | Logs in | Seen by friends |
+|---|---|---|
+| Show Status | from the title screen on | always, and in worlds that say so |
+| Show only when Playing Online | for the online screens | in a session, hidden until then |
+| Show Offline | for the online screens | never |
+
+Hiding is the server's: `SetStatus` (`Client::setShown`), said first after every login
+and repeated until it is answered. A server from before protocol 11
+refuses this build at `Hello`, so it has to be updated first. A host who hides is kept out of the public list as well.
+`Goodbye` goes out whenever a login ends (`Connection::end`), for every port, so that
+friends do not see somebody for the server's 60 s of silence.
+
+Protocol 10's `StillPlayingIn` would say it outright; this build does not send it yet.
 
 ## A guest's save
 

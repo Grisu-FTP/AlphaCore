@@ -5,6 +5,7 @@
 #include "core/play/online_lobby.hpp"
 #include "framework.hpp"
 
+#include <cstdio>
 #include <deque>
 #include <vector>
 
@@ -24,8 +25,10 @@ std::string consoleName()
 // A console without a network.
 class NoNetwork : public play::OnlinePlatform {
 public:
+    int asked = 0;
     bool startNetwork(std::string* error) override
     {
+        ++asked;
         *error = "There is no network.";
         return false;
     }
@@ -197,4 +200,95 @@ TEST(a_session_taken_for_a_world_holds_the_login)
     CHECK(!c.lobby.live());
     c.lobby.stopLogin();
     CHECK(c.lobby.online() == nullptr);
+}
+
+TEST(the_online_status_is_only_for_a_console_on_an_account)
+{
+    Console none;
+    for (u32 ms = 0; ms < 200000; ms += 1000) {
+        none.lobby.pump(ms, false);
+        none.lobby.keepStatus(true, ms);
+        none.lobby.notePlayingAlone(ms);
+    }
+    CHECK(none.lobby.online() == nullptr);
+    CHECK_EQ(none.platform.asked, 0);
+
+    // The settings remember the account, so a start needs no visit to Profile.
+    Console on;
+    on.settings.accountHandle = "steve";
+    on.settings.accountName = "Steve";
+    on.lobby.init(on.platform, on.fs, &on.settings, consoleName);
+    CHECK(on.lobby.linked());
+    CHECK_EQ(on.lobby.accountText(), std::string("Steve"));
+    on.lobby.keepStatus(false, 0);
+    CHECK_EQ(on.platform.asked, 0);
+    on.lobby.keepStatus(true, 0);
+    CHECK_EQ(on.platform.asked, 1);
+    // One that failed is tried again, and not every frame.
+    for (u32 ms = 0; ms < 59000; ms += 16) {
+        on.lobby.pump(ms, false);
+        on.lobby.keepStatus(true, ms);
+    }
+    CHECK_EQ(on.platform.asked, 1);
+    on.lobby.keepStatus(true, 61000);
+    CHECK_EQ(on.platform.asked, 2);
+    on.lobby.keepStatus(false, 61016);
+    CHECK(on.lobby.online() == nullptr);
+}
+
+TEST(another_server_forgets_the_account_in_the_settings)
+{
+    Console c;
+    c.settings.accountHandle = "steve";
+    c.lobby.init(c.platform, c.fs, &c.settings, consoleName);
+    CHECK(!c.lobby.takeAccountChanged());
+    CHECK(c.lobby.setServerUrl("https://example.org"));
+    CHECK(!c.lobby.linked());
+    CHECK(c.settings.accountHandle.empty());
+    CHECK(c.lobby.takeAccountChanged());
+    CHECK(!c.lobby.takeAccountChanged());
+}
+
+TEST(only_a_player_who_shows_their_status_connects_for_it)
+{
+    for (const settings::OnlineStatus status :
+         {settings::OnlineStatus::PlayingOnline, settings::OnlineStatus::Hidden}) {
+        Console c;
+        c.settings.accountHandle = "steve";
+        c.settings.onlineStatus = status;
+        c.lobby.init(c.platform, c.fs, &c.settings, consoleName);
+        CHECK(c.lobby.linked());
+        CHECK(!c.lobby.showsStatus());
+        c.lobby.keepStatus(true, 0);
+        CHECK_EQ(c.platform.asked, 0);
+        // Changed on the menu, it takes effect at once.
+        c.settings.onlineStatus = settings::OnlineStatus::Show;
+        c.lobby.keepStatus(true, 16);
+        CHECK_EQ(c.platform.asked, 1);
+        c.settings.onlineStatus = status;
+        c.lobby.keepStatus(true, 32);
+        CHECK(c.lobby.online() == nullptr);
+    }
+}
+
+TEST(an_online_status_is_a_word_in_the_settings_file)
+{
+    for (int i = 0; i < settings::kOnlineStatusCount; ++i) {
+        settings::OnlineStatus read = settings::OnlineStatus::Show;
+        CHECK(settings::onlineStatusFromToken(
+            settings::onlineStatusToken(settings::OnlineStatus(i)), &read));
+        CHECK(read == settings::OnlineStatus(i));
+    }
+    settings::OnlineStatus kept = settings::OnlineStatus::Hidden;
+    CHECK(!settings::onlineStatusFromToken("invisible", &kept));
+    CHECK(kept == settings::OnlineStatus::Hidden);
+
+    io::PosixFileSystem fs;
+    const char* path = "/tmp/3dalpha_online_status.ini";
+    settings::GameSettings written, read;
+    written.onlineStatus = settings::OnlineStatus::PlayingOnline;
+    settings::saveSettings(fs, path, written);
+    CHECK(settings::loadSettings(fs, path, &read));
+    CHECK(read.onlineStatus == settings::OnlineStatus::PlayingOnline);
+    std::remove(path);
 }

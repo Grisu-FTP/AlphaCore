@@ -89,6 +89,8 @@ public:
                bool hosting, u32 nowMs);
 
     void end();
+    // How `begin` was told to number the peers.
+    bool hosting() const { return hosting_; }
 
     // Once a frame, before anything reads the world. Reads everything the
     // socket has, drives the login and the punches, and leaves game frames for

@@ -3,13 +3,13 @@
 // The console's side of AlphaComputer: logging in, staying logged in, opening a
 // session, finding one, and the two account errands the Profile screen runs.
 //
-// **Nothing here runs unless somebody asks for it.** No login happens at boot,
-// none happens when a world is opened, and none happens on the way to the title
-// screen. A player who never touches multiplayer never sends a packet and never
-// waits for one: `begin` is called from the Profile screen and from the
-// Internet rows of the multiplayer menu, and from nowhere else. That is a
-// requirement and not an optimisation -- a single-player game that pauses for a
-// server it does not need is a worse game than one with no server at all.
+// **Nothing here runs unless somebody asks for it.** A player who never touches
+// multiplayer never sends a packet and never waits for one: `begin` is called for
+// the Profile screen and the Internet rows of the multiplayer menu, and, by a port
+// that shows the online status, for a console that is on an account
+// (`OnlineLobby::keepStatus`). That is a requirement and not an optimisation -- a
+// single-player game that pauses for a server it does not need is a worse game than
+// one with no server at all.
 //
 // **It never blocks either.** Every call returns immediately; `pump` reads
 // whatever the transport already has and sends whatever is due. The one thing
@@ -154,6 +154,10 @@ struct Login {
     // core/net/ac_identity.hpp. A label for the server's pages, never part of
     // who the player is. Empty is sent as `kPortOther`.
     std::string port;
+
+    // The version of the game, `a1.1.2`: for friends to see, and to be introduced only
+    // to a console on the same one. Empty is introduced to everybody.
+    std::string version;
 };
 
 class Client {
@@ -169,6 +173,11 @@ public:
     // Back to Idle, sending nothing. The caller that is closing a session
     // should close it first -- see `closeSession`.
     void end();
+
+    // Tells the server that this console is going, so that its friends and its session
+    // need not wait for the silence. Once and unanswered: a lost one costs the server's
+    // timeout. For just before `end`.
+    void goodbye();
 
     // One frame's worth: re-sends what is due, expires what has waited too
     // long, and sends a keep-alive when one is owed. Datagrams arrive through
@@ -215,6 +224,13 @@ public:
     // `beside` is who else is playing on this console; a change is told at once
     // rather than a cadence later. Protocol 8.
     void notePlaying(u32 nowMs, const BesideList& beside = BesideList());
+
+    // **Whether this player's friends see them.** Kept from login to login. Every login
+    // starts shown at the server, so hiding is said right after each one, and again
+    // until it is answered.
+    void setShown(bool shown) { shown_ = shown; }
+    // This server is too old to hide anybody.
+    bool cannotHide() const { return statusUnknown_; }
 
     // What the server has credited this console, in seconds, as of the last
     // PlaytimeAck. Zero until one arrives, which is not the same as zero
@@ -284,12 +300,14 @@ private:
         Close,
         List,
         Join,
+        Status,
     };
 
     void sendPending(u32 nowMs);
     void startRequest(Pending pending, u32 nowMs);
     void fail(const std::string& reason);
     bool transmit(const ClientMsg& msg);
+    bool statusOwed() const { return shown_ != toldShown_ && !statusUnknown_; }
 
     // A request that arrives while the login is still going is kept until the
     // login lands rather than being refused: the Profile screen's Link button
@@ -332,6 +350,9 @@ private:
     u32 playtimeSeconds_ = 0;
     u16 lastCreditedS_ = 0;
     bool playtimeKnown_ = false;
+    bool shown_ = true;
+    bool toldShown_ = true;  // what the server holds for this login
+    bool statusUnknown_ = false;
     // The time the last `pump` was given: this object's idea of "now" between
     // pumps, which is when a request asked for in between is started.
     u32 clockMs_ = 0;

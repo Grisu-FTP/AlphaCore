@@ -95,6 +95,7 @@ Login vectorLogin()
     login.hasPlatformName = true;
     login.platformName = "Grisu";
     login.port = kPort3DAlpha;
+    login.version = "a1.1.2";
     return login;
 }
 
@@ -896,4 +897,69 @@ TEST(a_malformed_datagram_from_the_server_is_counted_and_ignored)
     CHECK(!client.onDatagram(junk, sizeof(junk), 100));
     CHECK(client.ready());
     CHECK(client.takeEvent() == Event::None);
+}
+
+TEST(a_player_who_hides_says_so_before_anything_else)
+{
+    FakeTransport transport;
+    Client client;
+    client.setShown(false);
+    logIn(&client, &transport, test::kAcAuthOkUnlinked, sizeof(test::kAcAuthOkUnlinked), 0);
+    CHECK_SENT(transport, test::kAcSetStatusHidden);
+
+    // Asked for meanwhile, and sent once the server has answered.
+    client.requestLinkCode();
+    CHECK_SENT(transport, test::kAcSetStatusHidden);
+    client.pump(kRetryMs + 10);
+    CHECK_SENT(transport, test::kAcSetStatusHidden);
+    CHECK(client.onDatagram(test::kAcStatusSetHidden, sizeof(test::kAcStatusSetHidden), 1000));
+    client.pump(1010);
+    CHECK_SENT(transport, test::kAcRequestLinkCode);
+    CHECK(!client.cannotHide());
+}
+
+TEST(hiding_that_is_never_answered_does_not_end_the_login)
+{
+    FakeTransport transport;
+    Client client;
+    client.setShown(false);
+    logIn(&client, &transport, test::kAcAuthOkUnlinked, sizeof(test::kAcAuthOkUnlinked), 0);
+    for (u32 t = 100; t < kServerTimeoutMs - 1000; t += 100) {
+        client.pump(t);
+        CHECK(client.ready());
+    }
+    CHECK_SENT(transport, test::kAcSetStatusHidden);
+}
+
+TEST(a_server_too_old_to_hide_anybody_is_asked_once)
+{
+    FakeTransport transport;
+    Client client;
+    client.setShown(false);
+    logIn(&client, &transport, test::kAcAuthOkUnlinked, sizeof(test::kAcAuthOkUnlinked), 0);
+    client.requestLinkCode();
+    client.takeEvent();
+    std::vector<u8> error = {'A', 'C', 'M', 'P', 0xFF, 0, 15};
+    const std::string reason = "unknown message";
+    error.insert(error.end(), reason.begin(), reason.end());
+    CHECK(client.onDatagram(error.data(), error.size(), 20));
+    CHECK(client.cannotHide());
+    // It is no refusal of what the player asked for.
+    CHECK(client.takeEvent() == Event::None);
+    client.pump(30);
+    CHECK_SENT(transport, test::kAcRequestLinkCode);
+}
+
+TEST(a_player_who_shows_sends_nothing_about_it_and_a_goodbye_needs_a_login)
+{
+    FakeTransport transport;
+    Client client;
+    client.goodbye();
+    CHECK_EQ(int(transport.count()), 0);
+    logIn(&client, &transport, test::kAcAuthOkUnlinked, sizeof(test::kAcAuthOkUnlinked), 0);
+    const usize before = transport.count();
+    client.pump(20);
+    CHECK_EQ(int(transport.count()), int(before));
+    client.goodbye();
+    CHECK_SENT(transport, test::kAcGoodbye);
 }

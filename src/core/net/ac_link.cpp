@@ -46,6 +46,7 @@ void Connection::end()
 {
     client_.closeSession();
     client_.pump(nowMs_);
+    client_.goodbye();
     client_.end();
     transport_ = nullptr;
     for (Peer& peer : peers_) {

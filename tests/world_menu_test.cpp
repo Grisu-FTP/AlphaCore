@@ -227,3 +227,33 @@ TEST(a_server_is_changed_only_when_it_is_done)
     CHECK(problem.empty());
     CHECK(menu.press(1, 0, &problem) == ServerMenu::Press::NotMine);
 }
+
+TEST(the_online_status_is_one_worlds_and_needs_an_account)
+{
+    Card card;
+    card.make("World1");
+    card.make("World2");
+    card.menu.edit(card.menu.worlds()[0]);
+    const std::string shown = card.menu.editedName();
+    std::vector<MenuRow> rows;
+    card.menu.extraRows(&rows);
+    CHECK(find(rows, kExOnline) == nullptr);
+    rows.clear();
+    card.menu.extraRows(&rows, true);
+    CHECK(find(rows, kExOnline) != nullptr);
+    CHECK(!card.menu.target()->showOnlineStatus);
+    CHECK(card.menu.press(kExOnline, 0) == WorldMenu::Press::Changed);
+
+    settings::WorldSettings read;
+    settings::loadWorldSettings(card.fs, card.menu.editedDir(), &read);
+    CHECK(read.showOnlineStatus);
+    card.menu.edit(card.menu.worlds()[1]);
+    CHECK(!card.menu.target()->showOnlineStatus);
+    card.menu.beginCreate();
+    CHECK(!card.menu.target()->showOnlineStatus);
+
+    // Nor does it come along with a copy from another console.
+    card.menu.imported(shown);
+    settings::loadWorldSettings(card.fs, world::worldPath(card.dir.path, shown), &read);
+    CHECK(!read.showOnlineStatus);
+}

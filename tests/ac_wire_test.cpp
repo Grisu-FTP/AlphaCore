@@ -83,6 +83,7 @@ TEST(every_client_message_encodes_to_the_servers_own_bytes)
     hello.identity = "3ds:000123456789";
     std::memset(hello.publicKey, 0x2a, kPublicKeySize);
     hello.port = kPort3DAlpha;
+    hello.version = "a1.1.2";
     CHECK_ENCODES(hello, test::kAcHello);
 
     // Protocol 6. Both Switch builds send `switch:` identities; the port is the
@@ -121,6 +122,10 @@ TEST(every_client_message_encodes_to_the_servers_own_bytes)
     with.beside.add("Guest 1", true);
     with.beside.add("Anna", false);
     CHECK_ENCODES(with, test::kAcStillPlayingWith);
+    CHECK_ENCODES(withToken(ClientKind::Goodbye), test::kAcGoodbye);
+    ClientMsg hide = withToken(ClientKind::SetStatus);
+    hide.shown = false;
+    CHECK_ENCODES(hide, test::kAcSetStatusHidden);
     CHECK_ENCODES(withToken(ClientKind::CloseSession), test::kAcCloseSession);
     CHECK_ENCODES(withToken(ClientKind::RequestLinkCode), test::kAcRequestLinkCode);
     CHECK_ENCODES(withToken(ClientKind::Unlink), test::kAcUnlink);

@@ -7,6 +7,13 @@
 
 namespace mc::play {
 
+namespace {
+
+// How long after a failure the online status is tried again. Nobody is watching it.
+constexpr u32 kStatusRetryMs = 60000;
+
+}  // namespace
+
 void OnlineLobby::init(OnlinePlatform& platform, io::FileSystem& fs,
                        settings::GameSettings* settings, LoginName loginName)
 {
@@ -14,6 +21,10 @@ void OnlineLobby::init(OnlinePlatform& platform, io::FileSystem& fs,
     fs_ = &fs;
     settings_ = settings;
     loginName_ = loginName;
+    if (settings_ != nullptr) {
+        accountHandle_ = settings_->accountHandle;
+        accountLabel_ = settings_->accountName;
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -29,7 +40,11 @@ void OnlineLobby::startLogin(bool hosting)
                                 : std::string(net::ac::kDefaultServerUrl);
     // **`hosting` decides how peers are numbered**, so it is given at `start` rather than
     // after: a host hands out node 2 upwards and a guest only ever talks to node 1.
-    // `setHosting` covers a login that is already up when Host is pressed.
+    // A login that is already up for the other end is replaced, unless a session has it.
+    if (!live_ && host_ == nullptr && guest_ == nullptr && !online_->numbersFor(hosting)) {
+        online_->stop();
+        spent_ = false;
+    }
     online_->start(url, hosting);
     online_->setHosting(hosting);
     message_.clear();
@@ -43,6 +58,66 @@ void OnlineLobby::stopLogin()
     online_->stop();
     online_.reset();
     message_.clear();
+    spent_ = false;
+}
+
+void OnlineLobby::keepStatus(bool wanted, u32 nowMs)
+{
+    if (live_ || share_ != nullptr) {
+        return;
+    }
+    // **Stopping would wait for the lookup**, which can be seconds, so it is let finish.
+    if (online_ != nullptr && online_->stage() == Online::Stage::Resolving) {
+        return;
+    }
+    wanted = wanted && (linked() || linkAsked_) && status() == settings::OnlineStatus::Show;
+    if (!wanted || spent_) {
+        stopLogin();
+    }
+    if (!wanted) {
+        statusFailed_ = false;
+        return;
+    }
+    if (online_ != nullptr && online_->stage() == Online::Stage::Failed) {
+        if (!statusFailed_) {
+            statusFailed_ = true;
+            statusFailedAtMs_ = nowMs;
+        }
+        if (nowMs - statusFailedAtMs_ < kStatusRetryMs) {
+            return;
+        }
+    } else if (online_ != nullptr) {
+        statusFailed_ = false;
+        return;
+    }
+    statusFailed_ = false;
+    startLogin(false);
+}
+
+void OnlineLobby::notePlayingAlone(u32 nowMs)
+{
+    if (online_ != nullptr && online_->ready() && !live_ && showsStatus()) {
+        online_->notePlaying(nowMs, net::BesideList());
+    }
+}
+
+void OnlineLobby::rememberAccount(const std::string& handle, const std::string& label)
+{
+    if (handle == accountHandle_ && label == accountLabel_) {
+        return;
+    }
+    accountHandle_ = handle;
+    accountLabel_ = label;
+    if (settings_ != nullptr) {
+        settings_->accountHandle = handle;
+        settings_->accountName = label;
+        accountChanged_ = true;
+    }
+}
+
+bool OnlineLobby::takeAccountChanged()
+{
+    return std::exchange(accountChanged_, false);
 }
 
 std::string OnlineLobby::username() const
@@ -70,8 +145,8 @@ bool OnlineLobby::setServerUrl(const std::string& text)
     }
     settings_->serverUrl = url;
     // A different server is a different account and a different identity binding.
-    accountHandle_.clear();
-    accountLabel_.clear();
+    rememberAccount(std::string(), std::string());
+    linkAsked_ = false;
     stopLogin();
     startLogin(false);
     return true;
@@ -90,6 +165,7 @@ void OnlineLobby::toggleLink()
         message_ = "Unlinking...";
     } else {
         online_->client().requestLinkCode();
+        linkAsked_ = spent_ = true;
         message_ = "Asking for a code...";
     }
 }
@@ -384,19 +460,32 @@ OnlineLobby::Event OnlineLobby::pump(u32 nowMs, bool arranging)
     if (online_ == nullptr) {
         return Event::None;
     }
+    // Before the login lands, so that hiding is the first thing said over it. A session
+    // that is taken for a world keeps the answer it had here.
+    const bool playing = live_ || host_ != nullptr || guest_ != nullptr;
+    online_->client().setShown(status() == settings::OnlineStatus::Show
+                               || (status() == settings::OnlineStatus::PlayingOnline && playing));
     online_->pump(nowMs);
     pumpEvents();
+    if (message_.empty() && status() == settings::OnlineStatus::Hidden
+        && online_->client().cannotHide()) {
+        message_ = "This server cannot hide you from your friends.";
+    }
 
     if (arranging && online_->ready()) {
         // **Asked for once, and only once the server has said hello**: neither a host's
         // code nor a guest's introduction can be requested before the login is Ready.
         if (!asked_) {
             if (hosting_) {
-                online_->client().hostSession(worldName_, u8(net::link::kMaxGuests + 1), false);
+                // The public list names its hosts, so one who hides is not in it. The code
+                // works all the same.
+                const bool unlisted = status() == settings::OnlineStatus::Hidden;
+                online_->client().hostSession(worldName_, u8(net::link::kMaxGuests + 1),
+                                              unlisted);
             } else if (!joinCode_.empty()) {
                 online_->client().joinByCode(joinCode_);
             }
-            asked_ = true;
+            asked_ = spent_ = true;
         }
         // **A host opens its lobby as soon as it is logged in, not when somebody
         // arrives**: the session has to exist before a guest can be welcomed into it, and
@@ -421,8 +510,8 @@ OnlineLobby::Event OnlineLobby::pump(u32 nowMs, bool arranging)
 
     // Remembered rather than read from the client every frame: see `accountHandle_`.
     if (online_->ready()) {
-        accountHandle_ = online_->client().accountHandle();
-        accountLabel_ = online_->client().displayName();
+        rememberAccount(online_->client().accountHandle(), online_->client().displayName());
+        linkAsked_ = linkAsked_ && spent_;  // a login since the code has the answer
     }
 
     if (share_ == nullptr) {

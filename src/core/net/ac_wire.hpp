@@ -50,10 +50,17 @@ namespace mc::net::ac {
 // 7 added `PunchNowGuest`: a host is told whose save the guest it is being
 // introduced to plays. See core/net/guest_saves.hpp.
 // 8 added `StillPlayingWith`: who else is playing on this console.
-inline constexpr u16 kProtocol = 8;
+// 9 changed only the desktop login. 10 added the **version of the game** to `Hello`,
+// which friends are shown and which keeps two versions from being introduced; and
+// messages this build does not send yet. 11 added `Goodbye` and `SetStatus`. A server
+// from before 10 refuses this build at `Hello`.
+inline constexpr u16 kProtocol = 11;
 
 // The first protocol whose `Hello` carries a port.
 inline constexpr u16 kPortSince = 6;
+// And the first whose `Hello` carries the version of the game, at most this long.
+inline constexpr u16 kVersionSince = 10;
+inline constexpr usize kMaxVersion = 16;
 
 // "ACMP".
 inline constexpr u8 kMagic[4] = {0x41, 0x43, 0x4d, 0x50};
@@ -157,6 +164,13 @@ enum class ClientKind : u8 {
     // it, sent in `StillPlaying`'s place: the token, then who the others are.
     // The whole list every time, so a lost one is put right by the next.
     StillPlayingWith = 0x14,
+    // Protocol 11, both. A server older than that answers them with an `Error` that
+    // begins "unknown message".
+    //
+    // This console is going. The token alone, and never answered.
+    Goodbye = 0x16,
+    // Whether friends see this player, `shown`. Answered with `StatusSet`.
+    SetStatus = 0x17,
 };
 
 // One struct with every field rather than a variant: the set is small, the
@@ -171,6 +185,8 @@ struct ClientMsg {
     // Which build this is (`kPortAlphaSwitch`, ...), sent from `kPortSince`.
     // Empty is sent as it is, and the server files it as "other".
     std::string port;
+    // `a1.1.2`, sent from `kVersionSince`. Empty is a build that does not say.
+    std::string version;
 
     u8 signature[kSignatureSize] = {};
     bool hasPlatformName = false;
@@ -193,6 +209,8 @@ struct ClientMsg {
     u64 sessionId = 0;
 
     bool connected = false;
+
+    bool shown = true;
 
     BesideList beside;
 };
@@ -223,6 +241,8 @@ enum class ServerKind : u8 {
     Unlinked = 0x2D,
     // Protocol 4, the answer to `StillPlaying`.
     PlaytimeAck = 0x13,
+    // Protocol 11, the answer to `SetStatus`.
+    StatusSet = 0x18,
     Error = 0xFF,
 };
 
@@ -273,6 +293,8 @@ struct ServerMsg {
     // half a minute. See AlphaComputer's `PLAYTIME_MAX_STEP`.
     u16 creditedS = 0;
     u32 totalS = 0;
+
+    bool shown = true;
 };
 
 // False for anything that is not a whole, well-formed message of a kind this

@@ -332,6 +332,9 @@ bool encodeClient(const ClientMsg& msg, std::vector<u8>* out)
         if (msg.protocol >= kPortSince) {
             w.string(msg.port, kMaxName);
         }
+        if (msg.protocol >= kVersionSince) {
+            w.string(msg.version, kMaxVersion);
+        }
         break;
     case ClientKind::Auth:
         w.bytes(msg.signature, kSignatureSize);
@@ -339,10 +342,15 @@ bool encodeClient(const ClientMsg& msg, std::vector<u8>* out)
         break;
     case ClientKind::Keepalive:
     case ClientKind::StillPlaying:
+    case ClientKind::Goodbye:
     case ClientKind::CloseSession:
     case ClientKind::RequestLinkCode:
     case ClientKind::Unlink:
         w.bytes(msg.token, kTokenSize);
+        break;
+    case ClientKind::SetStatus:
+        w.bytes(msg.token, kTokenSize);
+        w.boolean(msg.shown);
         break;
     case ClientKind::StillPlayingWith:
         w.bytes(msg.token, kTokenSize);
@@ -454,6 +462,12 @@ bool decodeServer(const u8* data, usize size, ServerMsg* out)
     case ServerKind::PlaytimeAck:
         out->kind = ServerKind::PlaytimeAck;
         if (!r.u16v(&out->creditedS) || !r.u32v(&out->totalS)) {
+            return false;
+        }
+        break;
+    case ServerKind::StatusSet:
+        out->kind = ServerKind::StatusSet;
+        if (!r.boolean(&out->shown)) {
             return false;
         }
         break;

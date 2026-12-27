@@ -42,6 +42,8 @@ void Client::begin(const Endpoint& server, const Login& login, UdpTransport* tra
     handshakeRestarted_ = false;
     staleAuthFails_ = 0;
     relogged_ = false;
+    toldShown_ = true;
+    statusUnknown_ = false;
 
     startRequest(Pending::Hello, nowMs);
 }
@@ -53,6 +55,17 @@ void Client::end()
     queued_ = Pending::None;
     transport_ = nullptr;
     std::memset(token_, 0, sizeof(token_));
+}
+
+void Client::goodbye()
+{
+    if (state_ != State::Ready) {
+        return;
+    }
+    ClientMsg msg;
+    msg.kind = ClientKind::Goodbye;
+    std::memcpy(msg.token, token_, kTokenSize);
+    transmit(msg);
 }
 
 Event Client::takeEvent()
@@ -124,6 +137,7 @@ void Client::sendPending(u32 nowMs)
         msg.identity = login_.identity;
         std::memcpy(msg.publicKey, login_.publicKey, kPublicKeySize);
         msg.port = login_.port.empty() ? std::string(kPortOther) : login_.port;
+        msg.version = login_.version;
         break;
     case Pending::Auth: {
         ++authSends_;
@@ -172,6 +186,10 @@ void Client::sendPending(u32 nowMs)
             msg.local = transport_->localEndpoint();
             msg.hasLocal = msg.local.valid();
         }
+        break;
+    case Pending::Status:
+        msg.kind = ClientKind::SetStatus;
+        msg.shown = shown_;
         break;
     }
 
@@ -233,6 +251,13 @@ void Client::pump(u32 nowMs)
     }
 
     if (pending_ != Pending::None) {
+        if (pending_ == Pending::Status && nowMs - startedAtMs_ > kRequestTimeoutMs) {
+            // **Nobody is waiting for this one**, and a game may be running over the
+            // login: it makes way for whatever else is due and is asked again. A server
+            // that is really gone is `kServerTimeoutMs`'s to notice.
+            pending_ = Pending::None;
+            return;
+        }
         if (nowMs - startedAtMs_ > kRequestTimeoutMs) {
             // A login that never landed is a different sentence from an errand
             // that did not: one means the server cannot be reached at all.
@@ -255,6 +280,11 @@ void Client::pump(u32 nowMs)
         const Pending next = queued_;
         queued_ = Pending::None;
         startRequest(next, nowMs);
+        return;
+    }
+
+    if (statusOwed()) {
+        startRequest(Pending::Status, nowMs);
         return;
     }
 
@@ -355,6 +385,12 @@ bool Client::onDatagram(const u8* data, usize size, u32 nowMs)
         // allowance also runs out on the clock rather than lasting for ever.
         staleAuthFails_ = authSends_ > 1 ? authSends_ - 1 : 0;
         staleAuthUntilMs_ = nowMs + kRequestTimeoutMs;
+        // **Before anything else is asked for**: until the server knows, a player who
+        // hides is seen.
+        toldShown_ = true;
+        if (statusOwed()) {
+            startRequest(Pending::Status, nowMs);
+        }
         return true;
 
     case ServerKind::AuthFail:
@@ -404,7 +440,8 @@ bool Client::onDatagram(const u8* data, usize size, u32 nowMs)
             && (!relogged_ || i32(nowMs - reloggedAtMs_) >= i32(kReloginGuardMs))) {
             relogged_ = true;
             reloggedAtMs_ = nowMs;
-            const Pending resume = pending_ != Pending::None ? pending_ : queued_;
+            const bool errand = pending_ != Pending::None && pending_ != Pending::Status;
+            const Pending resume = errand ? pending_ : queued_;
             state_ = State::Connecting;
             queued_ = resume;
             helloSends_ = 0;
@@ -433,6 +470,13 @@ bool Client::onDatagram(const u8* data, usize size, u32 nowMs)
         playtimeSeconds_ = msg.totalS;
         lastCreditedS_ = msg.creditedS;
         playtimeKnown_ = true;
+        return true;
+
+    case ServerKind::StatusSet:
+        toldShown_ = msg.shown;
+        if (pending_ == Pending::Status) {
+            pending_ = Pending::None;
+        }
         return true;
 
     case ServerKind::LinkCode:
@@ -495,6 +539,14 @@ bool Client::onDatagram(const u8* data, usize size, u32 nowMs)
         return true;
 
     case ServerKind::Error:
+        // A server from before `SetStatus`. The reason is cut to the length of what it
+        // answers, which leaves these two words. Not an errand of the player's, so
+        // nothing else is touched.
+        if (pending_ == Pending::Status && msg.reason.rfind("unknown message", 0) == 0) {
+            pending_ = Pending::None;
+            statusUnknown_ = true;
+            return true;
+        }
         // An errand was refused. The login stands: this is "no such session" or
         // "this console is not linked", not a reason to log in again.
         pending_ = Pending::None;

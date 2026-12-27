@@ -88,6 +88,16 @@ bool WorldMenu::has(const std::string& name) const
     return false;
 }
 
+void WorldMenu::imported(const std::string& name)
+{
+    const std::string dir = world::worldPath(savesDir_, name);
+    settings::WorldSettings world;
+    if (settings::loadWorldSettings(*fs_, dir, &world) && world.showOnlineStatus) {
+        world.showOnlineStatus = false;
+        settings::saveWorldSettings(*fs_, dir, world);
+    }
+}
+
 void WorldMenu::setLive(settings::WorldSettings* world, const std::string& dir,
                         const std::string& name)
 {
@@ -226,7 +236,7 @@ void WorldMenu::settingsRows(std::vector<MenuRow>* out, bool canExport) const
     out->push_back(button(kWsBack, "Back", true, 4));
 }
 
-void WorldMenu::extraRows(std::vector<MenuRow>* out) const
+void WorldMenu::extraRows(std::vector<MenuRow>* out, bool onAccount) const
 {
     const settings::WorldSettings* w = target();
     const auto flag = [&](int id, const char* name, bool settings::WorldSettings::*which) {
@@ -238,6 +248,9 @@ void WorldMenu::extraRows(std::vector<MenuRow>* out) const
     flag(kExFence, "Improved fences", &settings::WorldSettings::improvedFencePlacement);
     flag(kExSlab, "Improved slabs", &settings::WorldSettings::improvedSlabPlacement);
     flag(kExBridge, "Bedrock-Style Bridging", &settings::WorldSettings::bedrockBridging);
+    if (onAccount) {
+        flag(kExOnline, "Show Online Status", &settings::WorldSettings::showOnlineStatus);
+    }
     if (creating_) {
         // It belongs to the world and is written into level.dat when it is made, so the
         // row is only here while one is being created.
@@ -295,6 +308,7 @@ bool WorldMenu::steps(int id)
     case kExFence:
     case kExSlab:
     case kExBridge:
+    case kExOnline:
         return true;
     default:
         return false;
@@ -353,6 +367,9 @@ std::string WorldMenu::explain(int id)
     case kExBridge:
         return "Place blocks in the air at your feet to bridge\nlike Bedrock Edition, without "
                "sneaking to the edge.";
+    case kExOnline:
+        return "Your friends on AlphaComputer see that you are\nplaying singleplayer. Only for "
+               "this world, whose\nname is not sent.";
     case kExSlab:
         return "Slabs can go on the top half of a block and\nmerge into a double slab like later "
                "versions.";
@@ -436,7 +453,8 @@ WorldMenu::Press WorldMenu::press(int id, int step)
     case kExBedrock:
     case kExFence:
     case kExSlab:
-    case kExBridge: {
+    case kExBridge:
+    case kExOnline: {
         settings::WorldSettings* w = writable();
         if (w == nullptr) {
             return Press::None;
@@ -445,6 +463,7 @@ WorldMenu::Press WorldMenu::press(int id, int step)
                      : id == kExBedrock ? w->fixBedrockHole
                      : id == kExFence   ? w->improvedFencePlacement
                      : id == kExSlab    ? w->improvedSlabPlacement
+                     : id == kExOnline  ? w->showOnlineStatus
                                         : w->bedrockBridging;
         flag = !flag;
         save();

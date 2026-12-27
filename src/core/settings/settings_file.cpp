@@ -230,6 +230,10 @@ bool loadSettings(io::FileSystem& fs, const char* path, GameSettings* out)
             onlinePrivacyFromToken(value, &out->onlinePrivacy);
             continue;
         }
+        if (key == "online_status") {
+            onlineStatusFromToken(value, &out->onlineStatus);
+            continue;
+        }
         if (key == "server_url") {
             out->serverUrl.assign(value);
             continue;
@@ -336,6 +340,10 @@ bool saveSettings(io::FileSystem& fs, const char* path, const GameSettings& sett
 
     text += "online_privacy=";
     text += onlinePrivacyToken(settings.onlinePrivacy);
+    text += '\n';
+
+    text += "online_status=";
+    text += onlineStatusToken(settings.onlineStatus);
     text += '\n';
 
     text += "server_url=";

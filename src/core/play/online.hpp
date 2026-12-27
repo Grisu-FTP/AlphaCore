@@ -5,7 +5,8 @@
 // runs over once two consoles have been introduced.
 //
 // **It does not exist until somebody asks for it.** `Menu` holds a null pointer
-// until the player opens the Profile screen or picks Internet, and a game that
+// until the player opens the Profile screen or picks Internet, or, where a port
+// shows the online status, while the console is on an account. A game that
 // is never played online never constructs one, never opens a socket, never
 // resolves a name and never waits for anything. That is the rule this file is
 // written to keep: single player does not pay for multiplayer, not in a
@@ -123,6 +124,13 @@ public:
 
     Stage stage() const { return stage_; }
     bool ready() const { return stage_ == Stage::Ready; }
+    // Whether the login that is up numbers its peers for this end of a session. That
+    // is settled when the socket opens, and `setHosting` cannot change it afterwards.
+    bool numbersFor(bool hosting) const
+    {
+        return (stage_ != Stage::Connecting && stage_ != Stage::Ready)
+               || connection_.hosting() == hosting;
+    }
 
     // What to put on screen: the server's own words for a refusal, or this
     // build's for a failure that never reached it.

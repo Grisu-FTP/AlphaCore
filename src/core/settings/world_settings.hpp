@@ -201,6 +201,12 @@ struct WorldSettings {
     // (off, in a joined world) and the host sees an ordinary click.
     bool bedrockBridging = false;
 
+    // **Whether friends see that this world is being played**, as "singleplayer", on a
+    // console that is on an AlphaComputer account. Neither the world nor its name is
+    // told. The world's own answer and not the console's, so another world starts with
+    // off, one that was copied from another console included (`WorldMenu::imported`).
+    bool showOnlineStatus = false;
+
     // The pack this world is drawn with, overriding the console's choice.
     // Empty -- the ordinary state -- means "follow the console", which is what
     // the menu draws as Default; `kWorldPackDevArt` means the built-in art;

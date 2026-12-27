@@ -7,7 +7,8 @@
 //
 // **Nothing here exists until a screen asks for it.** `startLogin` is the press that
 // opens an online screen. A player who never presses one never opens a socket, never
-// resolves a name and never waits.
+// resolves a name and never waits. The one exception is a console on an account, whose
+// port may keep a login up for its online status: `keepStatus`.
 //
 // A port with a road of its own to another console (the Switch's local wireless) runs
 // the same two sessions over that link: `openHost` and `joinGuest` with the link, and
@@ -40,6 +41,16 @@ public:
     // Not while a world is being played over it (`live`): `HostPlay` and `GuestPlay`
     // borrow the link, and the world opens by leaving the lobby's screen.
     void stopLogin();
+    // **The online status: a login with no screen of its own.** For every frame in which
+    // no online screen is up. While `wanted`, and only for a console that is on an
+    // account and whose player lets it show (`showsStatus`), it starts the login, and starts it again a while after it failed;
+    // otherwise it lets the login go. It never waits.
+    void keepStatus(bool wanted, u32 nowMs);
+    // The player is in a singleplayer world that says so; every frame.
+    void notePlayingAlone(u32 nowMs);
+    // The account the settings remember has changed, and they want saving. Cleared by
+    // the read.
+    bool takeAccountChanged();
     // Null while there is no login.
     Online* online() { return online_.get(); }
     const Online* online() const { return online_.get(); }
@@ -55,6 +66,8 @@ public:
     void toggleLink();
 
     bool linked() const { return !accountHandle_.empty(); }
+    // On an account, and friends may see it outside a session as well.
+    bool showsStatus() const { return linked() && status() == settings::OnlineStatus::Show; }
     std::string statusText() const;
     std::string accountText() const;
     // The code to type into the website, empty without one.
@@ -134,6 +147,11 @@ public:
     Event pumpDirect(std::string* line);
 
 private:
+    settings::OnlineStatus status() const
+    {
+        return settings_ != nullptr ? settings_->onlineStatus : settings::OnlineStatus::Show;
+    }
+    void rememberAccount(const std::string& handle, const std::string& label);
     Event pumpSession(std::string* line);
     void pumpEvents();
 
@@ -148,7 +166,15 @@ private:
     std::string message_;
     // The last account the login saw, so a row still says who this console is after
     // the socket has been let go.
+    // Kept in the settings too, which is how the next start knows there is an account.
     std::string accountHandle_, accountLabel_;
+    bool accountChanged_ = false;
+    // A code was asked for. The server says who the console became at the next login.
+    bool linkAsked_ = false;
+    // This login has had a session or asked for a link code: the status takes a new one.
+    bool spent_ = false;
+    bool statusFailed_ = false;
+    u32 statusFailedAtMs_ = 0;
 
     std::unique_ptr<HostPlay> host_;
     std::unique_ptr<GuestPlay> guest_;

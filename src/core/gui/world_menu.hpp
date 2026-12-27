@@ -51,6 +51,7 @@ enum : int {
     kExPack,
     kExPanorama,
     kExBack,
+    kExOnline,
 
     kConfirmYes = 900,
     kConfirmNo,
@@ -89,6 +90,9 @@ public:
     void refresh();
     const std::vector<world::WorldEntry>& worlds() const { return worlds_; }
     bool has(const std::string& name) const;
+    // A world by that name has just come from another console: what was chosen there
+    // about being seen is not this player's choice.
+    void imported(const std::string& name);
     // The first World<n> the card does not have.
     std::string freeName() const { return world::defaultWorldName(worlds_); }
 
@@ -123,7 +127,8 @@ public:
     void listRows(std::vector<MenuRow>* out, int firstId, u8 group) const;
     void createRows(std::vector<MenuRow>* out) const;
     void settingsRows(std::vector<MenuRow>* out, bool canExport) const;
-    void extraRows(std::vector<MenuRow>* out) const;
+    // `onAccount`: the port shows the online status and the console is on an account.
+    void extraRows(std::vector<MenuRow>* out, bool onAccount = false) const;
     // Where the convert question's lines and its one line of two buttons go: closer
     // together on a screen made short by a big GUI scale.
     struct ConvertLayout {
