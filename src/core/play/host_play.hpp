@@ -69,9 +69,10 @@ public:
     // and its seed is known (`world` is what a guest needs in order to generate
     // terrain for it, and what its own build is checked against). False with
     // `*error` when no lobby was opened: a platform with another road -- a
-    // beacon on the air -- brings its link up and calls `openOnline` instead.
-    bool open(const std::string& worldName, const std::string& hostName,
-              const net::link::GeneratorId& world, std::string* error);
+    // beacon on the air -- overrides this, brings its link up and calls `openOnline`.
+    // Virtual because `serveWorld` calls it and knows only this class.
+    virtual bool open(const std::string& worldName, const std::string& hostName,
+                      const net::link::GeneratorId& world, std::string* error);
 
     // **The session and the world at once, over a link that is already up**:
     // a connection the rendezvous server has introduced this console through

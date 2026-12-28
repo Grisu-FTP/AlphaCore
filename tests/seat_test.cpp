@@ -17,6 +17,7 @@
 #include "core/play/host_play.hpp"
 #include "core/play/local_player.hpp"
 #include "core/play/net_play.hpp"
+#include "core/play/open_world.hpp"
 #include "core/render/chunk_renderer.hpp"
 #include "core/render/world_streamer.hpp"
 #include "core/world/any_storage.hpp"
@@ -558,6 +559,40 @@ struct Air {
 };
 
 }  // namespace
+
+// A platform whose link is a beacon on the air: `serveWorld` has to reach its `open`, or
+// nobody can ever join a world hosted there.
+TEST(serving_a_world_opens_the_session_the_platform_brings_up)
+{
+    struct BeaconHost final : play::HostPlay {
+        bool open(const std::string& worldName, const std::string& hostName,
+                  const link::GeneratorId& world, std::string*) override
+        {
+            opened = worldName + "/" + hostName;
+            seed = world.seed;
+            return true;
+        }
+        std::string opened;
+        i64 seed = 0;
+    };
+
+    WorldDir dir;
+    View view;
+    CHECK(view.streamer.open(dir.path, kDistance, 1000));
+    {
+        BeaconHost host;
+        play::Serving serving;
+        serving.worldName = "World";
+        serving.hostName = "Host";
+        std::string error;
+        CHECK(play::serveWorld(host, view.streamer, settings::WorldSettings{}, serving, &error));
+        CHECK_EQ(host.opened, std::string("World/Host"));
+        CHECK_EQ(host.seed, i64(123));
+        view.streamer.setBlockWatcher(nullptr, nullptr);
+        host.close("done");
+    }
+    view.streamer.close(5000);
+}
 
 TEST(two_players_on_one_console_join_a_host_over_a_link_that_loses_datagrams)
 {
