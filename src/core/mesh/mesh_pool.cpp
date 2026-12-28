@@ -12,6 +12,7 @@ void MeshPool::start(int slots, bool threaded, int quadReserve)
     for (int i = 0; i < slots; ++i) {
         auto slot = std::make_unique<Slot>();
         slot->builder.setGreedy(greedy_);
+        slot->builder.setMergeStillWater(mergeStillWater_);
         slot->builder.setCubeFormat(format_);
         slot->builder.setSnowHidesFloor(snowHidesFloor_);
         slot->builder.setSnowLayersInCubes(snowLayersInCubes_);
@@ -230,6 +231,17 @@ void MeshPool::setSnowLayersInCubes(bool on)
     for (auto& slot : slots_) {
         if (slot->state == State::Free) {
             slot->builder.setSnowLayersInCubes(on);
+        }
+    }
+}
+
+void MeshPool::setMergeStillWater(bool on)
+{
+    mergeStillWater_ = on;
+    std::lock_guard<std::mutex> guard(lock_);
+    for (auto& slot : slots_) {
+        if (slot->state == State::Free) {
+            slot->builder.setMergeStillWater(on);
         }
     }
 }

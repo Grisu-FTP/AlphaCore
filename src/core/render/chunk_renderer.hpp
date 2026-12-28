@@ -62,6 +62,7 @@ public:
         int empty = 0;       // sections meshed to nothing this frame
         int refused = 0;     // meshes the pool could not place
         usize drawnBytes = 0;
+        bool reused = false;  // the walk was last frame's: nothing it reads had changed
     };
 
     // The allocator must outlive the renderer.
@@ -123,6 +124,9 @@ public:
     // `eye` is where the camera is within its chunk (x and z from the chunk's
     // corner, y absolute) and enables hiding sections behind nearer solid
     // ground; leave it null to cull by frustum and visibility masks only.
+    //
+    // The walk itself is skipped while neither the camera nor the field has changed since
+    // the last one (`SectionField::revision`). Everything after it still runs.
     void beginFrame(u32 frame, const Frustum& frustum, i32 cameraChunkX, int cameraSectionY,
                     i32 cameraChunkZ, const Vec3* eye = nullptr);
 
@@ -184,6 +188,21 @@ private:
     VboPool pool_;
     SizeClasses classes_;
 
+    // What `visible_` was built from.
+    struct WalkedFrom {
+        bool valid = false;
+        u64 revision = 0;
+        Frustum frustum;
+        i32 chunkX = 0;
+        i32 chunkZ = 0;
+        int sectionY = 0;
+        bool hasEye = false;
+        Vec3 eye{};
+    };
+    bool walkStands(const Frustum& frustum, i32 cameraChunkX, int cameraSectionY,
+                    i32 cameraChunkZ, const Vec3* eye) const;
+
+    WalkedFrom walked_;
     VisibleSet visible_;
     std::vector<VisibleSection> meshQueue_;
     std::vector<Resident> residents_;

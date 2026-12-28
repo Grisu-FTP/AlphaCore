@@ -1250,12 +1250,24 @@ void RemoteEntities::puff(const RemotePlayer& player, const tick::TickWorld& wor
     }
 }
 
+std::string_view RemoteEntities::shownName(int index) const
+{
+    const std::string_view name(players_[index].name);
+    for (int i = 0; i < playerCount_; ++i) {
+        if (players_[i].used && sameButForTag(name, players_[i].name)) {
+            return name;
+        }
+    }
+    return sessionNames_.shown(name);
+}
+
 void RemoteEntities::clear()
 {
     for (RemotePlayer& player : players_) {
         player = RemotePlayer{};
     }
     skins_.clear();
+    sessionNames_.clear();
     playerCount_ = 0;
     unhandledSpawns_ = 0;
     dropCount_ = 0;

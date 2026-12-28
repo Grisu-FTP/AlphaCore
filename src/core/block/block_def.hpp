@@ -235,10 +235,12 @@ const char* contactName(Contact contact);
 // The numbering is ours -- a1.1.2 has no such concept -- and the column is
 // assigned by a maintainer in blocks.json, exactly as `tick` is. A block
 // carrying anything but `None` is kept off the mesher's fast path by the
-// generator, because that path draws `faces` and never looks at a neighbour.
+// generator, because that path draws `faces` and never looks at a neighbour --
+// except grass, which is most of the ground and which that path knows by name.
 enum class WorldTexture : u8 {
     None = 0,
     Chest,
+    Grass,
     Count,
 };
 

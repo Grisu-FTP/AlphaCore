@@ -79,6 +79,7 @@ public:
     void setCubeFormat(CubeFormat format);
     void setSnowHidesFloor(bool on);
     void setSnowLayersInCubes(bool on);
+    void setMergeStillWater(bool on);
 
 private:
     enum class State : u8 { Free, Queued, Running, Done };
@@ -110,6 +111,7 @@ private:
     CubeFormat format_ = CubeFormat::Vertices;
     bool snowHidesFloor_ = true;
     bool snowLayersInCubes_ = false;
+    bool mergeStillWater_ = false;
 };
 
 }  // namespace mc::mesh

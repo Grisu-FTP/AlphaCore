@@ -54,8 +54,9 @@ struct TickAccess {
     void (*changed)(void* ctx, i32 x, int y, i32 z) = nullptr;
 
     // Instead of `changed`, for a write that nothing draws and no light reads:
-    // the decay distance in a leaf's metadata. Saved and shared like any other,
-    // and there are tens of thousands of them while new trees settle. Null
+    // the decay distance in a leaf's metadata, the age in a cactus's or a
+    // fire's, a fluid that settles without changing its level. Saved and shared like any other, and there are tens of thousands
+    // of a leaf's while new trees settle. Null
     // sends those to `changed` too.
     void (*unseenChanged)(void* ctx, i32 x, int y, i32 z) = nullptr;
 
@@ -610,6 +611,11 @@ public:
     // metadata lands before the new block's `onBlockAdded` runs.
     bool setBlockAndDataRaw(i32 x, int y, i32 z, block::BlockId id, u8 data);
 
+    // A fluid between its flowing and its still form, at the level it has: a
+    // `setBlockRaw` and then a `setDataRaw`, as the original writes it, told to
+    // whoever draws the world as the one step it is.
+    void setFluidForm(i32 x, int y, i32 z, block::BlockId id);
+
     // `World`'s method -- setBlockWithNotify: write, mark for redraw, then tell
     // all six neighbours. The workhorse.
     bool setBlockWithNotify(i32 x, int y, i32 z, block::BlockId id);
@@ -945,7 +951,12 @@ private:
     // The one place a block is actually written. Both raw setters go through
     // it so that onBlockRemoval and onBlockAdded cannot be forgotten by one of
     // them -- which is how a fluid came to spread one block and stop.
-    bool writeBlock(i32 x, int y, i32 z, block::BlockId id, u8 data, bool setData);
+    //
+    // `drawnData` is the metadata to judge the look of the cell by, where the caller
+    // is about to write another than `data`.
+    bool writeBlock(i32 x, int y, i32 z, block::BlockId id, u8 data, u8 drawnData);
+    // And metadata. `drawn` is false for a write the cell has been drawn with already.
+    bool writeData(i32 x, int y, i32 z, u8 data, bool drawn);
 
     void runScheduled();
     void randomTickChunk(world::ChunkColumn& column);

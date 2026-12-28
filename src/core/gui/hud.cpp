@@ -3,6 +3,7 @@
 #include "core/gui/item_icon.hpp"
 #include "core/gui/overlay_effects.hpp"
 #include "core/item/registry.hpp"
+#include "core/net/name_tag.hpp"
 #include "core/texture/atlas_image.hpp"
 #include "core/gui/paint.hpp"
 #include "core/render/hud_mesh.hpp"
@@ -63,7 +64,24 @@ void Hud::setAnimatedItemsTile(int tile, const u8* texels)
         return;
     }
     texture::blitTile(items_.data(), tile, texels);
-    hotbarSerial_ = 0;  // the icons are redrawn on the next update()
+    animatedTile_ = tile;
+    animatedDue_ = true;
+}
+
+bool Hud::showsAnimatedTile(const item::Inventory& inventory) const
+{
+    for (int slot = 0; slot < item::kHotbarSlots; ++slot) {
+        const item::ItemStack& stack = inventory.main[slot];
+        if (stack.empty()) {
+            continue;
+        }
+        const item::ItemDef& def = item::def(item::ItemId(stack.id));
+        if (def.known && def.sheet != item::IconSheet::Terrain
+            && int(def.icon) == animatedTile_) {
+            return true;
+        }
+    }
+    return false;
 }
 
 void Hud::setIconScale(int scale)
@@ -136,10 +154,15 @@ void Hud::redrawHotbar(const item::Inventory& inventory)
 
 void Hud::update(const HudState& state)
 {
-    if (state.inventory != nullptr && state.inventorySerial != hotbarSerial_) {
+    if (state.inventory == nullptr) {
+        return;
+    }
+    if (state.inventorySerial != hotbarSerial_
+        || (animatedDue_ && showsAnimatedTile(*state.inventory))) {
         redrawHotbar(*state.inventory);
         hotbarSerial_ = state.inventorySerial;
     }
+    animatedDue_ = false;
 }
 
 void Hud::build(GuiDraw& gui, GuiDraw::List* list, const HudState& state) const
@@ -257,7 +280,26 @@ void drawChat(GuiDraw& gui, GuiDraw::List* list, const gui::ChatLog& chat)
         // `drawRect(2, y - 1, 322, y + 8)` in black at half the text's alpha.
         gui.fill(list, gui::kChatLeft, y - 1, gui::kChatStripWidth, 9,
                  u32(alpha / 2) << 24);
-        gui.text(list, gui::kChatLeft, y, line.text, 0x00FFFFFFu | (u32(alpha) << 24));
+        const u32 ink = 0x00FFFFFFu | (u32(alpha) << 24);
+        // **The tag behind a name is grey.** A name has no spaces and stands first: in
+        // `<Steve#A456> hello` and in `Steve#A456 joined the session`.
+        const std::string_view text(line.text);
+        const usize from = text[0] == '<' ? 1 : 0;
+        const std::string_view name =
+            text.substr(from, text.find_first_of(from != 0 ? ">" : " ", from) - from);
+        const usize tag = from + net::untagged(name).size();
+        const usize end = from + name.size();
+        if (tag == end) {
+            gui.text(list, gui::kChatLeft, y, text, ink);
+            continue;
+        }
+        const u32 grey = u32(net::kNameTagGrey) * 0x010101u | (u32(alpha) << 24);
+        int x = gui::kChatLeft;
+        gui.text(list, x, y, text.substr(0, tag), ink);
+        x += gui.textWidth(text.substr(0, tag));
+        gui.text(list, x, y, text.substr(tag, end - tag), grey);
+        x += gui.textWidth(text.substr(tag, end - tag));
+        gui.text(list, x, y, text.substr(end), ink);
     }
 }
 

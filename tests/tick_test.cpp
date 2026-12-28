@@ -2123,6 +2123,45 @@ TEST(only_a_write_that_can_be_seen_or_seen_through_says_so)
         CHECK(block::worldFaces(bid(mcver::Block::Leaves), u8(metadata))
               == block::worldFaces(bid(mcver::Block::Leaves), 0));
     }
+    // The same of what only counts its age, and of farmland while it is wet at all.
+    const auto looksAlike = [](block::BlockId id, u8 a, u8 b) {
+        const u16* one = block::worldFaces(id, a);
+        const u16* two = block::worldFaces(id, b);
+        bool same = true;
+        for (int face = 0; face < 6; ++face) same = same && one[face] == two[face];
+        const AABB p = block::selectionBox(id, a), q = block::selectionBox(id, b);
+        return same && p.minX == q.minX && p.minY == q.minY && p.minZ == q.minZ
+               && p.maxX == q.maxX && p.maxY == q.maxY && p.maxZ == q.maxZ;
+    };
+    world.setBlockRaw(8, 63, 8, bid(mcver::Block::Stone));  // or the fire goes out
+    int counting = 0;
+    for (int raw = 1; raw < 256; ++raw) {
+        const block::BlockId id = block::BlockId(raw);
+        const block::TickBehaviour kind = block::def(id).tick;
+        const bool ages = kind == block::TickBehaviour::Sapling
+                          || kind == block::TickBehaviour::Reed
+                          || kind == block::TickBehaviour::Cactus
+                          || kind == block::TickBehaviour::Fire;
+        const bool farmland = kind == block::TickBehaviour::Farmland;
+        if (!ages && !farmland) continue;
+        ++counting;
+        world.setBlockAndDataRaw(8, 64, 8, id, 1);
+        const Counts was{world::ChunkColumn{0, 0}, counts.changed, counts.unseen, 0};
+        world.setDataRaw(8, 64, 8, 7);
+        CHECK_EQ(counts.changed, was.changed);
+        CHECK_EQ(counts.unseen, was.unseen + 1);
+        CHECK_EQ(int(world.dataAt(8, 64, 8)), 7);
+        for (int data = farmland ? 1 : 0; data < (farmland ? 8 : 16); ++data) {
+            CHECK(looksAlike(id, u8(data), 1));
+        }
+        world.setDataRaw(8, 64, 8, 0);
+        CHECK_EQ(counts.changed, was.changed + (farmland ? 1 : 0));
+        world.setBlockRaw(8, 64, 8, block::kAir);
+    }
+    CHECK_EQ(counting, 5);
+    world.setBlockRaw(8, 64, 8, bid(mcver::Block::Leaves));
+    counts.opacity = 0;
+    counts.unseen = 1;
 
     world.setBlockRaw(8, 64, 8, bid(mcver::Block::Stone));
     CHECK_EQ(counts.opacity, 1);

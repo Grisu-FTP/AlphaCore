@@ -104,7 +104,17 @@ void GuestPlay::add(std::string line)
 void GuestPlay::onPlayerJoined(u8 playerId, const std::string& name)
 {
     (void)playerId;
-    add(name + " joined");
+    net::NameList all;
+    names(&all);
+    add(std::string(all.shown(name)) + " joined");
+}
+
+void GuestPlay::names(net::NameList* out) const
+{
+    out->clear();
+    for (const net::link::Player& player : session_.players()) {
+        out->add(player.name);
+    }
 }
 
 void GuestPlay::onPlayerLeft(u8 playerId, const std::string& reason)

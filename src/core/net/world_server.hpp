@@ -160,6 +160,8 @@ public:
     // A line a guest typed, already prefixed with who said it, for the host's
     // own chat log.
     virtual void showChat(const std::string& line) = 0;
+    // A player's name as a line of chat gives it: core/net/name_tag.hpp.
+    virtual std::string chatName(const std::string& name) const { return name; }
 
     // **What is lying on the ground.** The host's own pool -- an item dropped
     // by a guest is an ordinary item in this world, and one dropped here is an

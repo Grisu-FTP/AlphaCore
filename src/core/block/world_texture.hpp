@@ -6,7 +6,8 @@
 // rule a block follows and this is where the rules are; everything else in the
 // engine keeps reading `faces`.
 //
-// One rule so far, and it is the chest -- `BlockChest`'s method, transcribed rather
+// Two rules: grass, whose sides are snowy under snow (`snowyFaces` below), and the
+// chest -- `BlockChest`'s method, transcribed rather
 // than tidied, because the tile it picks is the difference between a chest that
 // faces the room and one that faces a wall, and between two chests beside each
 // other and one large chest drawn across two cells.
@@ -124,6 +125,25 @@ void chestFaces(BlockId self, u16 texture, BlockAt at, u16 out[6])
     }
 }
 
+// `BlockGrass`'s getBlockTexture(world, x, y, z, face): the top is always the grass and the
+// bottom the dirt, and a side is the snowy one while the cell above is of the snow layer's
+// material or the snow block's. Those two blocks are the only ones of either. The tile is
+// a constant in the jar too, not an offset from the block's own.
+inline constexpr u16 kSnowyGrassSide = 68;
+
+constexpr bool isSnow(BlockId id)
+{
+    return id == BlockId(mcver::Block::SnowLayer) || id == BlockId(mcver::Block::SnowBlock);
+}
+
+// Grass's six faces with snow on it.
+constexpr void snowyFaces(const u16 faces[6], u16 out[6])
+{
+    for (int face = 0; face < 6; ++face) {
+        out[face] = face < 2 ? faces[face] : kSnowyGrassSide;
+    }
+}
+
 // **Every tile a rule can ever put on a face**, written into `out` and counted,
 // for the one piece of code that has to know before any world exists: the cube
 // atlas hands out a repeat slot per tile a cube face can sample, and a face
@@ -150,6 +170,9 @@ constexpr int worldTextureTiles(WorldTexture rule, u16 texture, u16 out[kMaxWorl
         }
         return kMaxWorldTextureTiles;
     }
+    case WorldTexture::Grass:
+        out[0] = kSnowyGrassSide;
+        return 1;
     default:
         return 0;
     }
@@ -159,7 +182,8 @@ constexpr int worldTextureTiles(WorldTexture rule, u16 texture, u16 out[kMaxWorl
 // where it has one, and the generated row where it has not. `metadata` is the
 // cell's own, for the blocks whose faces follow that instead.
 //
-// `at(dx, dz)` reads a block id in the same layer, offset from this cell.
+// `at(dx, dz)` reads a block id in the same layer, offset from this cell. Grass asks
+// about the cell above instead, so it is not answered here: see `snowyFaces`.
 template <class BlockAt>
 void worldTextureFaces(BlockId id, u8 metadata, BlockAt at, u16 out[6])
 {

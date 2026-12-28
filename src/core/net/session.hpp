@@ -29,6 +29,7 @@
 // packet has no length prefix, so the two ends rely on this file's promise
 // that reliable messages arrive whole and in the order they were queued.
 
+#include "core/net/name_tag.hpp"
 #include "core/net/link.hpp"
 #include "core/util/types.hpp"
 
@@ -206,6 +207,7 @@ public:
 
     // The names in the session, host first, for a screen that lists them.
     void players(std::vector<Player>* out) const;
+    void names(NameList* out) const;  // the same, added to `out`
 
     // The worst round trip to any guest, which is the number worth showing:
     // it is what the slowest player in the room is living with.

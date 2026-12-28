@@ -9,6 +9,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdlib>
+#include <iterator>
 
 namespace mc::tick {
 
@@ -266,7 +267,7 @@ bool TickWorld::setBlockRaw(i32 x, int y, i32 z, block::BlockId id)
     // is not incidental: a fluid block replaced by air and then by fluid again
     // would otherwise inherit the old flow level, and a torch would keep the
     // face it used to hang on.
-    return writeBlock(x, y, z, id, 0, true);
+    return writeBlock(x, y, z, id, 0, 0);
 }
 
 bool TickWorld::setBlockAndDataRaw(i32 x, int y, i32 z, block::BlockId id, u8 data)
@@ -274,10 +275,26 @@ bool TickWorld::setBlockAndDataRaw(i32 x, int y, i32 z, block::BlockId id, u8 da
     // a method of another original class -- the same, keeping the metadata it is given. The
     // metadata is written *before* onBlockAdded runs, because a fluid that has
     // just appeared reads its own level.
-    return writeBlock(x, y, z, id, data, true);
+    return writeBlock(x, y, z, id, data, data);
 }
 
-bool TickWorld::writeBlock(i32 x, int y, i32 z, block::BlockId id, u8 data, bool setData)
+namespace {
+
+// Whether these are the two forms of one fluid, which differ only in whether they are
+// ticked: nothing that draws a fluid or lights one looks past what is compared here.
+bool fluidForms(block::BlockId a, block::BlockId b)
+{
+    const block::BlockDef& one = block::def(a);
+    const block::BlockDef& two = block::def(b);
+    return one.render == block::RenderType::Fluid && two.render == block::RenderType::Fluid
+           && one.material == two.material && one.light == two.light
+           && one.opacity == two.opacity && one.translucent == two.translucent
+           && std::equal(std::begin(one.faces), std::end(one.faces), std::begin(two.faces));
+}
+
+}  // namespace
+
+bool TickWorld::writeBlock(i32 x, int y, i32 z, block::BlockId id, u8 data, u8 drawnData)
 {
     if (!inWorld(x, y, z)) return false;
     world::ChunkColumn* c = columnAtBlock(x, z);
@@ -286,10 +303,11 @@ bool TickWorld::writeBlock(i32 x, int y, i32 z, block::BlockId id, u8 data, bool
     const int lz = localOf(z);
 
     const block::BlockId old = c->block(lx, y, lz);
-    if (old == id && (!setData || c->blockData(lx, y, lz) == data)) return true;
+    const u8 oldData = c->blockData(lx, y, lz);
+    if (old == id && oldData == data) return true;
 
     if (access_.beforeWrite != nullptr) {
-        access_.beforeWrite(access_.ctx, x, y, z, old, c->blockData(lx, y, lz));
+        access_.beforeWrite(access_.ctx, x, y, z, old, oldData);
     }
     c->setBlock(lx, y, lz, id);
 
@@ -297,10 +315,14 @@ bool TickWorld::writeBlock(i32 x, int y, i32 z, block::BlockId id, u8 data, bool
     // so the departing block can still read its own.
     if (old != block::kAir) blockRemoved(*this, x, y, z, old);
 
-    if (setData) c->setBlockData(lx, y, lz, data);
+    c->setBlockData(lx, y, lz, data);
     refreshHeight(*c, lx, y, lz);
     ++stats_.blocksChanged;
-    if (access_.changed != nullptr) access_.changed(access_.ctx, x, y, z);
+    if (access_.unseenChanged != nullptr && oldData == drawnData && fluidForms(old, id)) {
+        access_.unseenChanged(access_.ctx, x, y, z);
+    } else if (access_.changed != nullptr) {
+        access_.changed(access_.ctx, x, y, z);
+    }
     if (access_.opacityChanged != nullptr && block::isOpaque(old) != block::isOpaque(id)) {
         access_.opacityChanged(access_.ctx, x, y, z);
     }
@@ -309,20 +331,58 @@ bool TickWorld::writeBlock(i32 x, int y, i32 z, block::BlockId id, u8 data, bool
     return true;
 }
 
+namespace {
+
+// Whether a block looks any different for this change of its metadata. The ones here only
+// count something in it; everything else is taken to be drawn from it.
+bool dataIsDrawn(block::BlockId id, u8 from, u8 to)
+{
+    switch (block::def(id).tick) {
+    case block::TickBehaviour::Leaves:   // the distance to a log
+    case block::TickBehaviour::Sapling:  // these four, an age
+    case block::TickBehaviour::Reed:
+    case block::TickBehaviour::Cactus:
+    case block::TickBehaviour::Fire:
+        return false;
+    case block::TickBehaviour::Farmland:  // wet or dry, however wet
+        return (from > 0) != (to > 0);
+    default:
+        return true;
+    }
+}
+
+}  // namespace
+
+void TickWorld::setFluidForm(i32 x, int y, i32 z, block::BlockId id)
+{
+    const u8 level = dataAt(x, y, z);
+    // **Two writes, the level gone between them**, because the first runs
+    // `onBlockAdded`: lava that meets water there hardens as the source it reads as.
+    if (!writeBlock(x, y, z, id, 0, level)) return;
+    // Which may have left another block here. That one is drawn with what comes next.
+    writeData(x, y, z, level, blockAt(x, y, z) != id);
+}
+
 bool TickWorld::setDataRaw(i32 x, int y, i32 z, u8 data)
+{
+    return writeData(x, y, z, data, true);
+}
+
+bool TickWorld::writeData(i32 x, int y, i32 z, u8 data, bool drawn)
 {
     if (!inWorld(x, y, z)) return false;
     world::ChunkColumn* c = columnAtBlock(x, z);
     if (c == nullptr) return false;
     const int lx = localOf(x);
     const int lz = localOf(z);
-    if (c->blockData(lx, y, lz) == data) return true;
+    const u8 old = c->blockData(lx, y, lz);
+    if (old == data) return true;
     if (access_.beforeWrite != nullptr) {
-        access_.beforeWrite(access_.ctx, x, y, z, c->block(lx, y, lz), c->blockData(lx, y, lz));
+        access_.beforeWrite(access_.ctx, x, y, z, c->block(lx, y, lz), old);
     }
     c->setBlockData(lx, y, lz, data);
     const bool unseen = access_.unseenChanged != nullptr
-                        && block::def(c->block(lx, y, lz)).tick == block::TickBehaviour::Leaves;
+                        && (!drawn || !dataIsDrawn(c->block(lx, y, lz), old, data));
     if (unseen) {
         access_.unseenChanged(access_.ctx, x, y, z);
     } else if (access_.changed != nullptr) {

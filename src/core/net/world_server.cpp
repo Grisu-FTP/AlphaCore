@@ -3136,7 +3136,7 @@ void WorldServer::onPacket(Player& player, const Packet& p)
     }
 
     case packet::Chat: {
-        const std::string line = "<" + player.name + "> " + p.text(0);
+        const std::string line = "<" + world_->chatName(player.name) + "> " + p.text(0);
         world_->showChat(line);
         packet_.reset(packet::Chat);
         packet_.pushString(line);

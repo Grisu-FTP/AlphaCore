@@ -76,8 +76,9 @@ public:
     // core/texture/compass_fx.hpp), so the needle only moves where the face is
     // rewritten -- and these icons are rasterised by the CPU out of the copy
     // here, not sampled from the GPU's sheet, so `Renderer::setItemsTile` does
-    // not reach them. The redraw is forced rather than trusted to the
-    // inventory's serial: nothing about what the player is holding changed.
+    // not reach them. `update` then redraws whatever the inventory's
+    // serial says, but only a hotbar that shows the tile: the needle moves with
+    // every turn of the player, compass or not.
     void setAnimatedItemsTile(int tile, const u8* texels);
 
     // The GUI scale the icons are rasterised for -- the TV's, which is the
@@ -93,11 +94,14 @@ public:
 
 private:
     void redrawHotbar(const item::Inventory& inventory);
+    bool showsAnimatedTile(const item::Inventory& inventory) const;
 
     const GuiSheets* sheets_ = nullptr;
     OwnedSheet hotbar_[2];  // alternated, so a redraw never lands under the GPU
     int hotbarCurrent_ = 0;
     u32 hotbarSerial_ = 0;
+    int animatedTile_ = -1;
+    bool animatedDue_ = false;  // the tile changed since the last update()
     int maxIconScale_ = 4;
     int iconScale_ = 4;
     std::vector<u8> terrain_, items_;

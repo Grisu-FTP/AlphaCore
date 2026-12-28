@@ -8,6 +8,7 @@
 #include "core/entity/water_entry.hpp"
 #include "core/io/posix_file_system.hpp"
 #include "core/play/game.hpp"
+#include "core/play/view_matrix.hpp"
 #include "core/render/chunk_renderer.hpp"
 #include "core/render/world_streamer.hpp"
 #include "core/tick/tick_world.hpp"
@@ -373,4 +374,61 @@ TEST(a_sign_written_just_before_leaving_is_in_the_save)
     CHECK_EQ(world::readSigns(column, store), 1);
     CHECK(std::string(store[store.find(3, kGround, 3)].lines[0]) == "left for home");
     CHECK(storage.close(kNow));
+}
+
+// The visibility walk is kept while the camera stands still (`ChunkRenderer::beginFrame`),
+// and compared exactly -- so a player who has stopped has to come to an exact stop: no drift
+// in the eye, no tail of the view bobbing, whatever the moment between two ticks.
+TEST(a_player_who_has_stopped_walking_leaves_the_visibility_walk_alone)
+{
+    for (const float pitch : {0.0f, 12.5f, -30.0f}) {
+        Session s;
+        s.load();
+        s.run(5);
+        s.game->placeAt(0.5, double(kGround) + 2.0, 0.5, 33.0f, pitch);
+        s.run(30);  // onto the ground
+        CHECK(s.game->body().onGround);
+        const double startX = s.game->body().x;
+        const auto draw = [&s](float partial) {
+            const play::Camera camera = s.game->camera(partial);
+            const i32 cx = i32(std::floor(camera.x / 16.0)), cz = i32(std::floor(camera.z / 16.0));
+            const Vec3 eye{float(camera.x - double(cx) * 16.0), float(camera.y),
+                           float(camera.z - double(cz) * 16.0)};
+            const Mat4 view = play::multiply(play::cameraEffects(camera),
+                                       play::lookView(eye, camera.yaw, camera.pitch));
+            Frustum frustum;
+            frustum.setFromViewProjection(
+                play::multiply(play::perspective(camera.fovDegrees, 16.0f / 9.0f, 0.05f,
+                                           play::farPlaneFor(2)), view),
+                ClipRange::NegativeOneToOne);
+            frustum.setOrigin(cx, cz);
+            s.chunks.beginFrame(s.frames++, frustum, cx, int(std::floor(camera.y / 16.0)), cz, &eye);
+            const bool kept = s.chunks.frameStats().reused;
+            render::WorldStreamer::Budget budget;
+            budget.columnsPerFrame = 4;
+            s.streamer.update(s.chunks, cx, cz, budget);
+            return kept;
+        };
+        int moving = 0;
+        s.input.moveY = 1.0f;
+        for (int tick = 0; tick < 20; ++tick) {
+            s.run(1);
+            moving += draw(0.5f) ? 0 : 1;
+        }
+        CHECK(moving >= 19);
+        CHECK(std::fabs(s.game->body().x - startX) > 1.0);
+        s.input.moveY = 0.0f;
+        int last = 0;  // the last tick after stopping with a walk in it
+        for (int tick = 1; tick <= 200; ++tick) {
+            s.run(1);
+            for (const float partial : {0.1f, 0.37f, 0.9f}) {
+                if (!draw(partial)) {
+                    last = tick;
+                }
+            }
+        }
+        std::printf("      pitch %.1f: the last walk is %d ticks after stopping\n", double(pitch),
+                    last);
+        CHECK(last <= 60);
+    }
 }

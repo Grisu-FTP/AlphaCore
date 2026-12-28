@@ -111,7 +111,12 @@ Mat4 bobCameraEffect(float walk, float amplitude, float tilt)
 Mat4 cameraEffects(const Camera& camera)
 {
     Mat4 effect = Mat4::identity();
-    if (camera.bobAmplitude != 0.0f || camera.bobTilt != 0.0f) {
+    // **The end of the bobbing is cut off.** It fades by two fifths a tick and would take ten
+    // seconds to reach zero, long after it moves nothing anybody can see -- and a camera
+    // that is not exactly still is one whose visible sections are searched every frame
+    // (`ChunkRenderer::beginFrame`). It is in blocks and in degrees times a few.
+    constexpr float kNoBob = 1.0e-6f;
+    if (std::fabs(camera.bobAmplitude) > kNoBob || std::fabs(camera.bobTilt) > kNoBob) {
         effect = bobCameraEffect(camera.bobWalk, camera.bobAmplitude, camera.bobTilt);
     }
     if (camera.deathRoll != 0.0f || camera.hurtRoll != 0.0f) {

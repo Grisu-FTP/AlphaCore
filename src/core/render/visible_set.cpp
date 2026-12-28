@@ -37,10 +37,14 @@ void SectionField::reset(int radius)
     baseX_ = floorMod(centreX_, edge_);
     baseZ_ = floorMod(centreZ_, edge_);
     cells_.assign(static_cast<usize>(edge_) * edge_, Cell{});
+    ++revision_;
 }
 
 void SectionField::setCentre(i32 chunkX, i32 chunkZ)
 {
+    if (chunkX != centreX_ || chunkZ != centreZ_) {
+        ++revision_;
+    }
     centreX_ = chunkX;
     centreZ_ = chunkZ;
 
@@ -141,7 +145,13 @@ void SectionField::setColumn(i32 chunkX, i32 chunkZ, const SectionVisibility* pe
     cell.chunkZ = chunkZ;
     cell.occupied = true;
 
+    if (!sameColumn) {
+        ++revision_;
+    }
     for (int sy = 0; sy < kSectionsY; ++sy) {
+        if (cell.visibility[sy] != perSection[sy].mask()) {
+            ++revision_;
+        }
         cell.visibility[sy] = perSection[sy].mask();
         // A different column moving into this cell brings no meshes with it.
         // Re-publishing the same column keeps them, which is what a lighting
@@ -178,6 +188,7 @@ void SectionField::clearColumn(i32 chunkX, i32 chunkZ)
 {
     if (Cell* cell = find(chunkX, chunkZ)) {
         *cell = Cell{};
+        ++revision_;
     }
 }
 
@@ -187,8 +198,10 @@ void SectionField::setSectionVisibility(i32 chunkX, int sectionY, i32 chunkZ,
     if (sectionY < 0 || sectionY >= kSectionsY) {
         return;
     }
-    if (Cell* cell = find(chunkX, chunkZ)) {
+    Cell* cell = find(chunkX, chunkZ);
+    if (cell != nullptr && cell->visibility[sectionY] != mask.mask()) {
         cell->visibility[sectionY] = mask.mask();
+        ++revision_;
     }
 }
 
@@ -215,8 +228,23 @@ void SectionField::setMeshSlot(i32 chunkX, int sectionY, i32 chunkZ, u16 slot)
     if (sectionY < 0 || sectionY >= kSectionsY) {
         return;
     }
-    if (Cell* cell = find(chunkX, chunkZ)) {
+    Cell* cell = find(chunkX, chunkZ);
+    if (cell != nullptr && cell->mesh[sectionY] != slot) {
         cell->mesh[sectionY] = slot;
+        ++revision_;
+    }
+}
+
+void SectionField::forgetMesh(int cell, i32 chunkX, int sectionY, i32 chunkZ)
+{
+    if (cell < 0 || cell >= cellCount() || sectionY < 0 || sectionY >= kSectionsY) {
+        return;
+    }
+    Cell& held = cells_[usize(cell)];
+    if (held.occupied && held.chunkX == chunkX && held.chunkZ == chunkZ
+        && held.mesh[sectionY] != kNoMesh) {
+        held.mesh[sectionY] = kNoMesh;
+        ++revision_;
     }
 }
 
@@ -236,7 +264,11 @@ void SectionField::setSectionDirty(i32 chunkX, int sectionY, i32 chunkZ, bool di
     }
     if (Cell* cell = find(chunkX, chunkZ)) {
         const u8 bit = u8(1u << sectionY);
-        cell->dirty = dirty ? u8(cell->dirty | bit) : u8(cell->dirty & ~bit);
+        const u8 now = dirty ? u8(cell->dirty | bit) : u8(cell->dirty & ~bit);
+        if (now != cell->dirty) {
+            cell->dirty = now;
+            ++revision_;
+        }
     }
 }
 

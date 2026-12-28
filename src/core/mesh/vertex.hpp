@@ -604,6 +604,10 @@ struct MeshRanges {
     // `cubeBytes` whole, exactly as it always has.
     usize cutoutCubeBytes = 0;
 
+    // How much of the end of `translucentBytes` is merged still water, whose UVs
+    // are for the repeating water texture and not for the atlas.
+    usize stillWaterBytes = 0;
+
     // Vertex buffer bases are handed to the GPU as addresses, and the two
     // detail ranges start wherever the cube range ends -- so the cube range's
     // *length* decides their alignment. In CubeFormat::Vertices that is free:

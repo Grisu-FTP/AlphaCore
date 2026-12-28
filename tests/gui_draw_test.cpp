@@ -7,7 +7,9 @@
 #include "core/gui/gui_sheets.hpp"
 #include "core/gui/hud.hpp"
 #include "core/gui/menu_rows.hpp"
+#include "core/item/registry.hpp"
 #include "core/render/hud_mesh.hpp"
+#include "core/texture/compass_fx.hpp"
 #include "framework.hpp"
 
 #include <memory>
@@ -30,7 +32,8 @@ public:
     void destroy() override { texels_.clear(); }
     void upload(const u8* rgba) override { texels_.assign(rgba, rgba + texels_.size()); }
     u8* row(int y) override { return texels_.data() + usize(y) * usize(width_) * 4; }
-    void flush() override {}
+    void flush() override { ++flushes; }
+    static int flushes;  // of every sheet
     bool valid() const override { return !texels_.empty(); }
     int width() const override { return width_; }
     int height() const override { return height_; }
@@ -39,6 +42,8 @@ private:
     int width_ = 0, height_ = 0;
     std::vector<u8> texels_;
 };
+
+int MemorySheet::flushes = 0;
 
 std::unique_ptr<gui::Sheet> makeMemory()
 {
@@ -218,6 +223,49 @@ TEST(the_hud_is_drawn_with_and_without_a_body)
     hud.build(s.draw, &s.list, state);
     CHECK(s.draw.count() < whole);
     CHECK(s.sound());
+}
+
+// The needle moves with every turn of the player; a hotbar without a compass in it must
+// not be rasterised and uploaded again for that.
+TEST(a_moving_needle_redraws_only_a_hotbar_with_a_compass)
+{
+    const int tile = texture::compassTile();
+    CHECK(tile >= 0);
+    item::ItemId compass = 0;
+    for (int id = 0; id < mcver::kItemTableSize; ++id) {
+        const item::ItemDef& def = item::def(item::ItemId(id));
+        if (def.known && def.sheet == item::IconSheet::Items && int(def.icon) == tile) {
+            compass = item::ItemId(id);
+        }
+    }
+    CHECK(compass != 0);
+
+    Screen s;
+    gui::Hud hud;
+    CHECK(hud.init(makeMemory, s.sheets, s.tiles, s.tiles, 4));
+    item::Inventory inventory;
+    gui::HudState state;
+    state.inventory = &inventory;
+    state.inventorySerial = 1;
+    const u8 texels[16 * 16 * 4] = {};
+    const auto redraws = [&] {
+        const int before = MemorySheet::flushes;
+        hud.update(state);
+        return MemorySheet::flushes - before;
+    };
+    CHECK_EQ(redraws(), 1);
+    CHECK_EQ(redraws(), 0);
+    hud.setAnimatedItemsTile(tile, texels);
+    CHECK_EQ(redraws(), 0);
+
+    inventory.main[8].id = decltype(inventory.main[8].id)(compass);
+    inventory.main[8].count = 1;
+    ++state.inventorySerial;
+    CHECK_EQ(redraws(), 1);
+    CHECK_EQ(redraws(), 0);
+    hud.setAnimatedItemsTile(tile, texels);
+    CHECK_EQ(redraws(), 1);
+    CHECK_EQ(redraws(), 0);
 }
 
 TEST(the_inventory_and_the_palette_are_drawn)

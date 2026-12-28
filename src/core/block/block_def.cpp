@@ -57,6 +57,7 @@ const char* worldTextureName(WorldTexture texture)
     switch (texture) {
     case WorldTexture::None:  return "none";
     case WorldTexture::Chest: return "chest";
+    case WorldTexture::Grass: return "grass";
     case WorldTexture::Count: break;
     }
     return "unknown";

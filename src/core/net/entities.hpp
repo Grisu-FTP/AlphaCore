@@ -43,6 +43,7 @@
 #include "core/entity/arrow.hpp"
 #include "core/entity/snowball.hpp"
 #include "core/entity/boat.hpp"
+#include "core/net/name_tag.hpp"
 #include "core/entity/falling_block.hpp"
 #include "core/entity/item_entity.hpp"
 #include "core/entity/minecart.hpp"
@@ -443,6 +444,12 @@ public:
     const PlayerSkins& skins() const { return skins_; }
     const RemotePlayer& player(int index) const { return players_[index]; }
 
+    // **Everybody in the session**, this console's own player and those out of view
+    // included, for whoever runs it to refill. Without it only the players here count.
+    NameList& sessionNames() { return sessionNames_; }
+    // That player's name as it is drawn: core/net/name_tag.hpp.
+    std::string_view shownName(int index) const;
+
     // Where this console's own player stands (feet), so a Collect that names
     // them can fly the stack to them. Without it the stack just vanishes.
     void setLocalFeet(double x, double y, double z)
@@ -482,6 +489,7 @@ private:
     RemotePlayer players_[kMaxPlayers];
     PlayerSkins skins_;
     int playerCount_ = 0;
+    NameList sessionNames_;
     double localFeet_[3] = {};
     bool hasLocalFeet_ = false;
     // The death noise's pitch and the puff's scatter. Nothing else draws on

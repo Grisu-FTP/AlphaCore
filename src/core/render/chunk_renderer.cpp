@@ -20,6 +20,7 @@ void ChunkRenderer::reset(VboAllocator* allocator, const ChunkRendererConfig& co
     pool_.reset(allocator, config_.budget, classes_);
 
     visible_.clear();
+    walked_.valid = false;
     meshQueue_.clear();
     frameStats_ = FrameStats{};
 }
@@ -29,6 +30,7 @@ void ChunkRenderer::shutdown()
     pool_.shutdown();
     residents_.assign(residents_.size(), Resident{});
     visible_.clear();
+    walked_.valid = false;
     meshQueue_.clear();
 }
 
@@ -47,10 +49,7 @@ void ChunkRenderer::releaseSection(int cell, int sectionY)
     pool_.release(resident.slot);
     resident.live = false;
 
-    // Best effort: a column that has already fallen out of range answers
-    // nothing here, and does not need to -- publishColumn is about to overwrite
-    // the cell wholesale. What matters is that the block went back.
-    field_.setMeshSlot(resident.chunkX, sectionY, resident.chunkZ, SectionField::kNoMesh);
+    field_.forgetMesh(cell, resident.chunkX, sectionY, resident.chunkZ);
 }
 
 void ChunkRenderer::releaseCell(int cell)
@@ -158,19 +157,43 @@ void ChunkRenderer::drainEvictions()
             continue;
         }
         const int sectionY = int(token % SectionField::kSectionsY);
-        field_.setMeshSlot(resident.chunkX, sectionY, resident.chunkZ, SectionField::kNoMesh);
+        field_.forgetMesh(int(token / SectionField::kSectionsY), resident.chunkX, sectionY,
+                          resident.chunkZ);
         resident.live = false;
     }
     pool_.clearEvicted();
+}
+
+// Compared exactly: a camera that has moved at all is walked again.
+bool ChunkRenderer::walkStands(const Frustum& frustum, i32 cameraChunkX, int cameraSectionY,
+                               i32 cameraChunkZ, const Vec3* eye) const
+{
+    if (!walked_.valid || walked_.revision != field_.revision()
+        || walked_.chunkX != cameraChunkX || walked_.chunkZ != cameraChunkZ
+        || walked_.sectionY != cameraSectionY || walked_.hasEye != (eye != nullptr)) {
+        return false;
+    }
+    if (eye != nullptr
+        && !(eye->x == walked_.eye.x && eye->y == walked_.eye.y && eye->z == walked_.eye.z)) {
+        return false;
+    }
+    return walked_.frustum.same(frustum);
 }
 
 void ChunkRenderer::beginFrame(u32 frame, const Frustum& frustum, i32 cameraChunkX,
                                int cameraSectionY, i32 cameraChunkZ, const Vec3* eye)
 {
     pool_.beginFrame(frame);
-    buildVisibleSet(field_, frustum, cameraChunkX, cameraSectionY, cameraChunkZ, &visible_, eye);
+    const bool reused = walkStands(frustum, cameraChunkX, cameraSectionY, cameraChunkZ, eye);
+    if (!reused) {
+        buildVisibleSet(field_, frustum, cameraChunkX, cameraSectionY, cameraChunkZ, &visible_,
+                        eye);
+        walked_ = WalkedFrom{true, field_.revision(), frustum, cameraChunkX, cameraChunkZ,
+                             cameraSectionY, eye != nullptr, eye != nullptr ? *eye : Vec3{}};
+    }
 
     frameStats_ = FrameStats{};
+    frameStats_.reused = reused;
     frameStats_.sectionsVisited = visible_.sectionsVisited;
     frameStats_.rejectedByFrustum = visible_.rejectedByFrustum;
     frameStats_.rejectedByHorizon = visible_.rejectedByHorizon;

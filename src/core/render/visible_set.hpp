@@ -151,6 +151,13 @@ public:
     u16 meshSlot(i32 chunkX, int sectionY, i32 chunkZ) const;
     void setMeshSlot(i32 chunkX, int sectionY, i32 chunkZ, u16 slot);
 
+    // The section's mesh has gone back to the pool. **Also for a column out of range**,
+    // which `setMeshSlot` does not reach: its cell is kept until something displaces it,
+    // so a player who turns round at the edge brings it back into view as it was left --
+    // and a slot the pool has since given to another section would draw that one here.
+    // `cell` is the one the column was in, which does not depend on the centre.
+    void forgetMesh(int cell, i32 chunkX, int sectionY, i32 chunkZ);
+
     // Whether the section has been through the mesher at all, which is what the
     // walk needs -- an empty section is finished with, not pending.
     bool hasMesh(i32 chunkX, int sectionY, i32 chunkZ) const
@@ -190,6 +197,12 @@ public:
 
     int cellCount() const { return edge_ * edge_; }
 
+    // **Moves on with every change `buildVisibleSet` could tell**: a mask, a mesh slot, a
+    // dirty bit, a column, the centre. While it stands still, the same camera sees the
+    // same set, which is what lets `ChunkRenderer::beginFrame` keep the last one. A write
+    // that changes nothing does not count.
+    u64 revision() const { return revision_; }
+
 private:
     int cellIndex(i32 chunkX, i32 chunkZ) const;
     const Cell* find(i32 chunkX, i32 chunkZ) const;
@@ -208,6 +221,7 @@ private:
     int baseZ_ = 0;
 
     std::vector<Cell> cells_;
+    u64 revision_ = 0;
 };
 
 struct VisibleSection {

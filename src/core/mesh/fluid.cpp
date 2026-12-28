@@ -222,41 +222,49 @@ void addFluid(const MeshScratch& scratch, int x, int y, int z, const BlockDef& d
         // 238 with 239, 254 and 255. The layout is built for this.
         const float angle = fluidFlowAngle(scratch, x, y, z, material);
         const bool flowing = angle != kNoFlow;
+        // A flat top still water shares with its neighbours is one quad for all
+        // of them, where the renderer can draw that.
+        const bool merges = !flowing && out.mergeStillWater() && pass == DetailPass::Translucent
+                            && surface(0) == surface(1) && surface(0) == surface(2)
+                            && surface(0) == surface(3);
+        if (merges) {
+            out.addStillWaterTop(x, y, z, surface(0), fluidLight(scratch, x, y, z));
+        } else {
+            // `block.getBlockTexture(1)` for still, `(2)` for flowing -- the
+            // original asks the top face for one and a *side* face for the other,
+            // and for a fluid every side answers the same flowing tile.
+            const TileOrigin tile = tileOrigin(flowing ? def.faces[kFaceNegZ] : def.faces[kFacePosY]);
+            const int centre = flowing ? 16 : 8;
 
-        // `block.getBlockTexture(1)` for still, `(2)` for flowing -- the
-        // original asks the top face for one and a *side* face for the other,
-        // and for a fluid every side answers the same flowing tile.
-        const TileOrigin tile = tileOrigin(flowing ? def.faces[kFaceNegZ] : def.faces[kFacePosY]);
-        const int centre = flowing ? 16 : 8;
+            const float radius = 8.0f * kUvUnitsPerTexel;
+            const float du = flowing ? std::sin(angle) * radius : 0.0f;
+            const float dv = flowing ? std::cos(angle) * radius : radius;
 
-        const float radius = 8.0f * kUvUnitsPerTexel;
-        const float du = flowing ? std::sin(angle) * radius : 0.0f;
-        const float dv = flowing ? std::cos(angle) * radius : radius;
+            const i16 uc = uvTexels(tile.u + centre);
+            const i16 vc = uvTexels(tile.v + centre);
 
-        const i16 uc = uvTexels(tile.u + centre);
-        const i16 vc = uvTexels(tile.v + centre);
+            const auto uv = [&](float su, float sv) {
+                return static_cast<i16>(std::lround(su * dv + sv * du));
+            };
 
-        const auto uv = [&](float su, float sv) {
-            return static_cast<i16>(std::lround(su * dv + sv * du));
-        };
+            const i16 corner[4][3] = {
+                {x0, surface(0), z0},
+                {x0, surface(1), z1},
+                {x1, surface(2), z1},
+                {x1, surface(3), z0},
+            };
+            const i16 texture[4][2] = {
+                {static_cast<i16>(uc + uv(-1, -1)), static_cast<i16>(vc + uv(-1, +1))},
+                {static_cast<i16>(uc + uv(-1, +1)), static_cast<i16>(vc + uv(+1, +1))},
+                {static_cast<i16>(uc + uv(+1, +1)), static_cast<i16>(vc + uv(+1, -1))},
+                {static_cast<i16>(uc + uv(+1, -1)), static_cast<i16>(vc + uv(-1, -1))},
+            };
 
-        const i16 corner[4][3] = {
-            {x0, surface(0), z0},
-            {x0, surface(1), z1},
-            {x1, surface(2), z1},
-            {x1, surface(3), z0},
-        };
-        const i16 texture[4][2] = {
-            {static_cast<i16>(uc + uv(-1, -1)), static_cast<i16>(vc + uv(-1, +1))},
-            {static_cast<i16>(uc + uv(-1, +1)), static_cast<i16>(vc + uv(+1, +1))},
-            {static_cast<i16>(uc + uv(+1, +1)), static_cast<i16>(vc + uv(+1, -1))},
-            {static_cast<i16>(uc + uv(+1, -1)), static_cast<i16>(vc + uv(-1, -1))},
-        };
-
-        // The fluid's own cell, through the max-with-above override. A fluid is
-        // not an opaque cube, so its cell carries real light in the first place.
-        out.addDetailQuad(corner, texture, kFaceShade[kFacePosY], fluidLight(scratch, x, y, z),
-                          kFacePosY, pass);
+            // The fluid's own cell, through the max-with-above override. A fluid is
+            // not an opaque cube, so its cell carries real light in the first place.
+            out.addDetailQuad(corner, texture, kFaceShade[kFacePosY], fluidLight(scratch, x, y, z),
+                              kFacePosY, pass);
+        }
     }
 
     if (drawBottom) {

@@ -342,6 +342,77 @@ void MeshBuilder::flushFaces()
     cutoutsPending_ = false;
 }
 
+void MeshBuilder::addStillWaterTop(int x, int y, int z, i16 height, u8 light)
+{
+    if (stillTops_.empty()) {
+        stillTops_.assign(usize(kGridEdge) * kGridCells, 0);
+    }
+    stillTops_[usize((y * kGridEdge + z) * kGridEdge + x)] = ((u32(height) << 8) | light) + 1;
+    stillLayers_ = u16(stillLayers_ | (1u << y));
+}
+
+void MeshBuilder::discardStillWater()
+{
+    if (stillLayers_ != 0) {
+        std::memset(stillTops_.data(), 0, stillTops_.size() * sizeof(u32));
+        stillLayers_ = 0;
+    }
+}
+
+void MeshBuilder::flushStillWater()
+{
+    u32 layers = stillLayers_;
+    stillLayers_ = 0;
+    while (layers != 0) {
+        const int y = __builtin_ctz(layers);
+        layers &= layers - 1;
+        u32* cells = &stillTops_[usize(y) * kGridCells];
+        for (int z = 0; z < kGridEdge; ++z) {
+            for (int x = 0; x < kGridEdge; ++x) {
+                const u32 key = cells[z * kGridEdge + x];
+                if (key == 0) {
+                    continue;
+                }
+                int width = 1;
+                while (width < kStillWaterRun && x + width < kGridEdge
+                       && cells[z * kGridEdge + x + width] == key) {
+                    ++width;
+                }
+                int depth = 1;
+                for (; depth < kStillWaterRun && z + depth < kGridEdge; ++depth) {
+                    bool same = true;
+                    for (int i = 0; i < width; ++i) {
+                        same = same && cells[(z + depth) * kGridEdge + x + i] == key;
+                    }
+                    if (!same) {
+                        break;
+                    }
+                }
+                for (int j = 0; j < depth; ++j) {
+                    for (int i = 0; i < width; ++i) {
+                        cells[(z + j) * kGridEdge + x + i] = 0;
+                    }
+                }
+
+                const i16 x0 = i16(x * kDetailUnitsPerBlock);
+                const i16 x1 = i16((x + width) * kDetailUnitsPerBlock);
+                const i16 z0 = i16(z * kDetailUnitsPerBlock);
+                const i16 z1 = i16((z + depth) * kDetailUnitsPerBlock);
+                const i16 h = i16((key - 1) >> 8);
+                const i16 t0 = i16(kStillWaterUvStart);
+                const i16 u1 = i16(kStillWaterUvStart + width * kStillWaterUvPerTile);
+                const i16 v1 = i16(kStillWaterUvStart + depth * kStillWaterUvPerTile);
+                const i16 corner[4][3] = {{x0, h, z0}, {x0, h, z1}, {x1, h, z1}, {x1, h, z0}};
+                const i16 uv[4][2] = {{t0, t0}, {t0, v1}, {u1, v1}, {u1, t0}};
+                const usize before = translucent_.size();
+                addDetailQuad(corner, uv, kFaceShade[kFacePosY], u8((key - 1) & 0xFF), kFacePosY,
+                              DetailPass::Translucent);
+                stillQuads_ += (translucent_.size() - before) / 4;
+            }
+        }
+    }
+}
+
 void MeshBuilder::addDetailQuad(const i16 corner[4][3], const i16 uv[4][2], u8 shade, u8 light,
                                 int face, DetailPass pass)
 {
@@ -718,6 +789,14 @@ void meshSection(const MeshScratch& scratch, MeshBuilder& out)
                     continue;
                 }
 
+                const u16* faces = def.faces;
+                u16 snowy[kFaceCount];
+                if (def.worldTexture == block::WorldTexture::Grass
+                    && block::isSnow(scratch.block(x, y + 1, z))) {
+                    block::snowyFaces(def.faces, snowy);
+                    faces = snowy;
+                }
+
                 for (int face = 0; face < kFaceCount; ++face) {
                     const FaceOffset& offset = kFaceOffset[face];
                     const int nx = x + offset.dx;
@@ -750,7 +829,7 @@ void meshSection(const MeshScratch& scratch, MeshBuilder& out)
                     // Per-face, so grass is grass on top and dirt underneath.
                     // Uniform blocks carry six copies, so there is nothing to
                     // branch on here.
-                    out.addFace(x, y, z, face, def.faces[face],
+                    out.addFace(x, y, z, face, faces[face],
                                 scratch.light(nx, ny, nz));
                 }
             }
@@ -760,6 +839,8 @@ void meshSection(const MeshScratch& scratch, MeshBuilder& out)
     // The cube faces were only collected above; this is where they are merged
     // and written. See MeshBuilder::flushFaces.
     out.flushFaces();
+    // Last, so that the merged water is the end of the translucent stream.
+    out.flushStillWater();
 
     // Both streams draw through the same index buffer, one draw call each, so
     // each has to fit it -- not their sum. Enforced in addQuad and

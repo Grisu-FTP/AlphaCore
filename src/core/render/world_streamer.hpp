@@ -43,8 +43,10 @@
 #include "core/world/light_update.hpp"
 #include "version_slots.hpp"
 
+#include <algorithm>
 #include <atomic>
 #include <condition_variable>
+#include <cstdlib>
 #include <memory>
 #include <mutex>
 #include <string>
@@ -500,6 +502,11 @@ public:
     // Snow layers as cube quads, for a renderer whose cube programs draw them;
     // see MeshBuilder::setSnowLayersInCubes.
     void setSnowLayersInCubes(bool on, ChunkRenderer& renderer);
+
+    // Flat still water in quads of up to 4 x 4 blocks, for a renderer that draws
+    // `MeshRanges::stillWaterBytes` with a repeating water texture; see
+    // MeshBuilder::setMergeStillWater.
+    void setMergeStillWater(bool on, ChunkRenderer& renderer);
 
     bool greedy() const { return builder_.greedy(); }
 
@@ -1264,10 +1271,26 @@ private:
 
     // **The one place a cell's state is written**, so that `gridRevision_` moves
     // whenever the grid says something else than it did.
+    //
+    // **But for a generated column arriving**, which while a world is being made is
+    // every few frames: that moves the counts by one, and they are moved here. The
+    // walk that would find it out goes over the whole grid.
     void setState(Cell& cell, CellState state)
     {
+        if (cell.state == CellState::Ungenerated && state == CellState::Loaded) {
+            cell.state = state;
+            const int away =
+                std::max(std::abs(cell.chunkX - centreX_), std::abs(cell.chunkZ - centreZ_));
+            if (away <= scannedRadius_) --scannedUngenerated_;
+            if (away <= loadRadius_) {
+                ++stats_.columnsResident;
+                --stats_.columnsMissing;
+            }
+            return;
+        }
         cell.state = state;
         ++gridRevision_;
+        if (state == CellState::Empty) ++emptiedRevision_;
     }
 
     // The tick and the relighter remember raw column pointers. Called wherever a
@@ -1829,13 +1852,15 @@ private:
     GuestSavesSource guestSavesSource_ = nullptr;
     void* guestSavesCtx_ = nullptr;
 
-    // How often countResidency() adds up per-column memory usage, which is the
-    // expensive half of it; see countResidency().
+    // How many frames countResidency() takes to add up per-column memory usage,
+    // which is the expensive half of it: a part of the grid in each, so that no one
+    // frame pays for all of it. The cell it goes on from, and what it has so far.
     static constexpr u32 kResidencyStride = 16;
-    u32 residencyStride_ = 0;
+    usize byteCursor_ = 0;
+    usize byteSum_ = 0;
 
     // **What lets a settled grid be left alone.** Moved by every cell's change of
-    // state, by the centre moving and by the grid being rebuilt; the three walks
+    // state that `setState` does not account for itself, by the centre moving and by the grid being rebuilt; the three walks
     // over every cell below each note the revision they last saw, and one that
     // would find what it found last time is not made. A console standing still
     // was making all three every frame.
@@ -1843,7 +1868,11 @@ private:
     // Each has its own condition besides: the classification asks again about
     // cells it had no answer for, and the load scan about columns still on the
     // card, neither of which moves a cell. 0 is a revision no grid has.
+    //
+    // **The classification has a revision of its own**: a column arriving leaves it
+    // nothing to do. Only a cell let go of, the centre moving and a new grid do.
     u32 gridRevision_ = 1;
+    u32 emptiedRevision_ = 1;
     u32 classifiedRevision_ = 0;
     u32 scannedRevision_ = 0;
     int scannedRadius_ = -1;         // admitRadius() at that scan
@@ -1851,12 +1880,10 @@ private:
     int scannedUngenerated_ = 0;
     u32 countedRevision_ = 0;
 
-    // **The budget is enforced on the strided pass and only there.** Adding up
-    // `memoryUsage()` over every resident column is the expensive half of
-    // countResidency(), which is why it already runs twice a second rather than
-    // per frame -- and twice a second is far quicker than a player can walk
-    // into tens of megabytes. Set when that pass ran, so enforcement never acts
-    // on a figure from sixteen frames ago.
+    // **The budget is enforced when a count of the bytes is complete and only
+    // then.** That is every kResidencyStride frames, which is far quicker than a
+    // player can walk into tens of megabytes. Set on that frame, so enforcement
+    // never acts twice on one figure.
     bool blockBytesFresh_ = false;
 
     usize memoryBudget_ = 0;  // 0 disables; see setMemoryBudget
@@ -2001,6 +2028,13 @@ private:
     // classification is only cheap if the answers arrive in the order the cells
     // are needed.
     std::vector<Offset> warmSpiral_;
+    // Where that was last asked from: everything in reach of there has been. Not
+    // valid for a new grid.
+    bool warmed_ = false;
+    i32 warmedX_ = 0;
+    i32 warmedZ_ = 0;
+    // The columns `drainGenerated` has just put in the grid. Kept for its storage.
+    std::vector<std::pair<i32, i32>> adoptedAt_;
 
     // Reused across sections; 17.5 KB and 12 KB respectively, which is why they
     // belong to the object rather than to a stack frame.

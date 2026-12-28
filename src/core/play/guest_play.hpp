@@ -99,6 +99,8 @@ public:
     const std::string& worldName() const { return session_.worldName(); }
     const std::string& hostName() const { return session_.hostName(); }
     int playerCount() const { return int(session_.players().size()); }
+    // The first player of every console here, for `net::RemoteEntities::sessionNames`.
+    void names(net::NameList* out) const;
     u32 rttMs() const { return session_.rttMs(); }
     u32 terrainAnswered() const { return responder_.answered(); }
     bool active() const { return link_ != nullptr && link_->active(); }

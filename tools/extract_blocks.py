@@ -630,6 +630,12 @@ def add_textures(workdir, block_class, records, metadata_method=None):
         if needs_metadata:
             metadata.append(record["id"])
             record["metadataDependentFaces"] = needs_metadata
+            if not needs_world:
+                # Taken up by `main` for a block drawn as a cube, once it
+                # knows the render types.
+                record["facesByMetadata"] = [
+                    [attempt(machine, block.class_name, "a", "(II)I", block, [face, meta])
+                     for face in range(FACE_COUNT)] for meta in METADATA_VALUES]
 
     print(f"textures interpreted for {len(records)} blocks; "
           f"{varied} have per-face textures", file=sys.stderr)
@@ -1108,6 +1114,18 @@ def main():
             for record in records:
                 record["renderType"] = resolve_inherited(
                     workdir, record["class"], method, cache)
+
+        # **A cube whose faces follow its metadata without asking the world**:
+        # farmland, whose top is one tile darker while it is wet. Block's own
+        # world overload hands the metadata on, so this is what the world draws.
+        # The other render types have emitters of their own, which know their tiles.
+        for record in records:
+            rows = record.pop("facesByMetadata", None)
+            if (rows is not None and record.get("renderType") == 0
+                    and all(value is not None for row in rows for value in row)):
+                record["metadataFaces"] = rows
+                print(f"faces of {record['id']} follow its metadata; tabled as "
+                      "`metadataFaces`", file=sys.stderr)
 
         # Every constant-returning boolean, inherited. Which one is
         # isOpaqueCube cannot be settled from bytecode alone -- booleans carry

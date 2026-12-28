@@ -264,12 +264,16 @@ int buildNameTags(const net::RemoteEntities& entities, const texture::FontImage&
         u8 inkB = 255;
         net::playerColour(player.id, &inkR, &inkG, &inkB);
 
-        const std::string_view name(player.name);
+        const std::string_view name = entities.shownName(index);
+        const usize tagAt = net::untagged(name).size();
         const int width = texture::textWidth(font.widths, name);
         float penX = float(-width) * 0.5f;
 
         usize pos = 0;
         while (pos < name.size()) {
+            if (pos == tagAt) {
+                inkR = inkG = inkB = net::kNameTagGrey;
+            }
             const u32 code = texture::nextCodepoint(name, &pos);
             const int glyph = texture::fontGlyph(code);
             if (glyph < 0) {

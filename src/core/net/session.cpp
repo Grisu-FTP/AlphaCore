@@ -108,6 +108,16 @@ void HostSession::players(std::vector<Player>* out) const
     }
 }
 
+void HostSession::names(NameList* out) const
+{
+    out->add(hostName_);
+    for (const auto& slot : guests_) {
+        if (slot && slot->welcomed) {
+            out->add(slot->name);
+        }
+    }
+}
+
 u32 HostSession::worstRttMs() const
 {
     u32 worst = 0;

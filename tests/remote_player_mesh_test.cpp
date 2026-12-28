@@ -120,3 +120,27 @@ TEST(a_nametag_wears_the_colour_that_player_wears_everywhere_else)
     CHECK_EQ(int(out[0].g), int(g));
     CHECK_EQ(int(out[0].b), int(b));
 }
+
+TEST(a_nametag_shows_its_tag_in_grey_and_only_while_the_name_is_shared)
+{
+    const texture::FontImage font = evenFont();
+    net::RemoteEntities entities = oneNamed("AB#A456");
+    const render::Billboard basis{1.0f, 0.0f, 0.0f, 0.0f, 1.0f, 0.0f};
+    std::vector<mesh::DetailVertex> out(64);
+    const auto build = [&] {
+        return render::buildNameTags(entities, font, basis, 0.0, 0.0, 0.0, 0.0f, out.data(),
+                                     int(out.size()));
+    };
+    CHECK_EQ(build(), 2 * 4);
+
+    // Whoever is looking has the name too.
+    entities.sessionNames().add("AB");
+    entities.sessionNames().add("AB#A456");
+    CHECK_EQ(build(), 7 * 4);
+    u8 r = 0, g = 0, b = 0;
+    net::playerColour(net::kFirstPlayerEntityId + 1, &r, &g, &b);
+    CHECK_EQ(int(out[4].r), int(r));
+    CHECK_EQ(int(out[8].r), int(net::kNameTagGrey));
+    CHECK_EQ(int(out[8].g), int(net::kNameTagGrey));
+    CHECK_EQ(int(out[8].b), int(net::kNameTagGrey));
+}

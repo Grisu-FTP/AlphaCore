@@ -240,11 +240,9 @@ void flowIntoBlock(TickWorld& world, i32 x, int y, i32 z, int level, BlockId sel
 // back. The original marks the block for redraw and nothing else.
 void setStatic(TickWorld& world, i32 x, int y, i32 z, BlockId self)
 {
-    const u8 level = world.dataAt(x, y, z);
     const BlockId still = pairedStill(self);
     if (still == self) return;
-    world.setBlockRaw(x, y, z, still);
-    world.setDataRaw(x, y, z, level);
+    world.setFluidForm(x, y, z, still);
 }
 
 // a method of another original class -- setNotStationary: become the flowing form and ask to be
@@ -253,11 +251,9 @@ void setStatic(TickWorld& world, i32 x, int y, i32 z, BlockId self)
 // flag has nothing to do here.
 void setNotStationary(TickWorld& world, i32 x, int y, i32 z, BlockId self)
 {
-    const u8 level = world.dataAt(x, y, z);
     const BlockId flowing = pairedFlowing(self);
     if (flowing == self) return;
-    world.setBlockRaw(x, y, z, flowing);
-    world.setDataRaw(x, y, z, level);
+    world.setFluidForm(x, y, z, flowing);
     world.scheduleBlockUpdate(x, y, z, flowing);
 }
 

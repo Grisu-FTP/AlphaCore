@@ -950,3 +950,41 @@ TEST(every_sheet_shape_emits_both_windings)
         }
     }
 }
+
+// `BlockGrass`: the sides are the snowy tile under a snow layer or a snow block, and the top
+// and bottom never change.
+TEST(grass_under_snow_has_snowy_sides)
+{
+    const auto bid = [](mcver::Block b) { return block::BlockId(b); };
+    const u16* plain = block::def(bid(mcver::Block::Grass)).faces;
+    CHECK(block::def(bid(mcver::Block::Grass)).unitCube);  // still the fast path
+    for (int y : {4, 15}) {  // 15: the cell above is in the next section
+        for (mcver::Block above : {mcver::Block::Air, mcver::Block::SnowLayer,
+                                   mcver::Block::SnowBlock, mcver::Block::Glass}) {
+            ChunkColumn column(0, 0);
+            column.setBlock(8, y, 8, bid(mcver::Block::Grass));
+            column.setBlock(8, y + 1, 8, bid(above));
+            const bool snow = above == mcver::Block::SnowLayer || above == mcver::Block::SnowBlock;
+            const MeshBuilder m = meshOf(column, 0);
+            int sides = 0;
+            for (usize q = 0; q < m.quadCount(); ++q) {
+                const WorldVertex* v = m.vertices() + q * 4;
+                int u = v[0].u, w = v[0].v, top = 0;
+                for (int i = 0; i < 4; ++i) {
+                    u = v[i].u < u ? v[i].u : u;
+                    w = v[i].v < w ? v[i].v : w;
+                    top = v[i].y > top ? v[i].y : top;
+                }
+                const int face = quadFace(m, q);
+                if (face < 2 || top != y + 1) {
+                    continue;  // or the block above's
+                }
+                ++sides;
+                const CubeUv want = cubeUvOf(snow ? 68 : int(plain[face]));
+                CHECK_EQ(u, want.u0);
+                CHECK_EQ(w, want.v0);
+            }
+            CHECK_EQ(sides, 4);
+        }
+    }
+}

@@ -654,8 +654,10 @@ model too. This section once called that override `onBlockPlacedBy`, and it isn'
 `faces`, which is the inventory answer and always has the mouth on +Z. `BlockFurnace`'s method puts it on
 the side equal to the metadata, and a lit furnace's mouth there is `bb + 16` (tile 61), not the
 unlit 44. The extractor now asks that method with a world that answers only the block's own
-metadata, which gives `metadataFaces` in blocks.json. Grass and the chest still probe their
-neighbours and get nothing. A block with that table is not `unitCube`, and the mesher draws it
+metadata, which gives `metadataFaces` in blocks.json; farmland, whose top is tile 86 while it is wet and 87
+when dry, has a table too. Grass and the chest still probe their
+neighbours and get nothing; their rules are in `core/block/world_texture.hpp` (grass: tile 68 on the
+sides under a snow layer or a snow block). A block with that table is not `unitCube`, and the mesher draws it
 through the out-of-line path from `block::worldFaces`. **The chest is still drawn from `faces`**:
 its world texture reads its neighbours (double chests), and that is still to port.
 

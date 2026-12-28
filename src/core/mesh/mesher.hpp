@@ -20,6 +20,13 @@
 
 namespace mc::mesh {
 
+// The longest run of still water along either axis, and the UVs of the 32x32
+// repeating texture (2x2 copies of the tile) that runs are drawn with. A run
+// starts at -16384 so that four tiles still fit a signed short.
+inline constexpr int kStillWaterRun = 4;
+inline constexpr int kStillWaterUvPerTile = 8192;
+inline constexpr int kStillWaterUvStart = -16384;
+
 // Which of the two DetailVertex ranges a quad belongs to. See MeshRanges: the
 // third range is drawn last, sorted back to front and blended, and a quad is in
 // it because a1.1.2's getRenderBlockPass says so.
@@ -45,7 +52,9 @@ public:
         translucent_.clear();
         dropped_ = 0;
         cutoutQuads_ = 0;
+        stillQuads_ = 0;
         discardFaces();
+        discardStillWater();
     }
 
     // Quads refused because the stream had reached kMaxQuadsPerSection. Zero in
@@ -148,6 +157,22 @@ public:
     void addLayerFace(int x, int y, int z, int face, u16 texture, u8 light);
     void flushFaces();
 
+    // **Merging of still water**: equal flat tops become quads of up to
+    // kStillWaterRun cells a side. Off by default, because the renderer has to
+    // draw the end of the translucent range (`MeshRanges::stillWaterBytes`) with
+    // a repeating texture of its own. addStillWaterTop collects one flat top,
+    // `height` in detail units from the section's floor; flushStillWater writes
+    // the runs behind every other translucent quad.
+    void setMergeStillWater(bool on)
+    {
+        mergeStill_ = on;
+        clear();
+    }
+    bool mergeStillWater() const { return mergeStill_; }
+    void addStillWaterTop(int x, int y, int z, i16 height, u8 light);
+    void flushStillWater();
+    usize stillWaterQuadCount() const { return stillQuads_; }
+
     // A quad of arbitrary sub-block geometry. Corners are in detail units
     // (1/1024 of a block) relative to the section, wound counter-clockwise seen
     // from the side that should be visible.
@@ -185,7 +210,8 @@ public:
         return {quadCount() * cubeBytesPerQuad(cubeFormat_),
                 details_.size() * sizeof(DetailVertex),
                 translucent_.size() * sizeof(DetailVertex), cubeFormat_,
-                cutoutQuads_ * cubeBytesPerQuad(cubeFormat_)};
+                cutoutQuads_ * cubeBytesPerQuad(cubeFormat_),
+                stillQuads_ * 4 * sizeof(DetailVertex)};
     }
 
     usize byteSize() const { return ranges().total(); }
@@ -204,6 +230,7 @@ private:
 
     void ensureFaceGrid();
     void discardFaces();
+    void discardStillWater();
     void mergeFaces(bool cutout);
 
     CubeFormat cubeFormat_ = CubeFormat::Vertices;
@@ -247,6 +274,12 @@ private:
 
     // How many quads at the end of the cube stream need the alpha test.
     usize cutoutQuads_ = 0;
+
+    // [y][z][x], (height << 8 | light) + 1, 0 for none. Emptied by the merge.
+    std::vector<u32> stillTops_;
+    u16 stillLayers_ = 0;
+    usize stillQuads_ = 0;
+    bool mergeStill_ = false;
 
     std::vector<DetailVertex> details_;
     std::vector<DetailVertex> translucent_;

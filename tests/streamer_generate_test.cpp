@@ -890,6 +890,96 @@ TEST(the_grid_counts_are_right_on_every_frame_of_a_walk)
     renderer.shutdown();
 }
 
+// **Every column that can be drawn is handed over on the frame it can be**, whichever way
+// it and its neighbours arrived: made by the worker, read back, or brought into range by a
+// step, a jump or a new render distance. An arrival only looks at the nine cells round it.
+TEST(a_column_is_published_on_the_frame_its_neighbours_are_in)
+{
+    TempDir temp;
+    CHECK(temp.path[0] != '\0');
+    int published = 0;
+    for (const bool threaded : {false, true}) {
+        const std::string dir = temp.world(threaded ? "PublishThreaded" : "PublishInline");
+        {
+            io::PosixFileSystem fs;
+            mcver::Storage storage(fs);
+            CHECK(storage.create(dir.c_str(), 4711LL, kNow) == world::OpenResult::Ok);
+            CHECK(storage.close(kNow));
+        }
+        TestAllocator allocator;
+        ChunkRenderer renderer;
+        ChunkRendererConfig config;
+        config.meshDistance = 9;
+        config.budget = {0, 8 * 1024 * 1024};
+        renderer.reset(&allocator, config);
+
+        WorldStreamer streamer;
+        streamer.setGenerateMissing(true);
+        streamer.setGenerationThreaded(threaded);
+        CHECK(streamer.open(dir.c_str(), 9, kNow));
+
+        WorldStreamer::Budget budget;
+        budget.columnsPerFrame = 4;
+        budget.generatedPerFrame = 8;
+
+        int late = 0;
+        int miscounted = 0;
+        i32 cx = 0, cz = 0;
+        for (int i = 0; i < 360; ++i) {
+            if (i > 60 && i % 12 == 0) cx += i < 200 ? 1 : -1;
+            if (i > 60 && i % 31 == 0) ++cz;
+            if (i == 150) cx += 40;
+            if (i == 220) cx -= 40;
+            if (i == 280) {
+                config.meshDistance = 5;
+                renderer.reset(&allocator, config);
+                streamer.setMeshDistance(5, renderer);
+            }
+            frame(streamer, renderer, u32(i), cx, cz, budget);
+            if (threaded) std::this_thread::sleep_for(std::chrono::milliseconds(2));
+            // Counted as they arrive and not by a walk: against the grid itself.
+            const WorldStreamer::Stats& stats = streamer.stats();
+            int resident = 0;
+            for (i32 z = -streamer.loadRadius(); z <= streamer.loadRadius(); ++z) {
+                for (i32 x = -streamer.loadRadius(); x <= streamer.loadRadius(); ++x) {
+                    resident += streamer.residentColumn(cx + x, cz + z) != nullptr ? 1 : 0;
+                }
+            }
+            miscounted += resident != stats.columnsResident ? 1 : 0;
+            miscounted += stats.columnsMissing != stats.pendingGeneration ? 1 : 0;
+            for (i32 z = cz - 12; z <= cz + 12; ++z) {
+                for (i32 x = cx - 12; x <= cx + 12; ++x) {
+                    bool ready = renderer.inRange(x, z);
+                    for (int n = 0; n < 9 && ready; ++n) {
+                        ready = streamer.residentColumn(x + n % 3 - 1, z + n / 3 - 1) != nullptr;
+                    }
+                    if (!ready) continue;
+                    ++published;
+                    late += renderer.hasColumn(x, z) ? 0 : 1;
+                }
+            }
+        }
+        CHECK_EQ(late, 0);
+        CHECK_EQ(miscounted, 0);
+
+        // And the bytes, counted a part a frame, are those of the columns that are there.
+        CHECK(runUntilSettled(streamer, renderer, cx, cz, budget, 20000) < 20000);
+        for (u32 n = 0; n < 40; ++n) frame(streamer, renderer, 500000 + n, cx, cz, budget);
+        usize bytes = 0;
+        const int radius = streamer.loadRadius();
+        for (i32 z = cz - radius; z <= cz + radius; ++z) {
+            for (i32 x = cx - radius; x <= cx + radius; ++x) {
+                const world::ChunkColumn* column = streamer.residentColumn(x, z);
+                bytes += column != nullptr ? column->memoryUsage() : 0;
+            }
+        }
+        CHECK_EQ(streamer.stats().blockBytes, bytes);
+        streamer.close(kNow);
+        renderer.shutdown();
+    }
+    CHECK(published > 1000);
+}
+
 TEST(no_budget_changes_nothing)
 {
     TempDir temp;

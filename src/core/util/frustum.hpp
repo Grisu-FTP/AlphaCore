@@ -71,6 +71,9 @@ public:
         originChunkZ_ = chunkZ;
     }
 
+    // Whether it accepts exactly what `other` does: the same planes from the same origin.
+    bool same(const Frustum& other) const;
+
     // Conservative: a box that straddles a plane counts as visible. Uses the
     // positive vertex only -- the corner furthest along each normal -- so the
     // test is six dot products, not twenty-four.

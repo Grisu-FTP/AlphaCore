@@ -82,6 +82,18 @@ void Frustum::setFromViewProjection(const Mat4& vp, ClipRange range)
     }
 }
 
+bool Frustum::same(const Frustum& other) const
+{
+    for (int i = 0; i < kPlaneCount; ++i) {
+        const Plane& a = planes_[i];
+        const Plane& b = other.planes_[i];
+        if (!(a.nx == b.nx && a.ny == b.ny && a.nz == b.nz && a.d == b.d)) {
+            return false;
+        }
+    }
+    return originChunkX_ == other.originChunkX_ && originChunkZ_ == other.originChunkZ_;
+}
+
 bool Frustum::testBox(const Vec3& min, const Vec3& max) const
 {
     for (int i = 0; i < kPlaneCount; ++i) {

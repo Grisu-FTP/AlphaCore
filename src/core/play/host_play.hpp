@@ -167,6 +167,8 @@ public:
     // The names in the session, host first and extra players last, for a screen that
     // lists them, and which of those are somebody's guests (`Player::guestOf`).
     void players(std::vector<net::link::Player>* out) const;
+    // Only the names, into a list that is kept (`net::RemoteEntities::sessionNames`).
+    void names(net::NameList* out) const;
 
     // **Sends a guest away**, in the lobby or in the world, on the next pump.
     // `playerId` is one of `players`'; the host's own does nothing. It is not a
@@ -337,6 +339,7 @@ private:
     void onChat(u8 playerId, const std::string& text) override;
     void onTerrainPart(u8 playerId, const u8* body, usize size) override;
     void onGamePacket(u8 playerId, const u8* data, usize size) override;
+    std::string chatName(const std::string& name) const override;
     void onSeatJoin(u8 playerId, const net::link::SeatJoin& join) override;
     void onSeatLeave(u8 playerId, const net::link::SeatLeave& leave) override;
     void onSeatPacket(u8 playerId, u8 seat, u8 serial, const u8* data, usize size) override;

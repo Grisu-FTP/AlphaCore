@@ -8,6 +8,7 @@ namespace mc::gui::palette {
 
 inline constexpr u32 kInk = 0xFFF0F0F0u;
 inline constexpr u32 kInkDim = 0xFFA0A0A0u;
+inline constexpr u32 kInkTag = 0xFF707070u;  // the tag behind a name, core/net/name_tag.hpp
 inline constexpr u32 kInkWarn = 0xFFFFA860u;
 inline constexpr u32 kOutline = 0xFF141414u;
 inline constexpr u32 kFill = 0xFF6A6A6Au;

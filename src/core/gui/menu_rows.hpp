@@ -25,6 +25,7 @@ struct MenuRow {
     bool dimValue = false;  // a value that is only read
     bool half = false;      // the next row is on the same line, to the right
     int versionMark = 0;    // the dot of version_dot.hpp, 0 for none
+    std::string nameTag{};  // behind the name and dimmer, on a row with a value
 };
 
 // Kept clear under the last row where nothing else stands there.

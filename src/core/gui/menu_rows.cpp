@@ -63,11 +63,17 @@ void drawRow(GuiDraw& gui, GuiDraw::List* list, const MenuRow& row, int x, int y
         // pack's or a skin's name is a file name off a card, as long as FAT allows. What a
         // short name leaves over is the value's.
         const int markRoom = row.versionMark != 0 ? kVersionDotSize + kDotGap : 0;
-        const int nameRoom = std::min(kValueX, 10 + gui.textWidth(row.name) + 6);
+        const int nameRoom = std::min(
+            kValueX, 10 + gui.textWidth(row.name) + gui.textWidth(row.nameTag) + 6);
         const int valueRoom = style.width - nameRoom - 10 - markRoom;
         const int valueWidth = std::min(gui.textWidth(row.value), valueRoom);
         const int valueX = x + style.width - 10 - markRoom - valueWidth;
+        const int nameWidth = gui.textWidth(row.name);
         gui.clippedText(list, x + 10, textY, row.name, valueX - (x + 10) - 6, kInkDim);
+        const int tagRoom = valueX - (x + 10) - 6 - nameWidth;
+        if (!row.nameTag.empty() && tagRoom > 0) {
+            gui.clippedText(list, x + 10 + nameWidth, textY, row.nameTag, tagRoom, kInkTag);
+        }
         gui.clippedText(list, valueX, textY, row.value, valueWidth, row.dimValue ? kInkDim : ink);
     }
     if (row.versionMark != 0) {

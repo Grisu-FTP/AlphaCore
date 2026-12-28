@@ -59,7 +59,9 @@ void resolveDrawLists(const std::vector<VisibleSection>& visible, const VboPool&
         }
         if (ranges.translucentBytes >= kDetailQuad) {
             item.vertices = base + ranges.translucentOffset();
-            item.quads = item.solidQuads = u32(ranges.translucentBytes / kDetailQuad);
+            item.quads = u32(ranges.translucentBytes / kDetailQuad);
+            // What follows the "solid" ones here is the merged still water.
+            item.solidQuads = item.quads - u32(ranges.stillWaterBytes / kDetailQuad);
             out->translucent.push_back(item);
         }
     }

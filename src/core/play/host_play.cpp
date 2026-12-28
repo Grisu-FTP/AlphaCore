@@ -367,7 +367,7 @@ void HostPlay::onSeatJoin(u8 playerId, const net::link::SeatJoin& join)
         }
         server_.addPlayer(seat->playerId, seat->name, seatIdentity(where, join.who));
         if (chat_ != nullptr) {
-            chat_->add(fontWidths_, seat->name + " joined the session");
+            chat_->add(fontWidths_, chatName(seat->name) + " joined the session");
         }
     }
     session_.answerSeat(playerId, answer);
@@ -381,7 +381,7 @@ void HostPlay::onSeatLeave(u8 playerId, const net::link::SeatLeave& leave)
     }
     server_.removePlayer(seat->playerId);
     if (chat_ != nullptr) {
-        chat_->add(fontWidths_, seat->name + " left the session");
+        chat_->add(fontWidths_, chatName(seat->name) + " left the session");
     }
     *seat = Seat{};
 }
@@ -419,6 +419,24 @@ void HostPlay::players(std::vector<net::link::Player>* out) const
                 net::link::Player{seat.playerId, seat.name, seat.guest ? first : u8(0)});
         }
     }
+}
+
+void HostPlay::names(net::NameList* out) const
+{
+    out->clear();
+    session_.names(out);
+    for (const Seat& seat : seats_) {
+        if (seat.playerId != 0 && !seat.dismissed) {
+            out->add(seat.name);
+        }
+    }
+}
+
+std::string HostPlay::chatName(const std::string& name) const
+{
+    net::NameList all;
+    names(&all);
+    return std::string(all.shown(name));
 }
 
 void HostPlay::kick(u8 playerId)
@@ -599,6 +617,7 @@ void HostPlay::pump(render::WorldStreamer& world, render::ChunkRenderer& chunks,
     drops_ = &drops;
     falling_ = &falling;
     tnt_ = &tnt;
+    names(&entities_.sessionNames());
 
     // **Reading the radio comes first**, because everything below is an answer
     // to it: a guest's move decides which columns it is owed, and a guest's
@@ -795,7 +814,7 @@ void HostPlay::onPlayerJoined(u8 playerId, const std::string& name)
 {
     admit(playerId, name);
     if (chat_ != nullptr) {
-        chat_->add(fontWidths_, name + " joined the session");
+        chat_->add(fontWidths_, chatName(name) + " joined the session");
     }
 }
 

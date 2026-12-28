@@ -479,3 +479,144 @@ TEST(a_mesh_for_a_column_that_has_gone_is_dropped)
     CHECK_EQ(renderer.pool().stats().residents, 0);
     CHECK_EQ(allocator.outstanding, 0);
 }
+
+// **A kept walk is the walk that would have been made.** Everything that can happen to a
+// renderer happens to one at random, with a pool too small for it, and each frame's lists
+// are compared with those of a walk made from nothing. Between changes the walk is kept.
+TEST(a_kept_walk_is_the_one_that_would_have_been_made)
+{
+    u32 state = 12345;
+    const auto roll = [&state](int below) {
+        state = state * 1664525u + 1013904223u;
+        return int((state >> 8) % u32(below));
+    };
+    TestAllocator allocator;
+    ChunkRenderer renderer;
+    constexpr int kDistance = 4;
+    renderer.reset(&allocator, config(kDistance, 200 * 1024, 0));
+
+    i32 centreX = 0, centreZ = 0;
+    i32 cameraX = 0, cameraZ = 0;
+    int cameraY = 4;
+    Vec3 eye{8.0f, 72.0f, 8.0f};
+    bool hasEye = true;
+    Frustum frustum = openFrustum();
+    renderer.setCentre(0, 0);
+
+    int kept = 0, walked = 0;
+    for (u32 frame = 1; frame < 6000; ++frame) {
+        const int changes = roll(3) == 0 ? roll(4) : 0;
+        for (int i = 0; i < changes; ++i) {
+            const i32 x = centreX + roll(2 * kDistance + 3) - kDistance - 1;
+            const i32 z = centreZ + roll(2 * kDistance + 3) - kDistance - 1;
+            const int sy = roll(kSectionsY);
+            switch (roll(12)) {
+            case 0:
+            case 1:
+            case 2: {
+                SectionVisibility masks[kSectionsY];
+                for (int s = 0; s < kSectionsY; ++s) {
+                    masks[s] = SectionVisibility(roll(3) != 0 ? mesh::kVisibilityAll : u16(0));
+                }
+                renderer.publishColumn(x, z, masks);
+                break;
+            }
+            case 3: renderer.dropColumn(x, z); break;
+            case 4: renderer.invalidateSection(x, sy, z); break;
+            case 5:
+                renderer.setSectionVisibility(
+                    x, sy, z, SectionVisibility(roll(2) != 0 ? mesh::kVisibilityAll : u16(0)));
+                break;
+            case 6:
+                centreX += roll(3) - 1;
+                renderer.setCentre(centreX, centreZ);
+                break;
+            case 7: cameraX = centreX + roll(3) - 1; break;
+            case 8: cameraY = roll(kSectionsY + 2) - 1; break;
+            case 9: eye.y = float(roll(128)); break;
+            case 10: hasEye = !hasEye; break;
+            default:
+                frustum = openFrustum();
+                if (roll(2) != 0) {
+                    const float side = roll(2) != 0 ? 1.0f : -1.0f;
+                    frustum.setPlane(0, Plane{side, 0.0f, 0.0f, float(roll(32))});
+                }
+                frustum.setOrigin(cameraX, cameraZ);
+                break;
+            }
+        }
+
+        const Vec3* from = hasEye ? &eye : nullptr;
+        render::VisibleSet fresh;
+        render::buildVisibleSet(renderer.field(), frustum, cameraX, cameraY, cameraZ, &fresh, from);
+        renderer.beginFrame(frame, frustum, cameraX, cameraY, cameraZ, from);
+        ++(renderer.frameStats().reused ? kept : walked);
+
+        CHECK_EQ(renderer.frameStats().sectionsVisited, fresh.sectionsVisited);
+        CHECK_EQ(renderer.drawList().size(), fresh.draw.size());
+        CHECK_EQ(renderer.meshQueue().size(), fresh.toMesh.size());
+        for (usize i = 0; i < fresh.draw.size(); ++i) {
+            const VisibleSection& is = renderer.drawList()[i];
+            const VisibleSection& want = fresh.draw[i];
+            CHECK(is.chunkX == want.chunkX && is.chunkZ == want.chunkZ
+                  && is.sectionY == want.sectionY && is.slot == want.slot);
+            CHECK(renderer.pool().resident(is.slot));
+            CHECK_EQ(is.slotGeneration, renderer.pool().generation(is.slot));
+        }
+        for (const VisibleSection& section : fresh.toMesh) {
+            CHECK(listed(renderer.meshQueue(), section.chunkX, section.sectionY, section.chunkZ));
+        }
+
+        // Some of what was asked for, meshed: most to something, the rest to nothing.
+        const std::vector<VisibleSection> queue = renderer.meshQueue();
+        for (usize i = 0; i < queue.size() && i < 3; ++i) {
+            if (roll(5) == 0) {
+                renderer.noteEmptySection(queue[i].chunkX, queue[i].sectionY, queue[i].chunkZ);
+            } else {
+                const std::vector<u8> vertices = meshBytes(usize(16 + roll(100)));
+                renderer.uploadSection(queue[i].chunkX, queue[i].sectionY, queue[i].chunkZ,
+                                       vertices.data(), {vertices.size(), 0, 0});
+            }
+        }
+    }
+    CHECK(kept > 500);
+    CHECK(walked > 500);
+    CHECK(renderer.pool().stats().evictions > 0);
+}
+
+// A column just out of range keeps its cell. What the pool takes back from it meanwhile must
+// be gone when the player turns round: the slot may hold another section's mesh by then.
+TEST(a_mesh_evicted_out_of_range_is_not_drawn_on_the_way_back)
+{
+    TestAllocator allocator;
+    ChunkRenderer renderer;
+    renderer.reset(&allocator, config(1, 64 * 1024, 0));
+    renderer.setCentre(0, 0);
+    publishOpenColumn(renderer, 0, 0);
+    publishOpenColumn(renderer, -1, 0);
+    const std::vector<u8> vertices = meshBytes(100);
+    CHECK(renderer.uploadSection(-1, 4, 0, vertices.data(), {vertices.size(), 0, 0}));
+    renderer.beginFrame(1, openFrustum(), 0, 4, 0);
+    CHECK(listed(renderer.drawList(), -1, 4, 0));
+
+    // One chunk on, and enough new meshes there to need every block of the pool.
+    renderer.setCentre(1, 0);
+    u32 frame = 2;
+    for (; frame < 60; ++frame) {
+        renderer.beginFrame(frame, openFrustum(), 1, 4, 0);
+        renderer.uploadSection(0, int(frame % kSectionsY), 0, vertices.data(),
+                               {vertices.size(), 0, 0});
+        for (i32 z = -1; z <= 1; ++z) {
+            publishOpenColumn(renderer, 1, z);
+            renderer.uploadSection(1, int(frame % kSectionsY), z, vertices.data(),
+                                   {vertices.size(), 0, 0});
+        }
+    }
+    CHECK(renderer.pool().stats().evictions > 0);
+
+    renderer.setCentre(0, 0);
+    renderer.beginFrame(frame, openFrustum(), 0, 4, 0);
+    CHECK(renderer.field().isLoaded(-1, 0));
+    CHECK(!listed(renderer.drawList(), -1, 4, 0));
+    CHECK(listed(renderer.meshQueue(), -1, 4, 0));
+}
